@@ -1,3 +1,11 @@
+/* Query side: record filtering, human formatting, tail and follow modes.
+ *
+ * Field extraction walks the JSON object member by member instead of searching
+ * for `"key":"`. Substring search would match text inside `msg`, so a record
+ * whose message mentions `"unit":"web"` could be filtered into the wrong unit;
+ * the scanner here only looks at top level keys and handles escapes, including
+ * surrogate pairs in \uXXXX, correctly.
+ */
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/log/query.h"
@@ -12,6 +20,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#define NX_QUERY_KEY_MAX 64
+
 static volatile sig_atomic_t g_stop = 0;
 
 static void on_stop(int sig)
@@ -20,34 +30,118 @@ static void on_stop(int sig)
     g_stop = 1;
 }
 
-bool nx_log_json_field(const char *line, const char *key, char *dst, size_t cap)
+static void skip_ws(const char **p)
 {
-    char needle[48];
-    const char *p;
+    while (**p == ' ' || **p == '\t' || **p == '\n' || **p == '\r') {
+        (*p)++;
+    }
+}
+
+static int hex_value(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+static bool read_u4(const char *p, unsigned *out)
+{
+    unsigned value = 0;
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        int digit = hex_value(p[i]);
+
+        if (digit < 0) {
+            return false;
+        }
+        value = value * 16u + (unsigned)digit;
+    }
+    *out = value;
+    return true;
+}
+
+/* Append one code point as UTF-8. Returns false when it does not fit. */
+static bool put_codepoint(char *dst, size_t cap, size_t *used, unsigned cp)
+{
+    if (cp < 0x80) {
+        if (*used + 1 >= cap) {
+            return false;
+        }
+        dst[(*used)++] = (char)cp;
+        return true;
+    }
+    if (cp < 0x800) {
+        if (*used + 2 >= cap) {
+            return false;
+        }
+        dst[(*used)++] = (char)(0xc0 | (cp >> 6));
+        dst[(*used)++] = (char)(0x80 | (cp & 0x3fu));
+        return true;
+    }
+    if (cp < 0x10000) {
+        if (*used + 3 >= cap) {
+            return false;
+        }
+        dst[(*used)++] = (char)(0xe0 | (cp >> 12));
+        dst[(*used)++] = (char)(0x80 | ((cp >> 6) & 0x3fu));
+        dst[(*used)++] = (char)(0x80 | (cp & 0x3fu));
+        return true;
+    }
+    if (cp <= 0x10ffff) {
+        if (*used + 4 >= cap) {
+            return false;
+        }
+        dst[(*used)++] = (char)(0xf0 | (cp >> 18));
+        dst[(*used)++] = (char)(0x80 | ((cp >> 12) & 0x3fu));
+        dst[(*used)++] = (char)(0x80 | ((cp >> 6) & 0x3fu));
+        dst[(*used)++] = (char)(0x80 | (cp & 0x3fu));
+        return true;
+    }
+    return false;
+}
+
+/* Parse one JSON string body starting at the opening quote. `dst` may be NULL
+ * to skip the value; a key longer than `cap` is reported as too long. */
+static bool parse_json_string(const char **p, char *dst, size_t cap, size_t *len_out)
+{
     size_t used = 0;
 
-    if (line == NULL || key == NULL || dst == NULL || cap == 0) {
+    if (**p != '"') {
         return false;
     }
-    dst[0] = '\0';
-    if (snprintf(needle, sizeof(needle), "\"%s\":\"", key) >= (int)sizeof(needle)) {
-        return false;
-    }
-    p = strstr(line, needle);
-    if (p == NULL) {
-        return false;
-    }
-    p += strlen(needle);
-    while (*p != '\0') {
-        char ch = *p++;
+    (*p)++;
+    while (**p != '\0') {
+        char ch = **p;
 
         if (ch == '"') {
-            dst[used] = '\0';
-            return true;
+            (*p)++;
+            if (dst != NULL && cap > 0) {
+                dst[used < cap ? used : cap - 1] = '\0';
+            }
+            if (len_out != NULL) {
+                *len_out = used;
+            }
+            return dst == NULL || used < cap;
         }
         if (ch == '\\') {
-            ch = *p++;
-            switch (ch) {
+            unsigned cp;
+            unsigned low;
+
+            (*p)++;
+            switch (**p) {
+            case '"':
+            case '\\':
+            case '/':
+                ch = **p;
+                break;
             case 'n':
                 ch = '\n';
                 break;
@@ -64,35 +158,135 @@ bool nx_log_json_field(const char *line, const char *key, char *dst, size_t cap)
                 ch = '\f';
                 break;
             case 'u': {
-                unsigned value = 0;
-                for (int i = 0; i < 4; i++) {
-                    char c = p[i];
-                    if (c >= '0' && c <= '9') {
-                        value = value * 16u + (unsigned)(c - '0');
-                    } else if (c >= 'a' && c <= 'f') {
-                        value = value * 16u + (unsigned)(c - 'a' + 10);
-                    } else if (c >= 'A' && c <= 'F') {
-                        value = value * 16u + (unsigned)(c - 'A' + 10);
-                    } else {
-                        return false;
-                    }
+                if (!read_u4((*p) + 1, &cp)) {
+                    return false;
                 }
-                p += 4;
-                ch = (char)(value & 0xff);
-                break;
+                (*p) += 4;
+                /* Surrogate pair: the low half must follow as \uXXXX. */
+                if (cp >= 0xd800u && cp <= 0xdbffu && (*p)[1] == '\\' && (*p)[2] == 'u' &&
+                    read_u4((*p) + 3, &low) && low >= 0xdc00u && low <= 0xdfffu) {
+                    cp = 0x10000u + ((cp - 0xd800u) << 10) + (low - 0xdc00u);
+                    (*p) += 6;
+                } else if (cp >= 0xd800u && cp <= 0xdfffu) {
+                    return false; /* lone surrogate: not representable */
+                }
+                if (dst != NULL && !put_codepoint(dst, cap, &used, cp)) {
+                    return false;
+                }
+                (*p)++;
+                continue;
             }
             case '\0':
                 return false;
             default:
-                break;
+                return false;
             }
+            (*p)++;
+        } else {
+            (*p)++;
         }
-        if (used + 1 >= cap) {
-            return false;
+        if (dst != NULL) {
+            if (!put_codepoint(dst, cap, &used, (unsigned)(unsigned char)ch)) {
+                return false;
+            }
+        } else {
+            used++;
         }
-        dst[used++] = ch;
     }
     return false;
+}
+
+/* Skip any JSON value (string, number, literal, object, array). */
+static bool skip_json_value(const char **p)
+{
+    skip_ws(p);
+    switch (**p) {
+    case '"': {
+        size_t len = 0;
+
+        return parse_json_string(p, NULL, 0, &len);
+    }
+    case '{':
+    case '[': {
+        char open = **p;
+        char close = open == '{' ? '}' : ']';
+        int depth = 0;
+
+        while (**p != '\0') {
+            if (**p == '"') {
+                size_t len = 0;
+
+                if (!parse_json_string(p, NULL, 0, &len)) {
+                    return false;
+                }
+                continue;
+            }
+            if (**p == open) {
+                depth++;
+            } else if (**p == close) {
+                depth--;
+                (*p)++;
+                if (depth == 0) {
+                    return true;
+                }
+                continue;
+            }
+            (*p)++;
+        }
+        return false;
+    }
+    default:
+        while (**p != '\0' && **p != ',' && **p != '}') {
+            (*p)++;
+        }
+        return **p != '\0';
+    }
+}
+
+bool nx_log_json_field(const char *line, const char *key, char *dst, size_t cap)
+{
+    const char *p;
+    size_t skip_len = 0;
+
+    if (line == NULL || key == NULL || dst == NULL || cap == 0) {
+        return false;
+    }
+    dst[0] = '\0';
+    p = strchr(line, '{');
+    if (p == NULL) {
+        return false;
+    }
+    p++;
+    while (true) {
+        char name[NX_QUERY_KEY_MAX];
+
+        skip_ws(&p);
+        if (*p == '}') {
+            return false;
+        }
+        if (!parse_json_string(&p, name, sizeof(name), &skip_len)) {
+            return false;
+        }
+        skip_ws(&p);
+        if (*p != ':') {
+            return false;
+        }
+        p++;
+        skip_ws(&p);
+        if (strcmp(name, key) == 0) {
+            /* The requested field must be a string; a numeric or nested value
+             * does not match, and must not be mistaken for an empty string. */
+            return parse_json_string(&p, dst, cap, &skip_len);
+        }
+        if (!skip_json_value(&p)) {
+            return false;
+        }
+        skip_ws(&p);
+        if (*p != ',') {
+            return false;
+        }
+        p++;
+    }
 }
 
 bool nx_log_line_matches(const nx_log_query *query, const char *line)
@@ -169,6 +363,15 @@ static void print_human(const char *line)
     (void)printf("%s\n", msg);
 }
 
+static void emit_line(const nx_log_query *query, const char *line)
+{
+    if (query->json) {
+        (void)fputs(line, stdout);
+    } else {
+        print_human(line);
+    }
+}
+
 static size_t count_matching(FILE *file, const nx_log_query *query)
 {
     char *line = NULL;
@@ -199,11 +402,7 @@ static void print_lines(FILE *file, const nx_log_query *query, long skip)
             skip--;
             continue;
         }
-        if (query->json) {
-            (void)fputs(line, stdout);
-        } else {
-            print_human(line);
-        }
+        emit_line(query, line);
     }
     free(line);
     (void)fflush(stdout);
@@ -227,9 +426,22 @@ static bool wait_for_file(int *fd_out, FILE **file_out, const char *path)
     return true;
 }
 
-static int follow_file(const nx_log_query *query)
+static void install_handlers(struct sigaction *old_int, struct sigaction *old_term)
 {
     struct sigaction sa;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_stop;
+    sigemptyset(&sa.sa_mask);
+    g_stop = 0;
+    (void)sigaction(SIGINT, &sa, old_int);
+    (void)sigaction(SIGTERM, &sa, old_term);
+}
+
+/* Follow applies the same filters as a plain query: the initial tail and every
+ * appended record go through nx_log_line_matches. */
+static int follow_file(const nx_log_query *query)
+{
     struct sigaction old_int;
     struct sigaction old_term;
     int fd = -1;
@@ -238,13 +450,7 @@ static int follow_file(const nx_log_query *query)
     size_t cap = 0;
     ssize_t n;
 
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = on_stop;
-    sigemptyset(&sa.sa_mask);
-    g_stop = 0;
-    (void)sigaction(SIGINT, &sa, &old_int);
-    (void)sigaction(SIGTERM, &sa, &old_term);
-
+    install_handlers(&old_int, &old_term);
     while (!g_stop) {
         if (file == NULL) {
             if (!wait_for_file(&fd, &file, query->path)) {
@@ -252,15 +458,23 @@ static int follow_file(const nx_log_query *query)
                 (void)nanosleep(&delay, NULL);
                 continue;
             }
+            /* Initial content: last N matching records when -n was given,
+             * otherwise the whole matching history. */
+            if (query->tail >= 0) {
+                size_t total = count_matching(file, query);
+                long skip = (long)total - query->tail;
+                rewind(file);
+                print_lines(file, query, skip > 0 ? skip : 0);
+            } else {
+                print_lines(file, query, 0);
+            }
         }
         /* A stdio stream that already hit EOF keeps returning EOF until the
          * indicator is cleared; without this, appends would never appear. */
         clearerr(file);
         while ((n = getline(&line, &cap, file)) >= 0) {
-            if (query->json) {
-                (void)fputs(line, stdout);
-            } else {
-                print_human(line);
+            if (nx_log_line_matches(query, line)) {
+                emit_line(query, line);
             }
         }
         (void)fflush(stdout);
