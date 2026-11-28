@@ -22,12 +22,14 @@
 | Service Manager | 生命周期状态机、进程监督、依赖关系与并行启动 |
 | Unit 配置 | systemd Unit 风格配置子集；不支持的指令应明确报错 |
 | Socket Activation | TCP/UDP、Unix socket、多个 socket 关联服务、连接 handler 和 fd handoff 子集 |
+| 日志 | JSON Lines 结构化日志、大小轮转与保留、`nx-log` 过滤查询与 follow；详情见 [日志子系统](docs/logging.md) |
 | Timer | 相对时间、OnCalendar、随机延迟、持久化触发与时钟变化处理子集 |
 | PID 1 | 仅保留架构边界和预留接口，尚不是可用的 PID 1 实现 |
 
 ### 尚未完成的工作
 
-- Service Manager P1 中的日志能力、cgroup 资源限制与统计尚未完整实现。
+- 日志子系统已支持 Manager 事件的结构化记录与查询；受管服务 stdout/stderr 尚未统一汇入该日志（仍写入实例独立 log 文件）。
+- cgroup 资源限制与统计尚未实现。
 - PID 1 bootstrap、reaper、shutdown 等接口目前属于预留范围。
 - Unit 指令、Socket 和 Timer 的支持范围并不等同于完整 systemd 兼容性。
 - cgroup containment 使用 per-service cooperative 方式；不宣称在所有环境中都能提供无条件的进程成员边界。
@@ -96,6 +98,12 @@ ctest --test-dir build --output-on-failure
 
 # Timer
 ./build/nx-timer units state
+
+# 查询结构化日志（末 20 条，仅 web 单元，最低级别 warn）
+./build/nx-log --file /tmp/nexora.log --unit web --level warn -n 20
+
+# 跟踪日志
+./build/nx-log --file /tmp/nexora.log --follow
 ```
 
 命令参数和运行前提以对应程序的帮助信息及设计文档为准。
@@ -135,6 +143,19 @@ nx_manager_stop(&mgr, "web");
 状态记录对外不透明，生命周期状态由统一引擎维护；当前实现中只有 `src/service/state.c` 负责写入状态。
 
 更多语义、配置子集和限制见 [Service Manager 设计文档](docs/service-manager.md)。
+
+## 日志
+
+日志子系统按行输出 JSON 对象（JSON Lines），一条记录一行，便于 `jq`、`grep` 或后续采集工具处理。
+
+```text
+{"ts":"2026-11-28T10:00:00.123Z","level":"notice","module":"manager","unit":"web","type":"state","new":"running","phase":"active","result":"ok"}
+```
+
+- 已实现：结构化字段、控制字符转义（保证一条记录一个物理行）、按大小轮转与保留份数、并发写入加锁、`nx-log` 过滤与 follow。
+- 未实现：受管服务 stdout/stderr 统一汇入（目前仍写实例独立 log 文件）、总配额保护、journal 二进制格式兼容、读取游标持久化。
+
+字段表、轮转语义和 `nx-log` 全部参数见 [日志子系统](docs/logging.md)。
 
 ## Socket Activation
 
@@ -213,6 +234,7 @@ src/                  各模块实现
   adapters/           检测实现到核心环境视图的适配层
   cli/                命令行程序
   core/               核心环境视图与策略
+  log/                结构化日志、格式化与查询
   service/            生命周期、进程监督与调度
   config/             Unit 配置解析
 tests/
@@ -229,6 +251,7 @@ tools/                开发和质量检查脚本
 - [核心环境 API](docs/core-environment-api.md)
 - [PID 1 预留边界](docs/pid1-reserved.md)
 - [Service Manager 设计与支持范围](docs/service-manager.md)
+- [日志子系统](docs/logging.md)
 
 ---
 
