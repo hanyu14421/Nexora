@@ -1,0 +1,201 @@
+/* Service manager: lifecycle, supervision and dependency-aware scheduling.
+ *
+ * One manager owns a bounded set of loaded units (NX_UNIT_MAX). It is a
+ * normal user-space process, not PID 1: it never installs global signal
+ * handlers, reaps unrelated children or assumes it owns the machine.
+ */
+#ifndef NEXORA_SERVICE_MANAGER_H
+#define NEXORA_SERVICE_MANAGER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "nexora/common/activation.h"
+#include "nexora/common/error.h"
+#include "nexora/config/unit.h"
+#include "nexora/service/event.h"
+#include "nexora/service/graph.h"
+#include "nexora/service/process.h"
+#include "nexora/service/state.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define NX_SERVICE_FD_MAX 8
+#define NX_SERVICE_FDNAME_MAX 48
+#define NX_INSTANCE_MAX 8
+
+typedef struct nx_manager nx_manager;
+
+typedef struct {
+    nx_unit unit;
+    nx_manager *owner; /* set on load; used only for event emission */
+    /* Read-only outside state.c; every transition goes through the engine. */
+    nx_lifecycle life;
+    nx_proc proc;
+    bool has_proc;
+    bool group_kill_sent;
+
+    /* ExecStop helper is manager-owned supervision, not a stack temporary. */
+    nx_proc exec_stop;
+    bool exec_stop_active;
+    bool exec_stop_ran;
+    bool exec_stop_kill_sent;
+    uint64_t exec_stop_deadline_ms;
+
+    /* ExecReload helper and derived operational phase. The lifecycle state
+     * stays RUNNING throughout; this is not a new nx_service_state. */
+    nx_proc reload;
+    bool reload_active;
+    bool reload_kill_sent;
+    uint64_t reload_deadline_ms;
+
+    uint64_t stop_deadline_ms;
+    uint64_t restart_at_ms;
+    bool restart_pending;
+    bool stop_timeout_hit;
+    bool fail_after_stop;
+
+    unsigned restart_count;
+    uint64_t restart_window_start_ms;
+
+    int last_exit_code; /* -1 when unknown or killed by a signal */
+    int last_signal;
+
+    /* Activation packet waiting for the next spawn. It owns its fds. */
+    nx_activation_packet activation;
+
+    /* True when this unit was started by a direct request (CLI/IPC/socket/
+     * timer) rather than only pulled in as a dependency. Shared dependency
+     * release never stops an explicitly activated unit. */
+    bool explicit_active;
+    /* Set by an explicit stop; when the unit actually reaches STOPPED the
+     * scheduler releases dependencies that no active unit still requires. */
+    bool release_pending;
+} nx_service;
+
+/* One managed connection handler for Accept=yes socket activation. It is a
+ * transient process, not a loaded Unit: the manager still owns its spawn and
+ * reaping, so handlers cannot bypass process supervision. */
+typedef struct {
+    bool active;
+    nx_manager *owner;
+    char name[128];
+    char service[NX_UNIT_NAME_MAX];
+    char instance_id[32];
+    nx_unit unit; /* template copy with %i expanded */
+    /* Read-only outside state.c; same engine as long-running services. */
+    nx_lifecycle life;
+    nx_proc proc;
+    bool has_proc;
+    bool group_kill_sent;
+    uint64_t started_ms;
+    int last_exit_code;
+    int last_signal;
+
+    /* Accept=yes packet: one connection descriptor plus layout/log policy.
+     * The manager owns the descriptor and reuses it across restarts. */
+    nx_activation_packet connection;
+    char log_path[512];
+    bool restart_pending;
+    uint64_t restart_at_ms;
+    unsigned restart_count;
+    uint64_t restart_window_start_ms;
+} nx_instance;
+
+struct nx_manager {
+    nx_service services[NX_UNIT_MAX];
+    size_t count;
+    nx_instance instances[NX_INSTANCE_MAX];
+    size_t instance_count;
+    unsigned instance_seq;
+    char last_error[256];
+
+    /* Persistent runtime topology built on load. Start/restart plans are
+     * queries over this graph instead of copies of the unit table. */
+    nx_service_graph graph;
+    nx_event_hook event_hook;
+    void *event_ctx;
+    uint64_t request_id;
+    uint64_t request_seq;
+};
+
+void nx_manager_init(nx_manager *mgr);
+
+nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *diag);
+
+size_t nx_manager_count(const nx_manager *mgr);
+nx_service *nx_manager_find(nx_manager *mgr, const char *name);
+const nx_service *nx_manager_find_const(const nx_manager *mgr, const char *name);
+nx_service_state nx_manager_state(const nx_manager *mgr, const char *name);
+
+/* Operationally derived phase for status/tooling. The enum lives in state.h
+ * with the lifecycle engine; phases never add transitions of their own. */
+nx_service_phase nx_service_phase_of(const nx_service *svc);
+nx_service_phase nx_manager_phase(const nx_manager *mgr, const char *name);
+
+/* Last scheduler or pending-cleanup diagnostic (missing dependency, cycle,
+ * conflict, or unconfirmed spawn-abort cleanup). */
+const char *nx_manager_error_message(const nx_manager *mgr);
+
+/* Unified event hook. The hook runs after a legal transition and after each
+ * control operation; it must copy and return, never block. */
+void nx_manager_set_event_hook(nx_manager *mgr, nx_event_hook hook, void *ctx);
+uint64_t nx_manager_next_request_id(nx_manager *mgr);
+void nx_manager_set_request_id(nx_manager *mgr, uint64_t request_id);
+uint64_t nx_manager_request_id(const nx_manager *mgr);
+
+/* Persistent dependency topology. */
+const nx_service_graph *nx_manager_graph(const nx_manager *mgr);
+
+/* Number of active (STARTING/RUNNING) units that hard-require `name`. */
+size_t nx_manager_active_requires(const nx_manager *mgr, const char *name);
+bool nx_manager_is_explicit(const nx_manager *mgr, const char *name);
+
+/* Start the named unit plus its dependency closure. Returns NX_OK only when
+ * the unit is running afterwards; dependency/cycle/conflict failures are
+ * reported, never masked. */
+nx_error nx_manager_start(nx_manager *mgr, const char *name);
+
+/* The one activation entry point. The packet kind decides the lifecycle
+ * class: SERVICE starts the long-running unit with a listener set, CONNECTION
+ * starts a transient handler for one accepted connection. Both use the same
+ * packet and the same descriptor planner in the process layer. On entry the
+ * manager takes ownership of packet->fds and closes them on every path. */
+nx_error nx_manager_start_activation(nx_manager *mgr, const nx_activation_packet *packet);
+size_t nx_manager_instance_count(const nx_manager *mgr);
+size_t nx_manager_instance_count_service(const nx_manager *mgr, const char *service);
+nx_service_state nx_manager_instance_state(const nx_manager *mgr, const char *name);
+bool nx_manager_instance_name(const nx_manager *mgr, size_t index, char *out, size_t cap);
+
+/* Start every loaded unit, honouring the same dependency rules. */
+nx_error nx_manager_start_all(nx_manager *mgr);
+
+/* Stop the named unit and every loaded unit that Requires it (reverse
+ * dependency propagation). SIGKILL is used only after TimeoutStopSec. */
+nx_error nx_manager_stop(nx_manager *mgr, const char *name);
+
+/* Stop then start again. */
+nx_error nx_manager_restart(nx_manager *mgr, const char *name);
+
+/* Run ExecReload as a manager-supervised helper while the service stays in
+ * RUNNING. Does not change nx_service_state; phase reports RELOADING. */
+nx_error nx_manager_reload(nx_manager *mgr, const char *name);
+
+/* Stop every active unit; dependents are stopped before their Requires. */
+nx_error nx_manager_shutdown(nx_manager *mgr);
+
+/* Process exits, stop deadlines and restart timers. Sleeps at most
+ * `timeout_ms` when nothing changed; returns the number of state changes. */
+unsigned nx_manager_poll(nx_manager *mgr, unsigned timeout_ms);
+
+/* Poll until `name` reaches `want` or the timeout expires. */
+nx_error nx_manager_wait_state(nx_manager *mgr, const char *name, nx_service_state want,
+                               unsigned timeout_ms);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* NEXORA_SERVICE_MANAGER_H */
