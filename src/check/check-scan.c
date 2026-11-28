@@ -378,15 +378,15 @@ static void check_service_reference(nx_check_catalog *catalog, size_t index)
 
     memset(&diag, 0, sizeof(diag));
     if (entry->kind == NX_ENTRY_SOCKET) {
-        nx_socket_unit unit;
-        memset(&unit, 0, sizeof(unit));
+        nx_socket_unit unit = {0};
+        unit.service[0] = '\0';
         if (nx_socket_unit_parse_file(entry->file, &unit, &diag) != NX_OK) {
             return;
         }
         service = unit.service;
     } else {
-        nx_timer_unit unit;
-        memset(&unit, 0, sizeof(unit));
+        nx_timer_unit unit = {0};
+        unit.service[0] = '\0';
         if (nx_timer_unit_parse_file(entry->file, &unit, &diag) != NX_OK) {
             return;
         }
