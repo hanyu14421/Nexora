@@ -63,6 +63,7 @@ typedef struct {
 
     nx_restart_policy restart;
     unsigned restart_sec;
+    bool has_restart_sec; /* the file sets RestartSec explicitly */
     unsigned timeout_start_sec;
     unsigned timeout_stop_sec;
     unsigned start_limit_burst;

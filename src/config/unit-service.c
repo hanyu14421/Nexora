@@ -306,6 +306,11 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
         }
         *flag = true;
         *slot = v;
+        if (strcmp(key, "RestartSec") == 0) {
+            /* Semantic checks must distinguish "set to the default" from
+             * "not set": a warning applies only to the explicit form. */
+            unit->has_restart_sec = true;
+        }
         return NX_OK;
     }
     {
@@ -315,4 +320,3 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
     }
     return NX_ERR_PARSE;
 }
-
