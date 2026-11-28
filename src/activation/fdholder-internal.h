@@ -1,0 +1,50 @@
+/* Internal helpers shared by the fdholder server, dump code and clients.
+ * The public API lives in nexora/activation/fdholder.h. */
+#ifndef NEXORA_ACTIVATION_FDHOLDER_INTERNAL_H
+#define NEXORA_ACTIVATION_FDHOLDER_INTERNAL_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "nexora/activation/fdholder.h"
+#include "fdholder-access.h"
+
+#define NX_FDHOLDER_WIRE_HEADER 6
+#define NX_FDHOLDER_WIRE_PAYLOAD_MAX 4096
+#define NX_FDHOLDER_WIRE_FDS_MAX NX_FDHOLDER_MAX
+
+/* Six-byte s6 unixmessage header followed by payload. fds may be NULL when
+ * nfds is zero; SCM_RIGHTS carries the whole array in one sendmsg. */
+void nx_fdh_wire_set_deadline(uint64_t deadline_ms);
+int nx_fdh_wire_send_all(int fd, const void *buf, size_t len);
+int nx_fdh_frame_send(int fd, const void *payload, size_t len, const int fds[], size_t nfds);
+/* Reads exactly one frame; extra descriptors beyond cap are closed. */
+int nx_fdh_frame_recv(int fd, char *payload, size_t cap, size_t *len, int fds[], size_t *nfds);
+
+int nx_fdh_reply(int fd, int error);
+void nx_fdh_close_fds(int fds[], size_t nfds);
+
+/* Absolute tain deadline encoders. expires_ms is monotonic; 0 means never.
+ * decode returns 1 for a valid future deadline, 0 for never, -1 for expiry. */
+int nx_fdh_decode_deadline(const char *p, uint64_t *expires_ms);
+void nx_fdh_encode_deadline(uint64_t expires_ms, char out[12]);
+
+nx_fdholder_entry *nx_fdh_find_entry(nx_fdholder *holder, const char *id);
+/* Adds or replaces an entry. Takes ownership of fd on success. Returns an
+ * errno value or 0. The _n form takes an explicit length and rejects empty,
+ * oversized, embedded-NUL, and unterminated-over-length identifiers. */
+int nx_fdh_put_entry(nx_fdholder *holder, const char *id, int fd, uint64_t expires_ms,
+                     bool replace);
+int nx_fdh_put_entry_n(nx_fdholder *holder, const char *id, size_t id_len, int fd,
+                       uint64_t expires_ms, bool replace);
+
+/* Dump protocol handlers. Return -1 when a response was already sent,
+ * otherwise an errno to reply with. */
+int nx_fdh_handle_getdump(nx_fdholder *holder, int client, const nx_fdh_auth *auth);
+int nx_fdh_handle_setdump_start(nx_fdholder *holder, int client, const nx_fdh_auth *auth,
+                                const char *p, size_t len, size_t nfds, unsigned *remaining);
+int nx_fdh_handle_setdump_data(nx_fdholder *holder, int client, const char *p, size_t len,
+                               int fds[], size_t nfds, unsigned *remaining);
+
+#endif
