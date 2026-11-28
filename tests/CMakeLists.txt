@@ -132,6 +132,12 @@ nx_add_test(test_ipc_protocol integration/test_ipc_protocol.c nexora_runtime)
 nx_add_test(test_log_format unit/test_log_format.c nexora_log)
 nx_add_test(test_log_rotate unit/test_log_rotate.c nexora_log)
 nx_add_test(test_log_query unit/test_log_query.c nexora_log)
+# Review-driven hardening: rotation failure, multi-process framing, strict field
+# parsing, follow filtering and event drain semantics.
+nx_add_test(test_log_hardening unit/test_log_hardening.c nexora_service)
+target_link_libraries(test_log_hardening PRIVATE nexora_log)
+target_compile_definitions(test_log_hardening PRIVATE NX_LOG_CLI="$<TARGET_FILE:nx-log>")
+add_dependencies(test_log_hardening nx-log)
 
 # Unified entry point and the read-only configuration checker.
 nx_add_test(test_check_unit unit/test_check_unit.c nexora_check)
