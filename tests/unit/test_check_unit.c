@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "harness.h"
+#include "tempdir.h"
 #include "nexora/check/check.h"
 
 #include <stdio.h>
@@ -24,7 +25,7 @@ static bool report_has(const nx_check_report *report, nx_check_severity severity
     size_t i;
 
     for (i = 0; i < report->count; i++) {
-        if ((severity < 0 || report->issues[i].severity == severity) &&
+        if (report->issues[i].severity == severity &&
             strstr(report->issues[i].message, needle) != NULL) {
             return true;
         }
@@ -182,6 +183,52 @@ static void nx_test_report_renderings(void)
     (void)remove(path);
 }
 
+/* Report capacity must never turn an error into a pass (issue #1, 19.D1). */
+static void nx_test_suppressed_errors_still_fail(void)
+{
+    static nx_check_report report;
+    int i;
+
+    nx_check_report_init(&report);
+    for (i = 0; i < NX_CHECK_ISSUE_MAX + 10; i++) {
+        (void)nx_check_add(&report, NX_CHECK_ERROR, "units/x.service", i + 1, "x", "Unit",
+                           "After", "synthetic error", "none");
+    }
+    NX_CHECK_INT(report.count, NX_CHECK_ISSUE_MAX);
+    NX_CHECK(report.suppressed >= 10);
+    NX_CHECK_INT(nx_check_count(&report, NX_CHECK_ERROR), NX_CHECK_ISSUE_MAX + 10);
+    NX_CHECK_INT(nx_check_exit_code(&report, false), 1);
+}
+
+/* D3/D4/D5: dependency type, name aliasing and explicit-vs-default values. */
+static void nx_test_semantic_rules(void)
+{
+    static nx_check_report report;
+    char dir[200];
+
+    NX_CHECK(nx_tmp_make(dir, sizeof(dir), "checkrules"));
+    NX_CHECK(nx_tmp_write(dir, "db.service",
+                          "[Service]\nExecStart=/bin/true\n"));
+    /* Requires=db.timer while only db.service exists: a type error, not a pass. */
+    NX_CHECK(nx_tmp_write(dir, "typed.service",
+                          "[Unit]\nRequires=db.timer\n[Service]\nExecStart=/bin/true\n"));
+    /* Requires=db and Conflicts=db.service name the same target. */
+    NX_CHECK(nx_tmp_write(dir, "alias.service",
+                          "[Unit]\nRequires=db\nConflicts=db.service\n"
+                          "[Service]\nExecStart=/bin/true\n"));
+    /* RestartSec is explicitly set while Restart=no makes it inert. */
+    NX_CHECK(nx_tmp_write(dir, "restart.service",
+                          "[Service]\nExecStart=/bin/true\nRestart=no\nRestartSec=1\n"));
+
+    nx_check_report_init(&report);
+    nx_check_dir(&report, dir);
+    NX_CHECK(report_has(&report, NX_CHECK_ERROR, "dependency type mismatch"));
+    NX_CHECK(report_has(&report, NX_CHECK_ERROR, "Required and Conflicted"));
+    NX_CHECK(report_has(&report, NX_CHECK_WARNING, "RestartSec is set"));
+    /* The same file set is consistent for the restart warning only. */
+    NX_CHECK(nx_check_count(&report, NX_CHECK_ERROR) >= 2);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -190,5 +237,7 @@ int main(void)
     NX_RUN(nx_test_single_file_and_unknown_type);
     NX_RUN(nx_test_missing_directory_and_exec_unverified);
     NX_RUN(nx_test_report_renderings);
+    NX_RUN(nx_test_suppressed_errors_still_fail);
+    NX_RUN(nx_test_semantic_rules);
     NX_TEST_END();
 }
