@@ -1,0 +1,2 @@
+268 267 0:27 / /sys/fs/cgroup ro,nosuid,nodev - cgroup2 cgroup2 rw
+269 254 0:28 / /sys/fs/cgroup/memory rw,nosuid,nodev - cgroup cgroup rw,memory
