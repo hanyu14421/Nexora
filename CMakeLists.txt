@@ -149,6 +149,7 @@ set(NEXORA_SERVICE_SOURCES
     src/service/manager-event.c
     src/service/scheduler.c
     src/service/manager-plan.c
+    src/service/job.c
     src/service/manager-process.c
     src/service/manager-stop.c
     src/service/manager-reload.c

@@ -88,3 +88,21 @@ Dinit 参考模型。五值状态集合不变。
 
 新增 `test_lifecycle_kinds`：scripted 成功/失败、internal、group 聚合与释放、process 对 scripted 的就绪顺序。
 `test_unit_config` 增加 Kind/Ready 组合、冲突和非法指令解析测试。
+
+## 7. 事件驱动 Job 队列
+
+- 新增 `src/service/job.c`：start job 持有依赖计划并按 level 推进；stop job 持有反向依赖闭包
+  并按顺序逐 Unit 推进。`nx_manager_poll()` 每轮调用 `nx_mgr_jobs_step()`，不在调用线程里等待
+  scripted 启动或 STOPPING 进程退出。
+- `scripted` 的 `STARTING` 由 poll 观察：启动脚本退出 0 才转 `RUNNING`，非 0/超时转 `FAILED`；
+  依赖方在脚本就绪前保持在 `STOPPED`，不会提前启动。
+- STOPPING 改为非阻塞 step：进入 `STOPPING`、启动 ExecStop/终止进程、超时 SIGKILL、
+  containment 清理、最终 `STOPPED` 都由 poll 推进；ExecReload helper 的清理也由
+  `nx_mgr_reload_step()` 推进，stop 路径不再同步等待。
+- 新增 `nx_manager_start_async()` / `nx_manager_stop_async()` / `nx_manager_job_count()`；
+  同步 API 保留，内部用 `nx_mgr_wait_jobs()` 驱动同一队列。
+- 重复 start 合并到已有 start job；`start_queued` / `stop_queued` 仍处理反向请求。
+- 修复：STOPPING 重试时仍会重试失败的 ExecReload 清理，不再第二次跳过失败直接停服务；
+  `start` 对已经 `RUNNING` 的 Unit 返回成功，不误报“仍持有进程组”；已运行的 timer 重复触发
+  不会失败。
+- 新增 `test_job_queue` 七场景 62 checks；`test_conflicts`、timer 运行时、lifecycle 测试全部回归。

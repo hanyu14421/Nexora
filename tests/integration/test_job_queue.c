@@ -1,0 +1,243 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "harness.h"
+#include "tempdir.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include "nexora/service/manager.h"
+
+static uint64_t now_ms(void)
+{
+    struct timespec ts;
+
+    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+static bool poll_until(nx_manager *mgr, const char *name, nx_service_state want, unsigned ms)
+{
+    uint64_t deadline = now_ms() + ms;
+
+    while (now_ms() < deadline) {
+        (void)nx_manager_poll(mgr, 5);
+        if (nx_manager_state(mgr, name) == want) {
+            return true;
+        }
+    }
+    return nx_manager_state(mgr, name) == want;
+}
+
+static void nx_test_async_scripted_does_not_block(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    uint64_t begin;
+    uint64_t elapsed;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-script")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "setup.service",
+                          "[Lifecycle]\nKind=scripted\n[Service]\n"
+                          "ExecStart=/bin/sh -c 'sleep 0.8'\nTimeoutStartSec=4\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+
+    begin = now_ms();
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "setup", NX_ACTIVATION_EXPLICIT), NX_OK);
+    elapsed = now_ms() - begin;
+    NX_CHECK_INT(nx_manager_state(&mgr, "setup"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 1);
+    NX_CHECK(elapsed < 200);
+
+    (void)nx_manager_poll(&mgr, 0);
+    NX_CHECK_INT(nx_manager_state(&mgr, "setup"), NX_SERVICE_STARTING);
+    NX_CHECK(poll_until(&mgr, "setup", NX_SERVICE_RUNNING, 4000));
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 0);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+/* Dependent processes wait for a scripted unit's readiness instead of being
+ * started against a merely STARTING transaction. */
+static void nx_test_dependency_waits_for_scripted(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    uint64_t begin;
+    uint64_t elapsed;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-order")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "prepare.service",
+                          "[Lifecycle]\nKind=scripted\n[Service]\n"
+                          "ExecStart=/bin/sh -c 'sleep 0.8'\nTimeoutStartSec=4\n"));
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Unit]\nRequires=prepare\n[Service]\nType=simple\n"
+                          "ExecStart=/bin/sleep 30\nTimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+
+    begin = now_ms();
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "app", NX_ACTIVATION_EXPLICIT), NX_OK);
+    elapsed = now_ms() - begin;
+    NX_CHECK(elapsed < 200);
+    (void)nx_manager_poll(&mgr, 0);
+    NX_CHECK_INT(nx_manager_state(&mgr, "prepare"), NX_SERVICE_STARTING);
+    NX_CHECK_INT(nx_manager_state(&mgr, "app"), NX_SERVICE_STOPPED);
+    NX_CHECK(poll_until(&mgr, "prepare", NX_SERVICE_RUNNING, 4000));
+    NX_CHECK(poll_until(&mgr, "app", NX_SERVICE_RUNNING, 4000));
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+/* A stop request returns with a queued job; STOPPING is advanced by polls. */
+static void nx_test_async_stop_does_not_block(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    uint64_t begin;
+    uint64_t elapsed;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-stop")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
+                          "TimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&mgr, "app"), NX_OK);
+
+    begin = now_ms();
+    NX_CHECK_INT(nx_manager_stop_async(&mgr, "app"), NX_OK);
+    elapsed = now_ms() - begin;
+    NX_CHECK(elapsed < 200);
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 1);
+    (void)nx_manager_poll(&mgr, 0);
+    NX_CHECK_INT(nx_manager_state(&mgr, "app"), NX_SERVICE_STOPPING);
+    NX_CHECK(poll_until(&mgr, "app", NX_SERVICE_STOPPED, 4000));
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 0);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+/* Repeated start requests merge into the existing start job. */
+static void nx_test_duplicate_start_merges(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-merge")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "setup.service",
+                          "[Lifecycle]\nKind=scripted\n[Service]\n"
+                          "ExecStart=/bin/sh -c 'sleep 0.8'\nTimeoutStartSec=4\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "setup", NX_ACTIVATION_EXPLICIT), NX_OK);
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "setup", NX_ACTIVATION_EXPLICIT), NX_OK);
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 1);
+    NX_CHECK(poll_until(&mgr, "setup", NX_SERVICE_RUNNING, 4000));
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+/* Stop during scripted STARTING is recorded and applied after readiness. */
+static void nx_test_stop_queued_behind_scripted_start(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-stopqueue")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "setup.service",
+                          "[Lifecycle]\nKind=scripted\n[Service]\n"
+                          "ExecStart=/bin/sh -c 'sleep 0.6'\nTimeoutStartSec=4\n"
+                          "ExecStop=/bin/true\nTimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "setup", NX_ACTIVATION_EXPLICIT), NX_OK);
+    (void)nx_manager_poll(&mgr, 0);
+    NX_CHECK_INT(nx_manager_state(&mgr, "setup"), NX_SERVICE_STARTING);
+    NX_CHECK_INT(nx_manager_stop_async(&mgr, "setup"), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&mgr, "setup"), NX_SERVICE_STARTING);
+    NX_CHECK(poll_until(&mgr, "setup", NX_SERVICE_STOPPED, 5000));
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+/* Start during STOPPING is queued, not rejected as a stale process owner. */
+static void nx_test_start_queued_behind_stop(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-startqueue")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
+                          "TimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&mgr, "app"), NX_OK);
+    NX_CHECK_INT(nx_manager_stop_async(&mgr, "app"), NX_OK);
+    (void)nx_manager_poll(&mgr, 0);
+    NX_CHECK_INT(nx_manager_state(&mgr, "app"), NX_SERVICE_STOPPING);
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "app", NX_ACTIVATION_EXPLICIT), NX_OK);
+    NX_CHECK(poll_until(&mgr, "app", NX_SERVICE_RUNNING, 5000));
+    NX_CHECK_INT(nx_manager_stop(&mgr, "app"), NX_OK);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+/* Stop immediately after an async start, before the start job is stepped.
+ * The stop must queue behind the start instead of becoming a STOPPED no-op. */
+static void nx_test_stop_behind_queued_start(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-stopstart")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
+                          "TimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "app", NX_ACTIVATION_EXPLICIT), NX_OK);
+    NX_CHECK_INT(nx_manager_stop_async(&mgr, "app"), NX_OK);
+    NX_CHECK(poll_until(&mgr, "app", NX_SERVICE_RUNNING, 3000));
+    NX_CHECK(poll_until(&mgr, "app", NX_SERVICE_STOPPED, 5000));
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 0);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+int main(void)
+{
+    NX_TEST_BEGIN();
+    NX_RUN(nx_test_async_scripted_does_not_block);
+    NX_RUN(nx_test_dependency_waits_for_scripted);
+    NX_RUN(nx_test_async_stop_does_not_block);
+    NX_RUN(nx_test_duplicate_start_merges);
+    NX_RUN(nx_test_stop_queued_behind_scripted_start);
+    NX_RUN(nx_test_start_queued_behind_stop);
+    NX_RUN(nx_test_stop_behind_queued_start);
+    NX_TEST_END();
+}

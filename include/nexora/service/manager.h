@@ -15,6 +15,7 @@
 #include "nexora/common/error.h"
 #include "nexora/config/unit.h"
 #include "nexora/log/log.h"
+#include "nexora/service/dependency.h"
 #include "nexora/service/event.h"
 #include "nexora/service/graph.h"
 #include "nexora/service/process.h"
@@ -27,6 +28,7 @@ extern "C" {
 #define NX_SERVICE_FD_MAX 8
 #define NX_SERVICE_FDNAME_MAX 48
 #define NX_INSTANCE_MAX 8
+#define NX_JOB_MAX 8
 
 typedef struct nx_manager nx_manager;
 
@@ -54,6 +56,32 @@ typedef struct {
     uint64_t dropped_lines;
 } nx_service_output;
 
+/* One queued manager transition. A start job owns a dependency plan and
+ * advances one level at a time; a stop job owns a reverse-dependency order.
+ * Jobs never wait for a child: nx_manager_poll() advances them, so a scripted
+ * STARTING state or a STOPPING process no longer blocks the event loop. */
+typedef enum {
+    NX_JOB_START = 1,
+    NX_JOB_STOP
+} nx_job_kind;
+
+typedef struct {
+    uint64_t id;
+    nx_job_kind kind;
+    bool active;
+    bool done;
+    nx_error result;
+    nx_start_plan plan;
+    size_t level;
+    size_t stop_order[NX_UNIT_MAX];
+    size_t stop_count;
+    size_t stop_pos;
+    char target[NX_UNIT_NAME_MAX];
+    bool require_target;
+    bool release;
+    uint64_t deadline_ms;
+} nx_job;
+
 typedef struct {
     nx_unit unit;
     nx_manager *owner; /* set on load; used only for event emission */
@@ -78,6 +106,9 @@ typedef struct {
     uint64_t reload_deadline_ms;
 
     uint64_t stop_deadline_ms;
+    uint64_t start_deadline_ms;
+    bool stop_signaled;
+    bool start_timeout_hit;
     uint64_t restart_at_ms;
     bool restart_pending;
     bool stop_timeout_hit;
@@ -162,6 +193,9 @@ typedef struct {
 struct nx_manager {
     nx_service services[NX_UNIT_MAX];
     size_t count;
+    nx_job jobs[NX_JOB_MAX];
+    uint64_t job_seq;
+    bool in_poll;
     nx_instance instances[NX_INSTANCE_MAX];
     size_t instance_count;
     unsigned instance_seq;
@@ -226,6 +260,15 @@ bool nx_manager_is_explicit(const nx_manager *mgr, const char *name);
 nx_error nx_manager_start(nx_manager *mgr, const char *name);
 nx_error nx_manager_start_from(nx_manager *mgr, const char *name,
                                nx_activation_reason source);
+/* Queue one start request and return immediately. The dependency closure is
+ * advanced by nx_manager_poll(); dependents wait until every lower level unit
+ * is RUNNING, so a scripted readiness transaction never blocks the loop. */
+nx_error nx_manager_start_async(nx_manager *mgr, const char *name,
+                                nx_activation_reason source);
+/* Queue a stop closure and return immediately. The reverse-dependency order
+ * and per-unit STOPPING steps are advanced by nx_manager_poll(). */
+nx_error nx_manager_stop_async(nx_manager *mgr, const char *name);
+size_t nx_manager_job_count(const nx_manager *mgr);
 
 /* The one activation entry point. The packet kind decides the lifecycle
  * class: SERVICE starts the long-running unit with a listener set, CONNECTION
@@ -242,7 +285,8 @@ bool nx_manager_instance_name(const nx_manager *mgr, size_t index, char *out, si
 nx_error nx_manager_start_all(nx_manager *mgr);
 
 /* Stop the named unit and every loaded unit that Requires it (reverse
- * dependency propagation). SIGKILL is used only after TimeoutStopSec. */
+ * dependency propagation). Drives queued jobs to completion; SIGKILL is used
+ * only after TimeoutStopSec. */
 nx_error nx_manager_stop(nx_manager *mgr, const char *name);
 
 /* Stop then start again. */

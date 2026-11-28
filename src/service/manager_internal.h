@@ -22,6 +22,18 @@ void nx_mgr_set_release(const nx_manager *mgr, const char *name);
 void nx_mgr_release_unused_dependencies(nx_manager *mgr, const char *name, bool *visited);
 void nx_mgr_release_after_failed_start(nx_manager *mgr, const char *name);
 nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool release);
+nx_error nx_mgr_stop_with_release_async(nx_manager *mgr, const char *name, bool release);
+nx_error nx_mgr_stop_step(nx_manager *mgr, nx_service *svc, bool *done);
+
+void nx_mgr_jobs_init(nx_manager *mgr);
+unsigned nx_mgr_jobs_step(nx_manager *mgr);
+size_t nx_mgr_jobs_active(const nx_manager *mgr);
+nx_error nx_mgr_enqueue_start_plan(nx_manager *mgr, const nx_start_plan *plan,
+                                   const char *target, bool require_target);
+nx_error nx_mgr_enqueue_stop(nx_manager *mgr, const char *name, bool release);
+nx_error nx_mgr_wait_jobs(nx_manager *mgr, unsigned timeout_ms);
+bool nx_mgr_job_covers(const nx_manager *mgr, size_t service_index);
+bool nx_mgr_start_job_covers(const nx_manager *mgr, size_t service_index);
 nx_service *nx_mgr_find_service(nx_manager *mgr, const char *name);
 bool nx_mgr_list_contains(const char *list, size_t count, const char *name);
 void nx_mgr_handle_exit(nx_manager *mgr, nx_service *svc);
@@ -31,7 +43,6 @@ bool nx_mgr_exec_stop_step(nx_service *svc);
 bool nx_mgr_reload_step(nx_service *svc);
 typedef bool (*nx_mgr_reload_reap_hook)(void);
 void nx_mgr_set_reload_reap_hook(nx_mgr_reload_reap_hook hook);
-bool nx_mgr_reload_abort(nx_service *svc);
 void nx_mgr_propagate_failure(nx_manager *mgr, const nx_service *failed);
 bool nx_mgr_unit_conflicts(const nx_unit *a, const nx_unit *b);
 nx_error nx_mgr_stop_conflicts(nx_manager *mgr, const nx_start_plan *plan);

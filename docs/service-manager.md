@@ -95,7 +95,8 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
   `transient_leases` 与活跃 `Requires` 数量表示实例租约和依赖激活；`explicit_active` 仍是唯一
   的 owner 决策，来源位只用于展示，不参与停止判定。`nx status` 同时输出
   `target=` 和 `active=`。
-- `STARTING` 只覆盖 fork/exec 握手，非常短。
+- `STARTING` 覆盖 fork->exec 握手；对 `Kind=scripted`，它覆盖整个启动事务，脚本退出 0 才进入
+  `RUNNING`。这个等待不再占据启动调用线程，而是由 job 队列在 `nx_manager_poll()` 中推进。
 - `RUNNING` 表示进程已成功 exec；立即崩溃会被事件循环发现并进入重启或 `FAILED`；`Restart=no` 时正常退出（exit 0）直接回到 `STOPPED`。
 - `FAILED` 表示未成功启动、异常退出且不再重启，或触发启动次数限制。等待自动重启期间服务保持 `FAILED` 且 `restart_pending=true`，避免把“计划重启”伪装成运行中。
 - **运行相位不是状态**：`nx_service_phase` 由当前生命周期状态与操作标志派生，只用于 status/CLI/工具展示：
@@ -106,6 +107,16 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
   操作相位不会掩盖主服务崩溃或停止。相位不参与迁移、不写入 `nx_lifecycle`，也不存在
   `nx_service_state` 的 activating/reloading/cleanup 成员。每次合法迁移都会发布
   `NX_EVENT_STATE`，其中同时携带旧状态、新状态和派生相位。
+- **事件驱动 Job 队列**：启动计划与停止闭包都编码为 `nx_job`，由 `nx_manager_poll()` 每次推进
+  一小步，不在 manager 线程里 sleep 等待。启动 job 按依赖层级推进：只有低层 Unit 全部 `RUNNING`
+  才启动下一层；`scripted` 处于 `STARTING` 时依赖方保持 `STOPPED`，脚本退出 0 后由同一事件循环
+  继续。停止 job 按反向依赖顺序推进，`SIGTERM`、`ExecStop` helper、超时 `SIGKILL`、进程组
+  quiescence 都由 poll 驱动，`STOPPING` 不再阻塞调用线程。同一目标的重复启动会合并到已有 job，
+  停止中启动/启动中停止仍通过 `start_queued` / `stop_queued` 保留请求。
+- `nx_manager_start_async()` / `nx_manager_stop_async()` 只入队并立即返回；
+  `nx_manager_start()` / `nx_manager_stop()` 保留同步兼容语义，内部调用 `nx_mgr_wait_jobs()`
+  驱动同一个 job 队列直到完成或超时。job 队列上限 `NX_JOB_MAX`，同一 manager 同时活跃的
+  转换超过上限时返回 `NX_ERR_CONFLICT`，不会静默丢弃请求。
 - **唯一状态所有者**：`nx_service` 和 `nx_instance` 都只嵌入一个 `nx_lifecycle` 记录。
   `nx_lifecycle` 对外是不透明存储，结构体布局只在 `src/service/state.c` 内定义；读取必须使用
   `nx_lifecycle_state()` / `nx_lifecycle_since()` / `nx_lifecycle_reason()`，写入只能经过
@@ -238,10 +249,13 @@ nx_unit_diag diag;
 nx_manager_init(&mgr);
 nx_manager_load_dir(&mgr, "/etc/nexora", &diag);
 
-nx_manager_start(&mgr, "web");        /* 含依赖闭包；未运行则返回错误 */
+nx_manager_start(&mgr, "web");        /* 入队并驱动到完成；含依赖闭包 */
+nx_manager_start_async(&mgr, "web", NX_ACTIVATION_EXPLICIT); /* 只入队 */
 nx_manager_state(&mgr, "web");
-nx_manager_poll(&mgr, 100);           /* 退出、停止超时、重启定时器 */
-nx_manager_stop(&mgr, "web");         /* 先停 Requires 它的服务 */
+nx_manager_poll(&mgr, 100);           /* 推进 job、退出、超时、重启定时器 */
+nx_manager_stop(&mgr, "web");         /* 入队并驱动到完成；先停 Requires 它的服务 */
+nx_manager_stop_async(&mgr, "web");   /* 只入队，STOPPING 由 poll 推进 */
+nx_manager_job_count(&mgr);
 nx_manager_restart(&mgr, "web");
 nx_manager_shutdown(&mgr);
 ```
@@ -766,6 +780,12 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
   - 注入 reload reap 失败时 stop 返回错误并保持 `STOPPING`，恢复后下一次 stop 完成回收；
   - 主服务在 reload 期间崩溃时相位立即显示 `failed`，不被 `reloading` 掩盖，helper 仍受监督；
   - 独立 CLI `reload` 明确返回不可用，不伪装成已控制运行中的 Manager。
+- `test_job_queue`（真实子进程）：
+  - `start_async` 对 `scripted` 启动事务立即返回，状态经 poll 进入 `STARTING`，脚本退出后到 `RUNNING`；
+  - 依赖方在 scripted 就绪前保持 `STOPPED`，不会提前 launch；
+  - `stop_async` 立即返回，`STOPPING` 由后续 poll 推进到 `STOPPED`；
+  - 同一目标的重复 start 合并为一个 job；scripted 启动中 stop 会排队并在就绪后执行；
+  - STOPPING 中 start 会排队，停止完成后重新启动。
 - `test_restart_stress`（真实子进程）：
   - 5 轮运行中 restart：`RUNNING -> restart -> 旧 PID 消失、新 PID 建立 -> RUNNING`，
     每轮断言 PID 变化且旧 PID `kill(pid, 0)` 返回 ESRCH；
@@ -775,6 +795,8 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
 ## 10. 明确未实现（P1 及以后）
 
 - `Type=exec/forking/oneshot/notify/dbus`，`RemainAfterExit`，`PIDFile`。
+- systemd 式 job id、generation、事务 merge/replace/isolate/整体回滚；当前只合并同一目标的
+  重复 start，并有有界 FIFO job 队列，不提供 `systemctl` 级 job 查询。
 - systemd 的 `MaxConnectionsPerSource`、`PassCredentials`、`SocketUser/SocketGroup`、
   `DirectoryMode`、`BindDevice`、SELinux 标签。
 - getdump/setdump 受 16 个 fd

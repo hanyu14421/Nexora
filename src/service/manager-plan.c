@@ -5,52 +5,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
-
-/* A scripted start command is a readiness transaction, not a daemon. Wait
- * for its exit inside the start request so dependents never start against
- * a merely STARTING script. STOPPING remains observable, but a stop cannot
- * interleave with this bounded transaction because the manager is single-
- * threaded; the target queue still records an opposite request for later. */
-static nx_error wait_scripted_start(nx_manager *mgr, nx_service *svc)
-{
-    uint64_t deadline = nx_mgr_now_ms() + (uint64_t)svc->unit.timeout_start_sec * 1000u;
-
-    while (nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING && svc->has_proc) {
-        struct timespec pause = {0, 5 * 1000 * 1000};
-        uint64_t now = nx_mgr_now_ms();
-
-        if (nx_proc_poll(&svc->proc) || svc->proc.exited) {
-            uint64_t kill_deadline = now + 2000u;
-            while (nx_proc_group_alive(&svc->proc) && nx_mgr_now_ms() < kill_deadline) {
-                (void)nx_mgr_kill_process_group(&svc->proc);
-                (void)nanosleep(&pause, NULL);
-            }
-            nx_mgr_handle_exit(mgr, svc);
-            break;
-        }
-        if (now >= deadline) {
-            (void)nx_mgr_kill_process_group(&svc->proc);
-            while (nx_proc_group_alive(&svc->proc) && nx_mgr_now_ms() < now + 2000u) {
-                (void)nanosleep(&pause, NULL);
-            }
-            nx_mgr_handle_exit(mgr, svc);
-            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
-                           "startup command of '%s' timed out", svc->unit.name);
-            return NX_ERR_TIMEOUT;
-        }
-        (void)nanosleep(&pause, NULL);
-    }
-    if (nx_lifecycle_state(&svc->life) != NX_SERVICE_RUNNING) {
-        if (mgr->last_error[0] == '\0') {
-            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
-                           "startup command of '%s' failed", svc->unit.name);
-        }
-        return NX_ERR_IO;
-    }
-    return NX_OK;
-}
 
 nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
 {
@@ -92,12 +47,17 @@ nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
         return NX_ERR_INTERNAL;
     }
     svc->start_queued = false;
-    svc->stop_queued = false;
+    /* Preserve stop_queued: a stop that arrived after this start job was
+     * queued must still be applied once the service reaches RUNNING. A later
+     * start request clears it in nx_manager_start_from(). */
     svc->release_pending = false;
     svc->release_retry_at_ms = 0;
     nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
     svc->restart_pending = false;
     svc->stop_timeout_hit = false;
+    svc->start_timeout_hit = false;
+    svc->start_deadline_ms = 0;
+    svc->stop_signaled = false;
     svc->fail_after_stop = false;
     svc->group_kill_sent = false;
     if (svc->unit.kind == NX_UNIT_KIND_INTERNAL || svc->unit.kind == NX_UNIT_KIND_GROUP) {
@@ -150,8 +110,10 @@ nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
     svc->last_exit_code = -1;
     svc->last_signal = 0;
     if (svc->unit.kind == NX_UNIT_KIND_SCRIPTED) {
+        svc->start_deadline_ms = nx_mgr_now_ms() +
+                                 (uint64_t)svc->unit.timeout_start_sec * 1000u;
         nx_mgr_set_reason(svc, "waiting for startup command to exit");
-        return wait_scripted_start(mgr, svc);
+        return NX_OK;
     }
     (void)nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "running");
     return NX_OK;
@@ -212,50 +174,42 @@ static nx_error plan_check_conflicts(nx_manager *mgr, const nx_start_plan *plan,
 nx_error nx_mgr_run_plan(nx_manager *mgr, const nx_start_plan *plan, size_t service_count,
                          const char *target, bool require_target, unsigned *failed)
 {
-    size_t lv;
-    size_t i;
     nx_error plan_err;
+    nx_error err;
+    size_t i;
 
     plan_err = plan_check_conflicts(mgr, plan, service_count);
     if (plan_err != NX_OK) {
         return plan_err;
     }
-    for (lv = 0; lv < plan->level_count; lv++) {
-        for (i = 0; i < plan->count; i++) {
-            nx_service *svc;
-            char dep_name[NX_UNIT_NAME_MAX];
-
-            if (plan->entries[i].level != lv || plan->entries[i].index >= service_count) {
-                continue;
-            }
-            svc = &mgr->services[plan->entries[i].index];
-            if (nx_lifecycle_state(&svc->life) == NX_SERVICE_RUNNING || nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
-                continue;
-            }
-            if (nx_mgr_required_dep_unavailable(mgr, &svc->unit, dep_name, sizeof(dep_name))) {
-                char why[128];
-                (void)snprintf(why, sizeof(why), "required unit '%s' is not running", dep_name);
-                if (nx_lifecycle_state(&svc->life) == NX_SERVICE_FAILED) {
-                    nx_mgr_set_reason(svc, why);
-                } else {
-                    (void)nx_mgr_set_state(svc, NX_SERVICE_FAILED, why);
-                }
-                (*failed)++;
-                continue;
-            }
-            if (nx_mgr_start_unit(mgr, svc) != NX_OK) {
-                (*failed)++;
-            }
+    err = nx_mgr_enqueue_start_plan(mgr, plan, target, require_target);
+    if (err != NX_OK) {
+        return err;
+    }
+    if (mgr->in_poll) {
+        *failed = 0;
+        return NX_OK;
+    }
+    err = nx_mgr_wait_jobs(mgr, 120000u);
+    if (err == NX_ERR_TIMEOUT) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                       "start plan did not complete in job queue");
+        return err;
+    }
+    *failed = 0;
+    for (i = 0; i < plan->count; i++) {
+        if (plan->entries[i].index < service_count &&
+            nx_lifecycle_state(&mgr->services[plan->entries[i].index].life) !=
+                NX_SERVICE_RUNNING) {
+            (*failed)++;
         }
     }
     if (target != NULL) {
         nx_service *svc = nx_mgr_find_service(mgr, target);
-        if (svc == NULL ||
-            (require_target && nx_lifecycle_state(&svc->life) != NX_SERVICE_RUNNING &&
-             !(svc->unit.kind == NX_UNIT_KIND_SCRIPTED &&
-               nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING))) {
-            (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "unit '%s' is not running",
-                           target);
+        if (svc == NULL || (require_target &&
+                            nx_lifecycle_state(&svc->life) != NX_SERVICE_RUNNING)) {
+            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                           "unit '%s' is not running", target);
             return NX_ERR_IO;
         }
     }

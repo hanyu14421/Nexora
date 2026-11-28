@@ -71,43 +71,6 @@ static bool reload_reap(nx_service *svc)
     return svc->reload.reaped;
 }
 
-bool nx_mgr_reload_abort(nx_service *svc)
-{
-    bool has_helper;
-    nx_stop_result result;
-    uint64_t deadline;
-
-    if (svc == NULL || !svc->reload_active) {
-        return true;
-    }
-    if (!svc->reload.active && !svc->reload.exited &&
-        svc->reload.containment == NULL) {
-        svc->reload_active = false;
-        return true;
-    }
-    has_helper = svc->reload.active || svc->reload.exited || svc->reload.containment != NULL;
-    deadline = nx_mgr_now_ms() + 2000u;
-    result = nx_mgr_stop_process(&svc->reload, &has_helper, deadline, NULL);
-    if (result == NX_STOP_STILL_ALIVE) {
-        nx_mgr_set_reason(svc, "ExecReload cleanup failed; retaining supervision");
-        return false;
-    }
-    if (result == NX_STOP_EXITED && !reload_reap(svc)) {
-        nx_mgr_set_reason(svc, "ExecReload reap failed; retaining supervision");
-        return false;
-    }
-    if (!svc->reload.reaped) {
-        nx_mgr_set_reason(svc, "ExecReload reap failed; retaining supervision");
-        return false;
-    }
-    if (svc->reload.containment == NULL) {
-        svc->reload_active = false;
-        return true;
-    }
-    nx_mgr_set_reason(svc, "ExecReload containment cleanup failed; retaining supervision");
-    return false;
-}
-
 bool nx_mgr_reload_step(nx_service *svc)
 {
     nx_proc *helper = &svc->reload;

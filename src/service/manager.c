@@ -83,6 +83,7 @@ void nx_manager_init(nx_manager *mgr)
     for (i = 0; i < NX_INSTANCE_MAX; i++) {
         nx_output_init(&mgr->instances[i].output);
     }
+    nx_mgr_jobs_init(mgr);
 }
 
 const char *nx_manager_error_message(const nx_manager *mgr)
@@ -230,6 +231,15 @@ void nx_mgr_handle_exit(nx_manager *mgr, nx_service *svc)
 
     (void)nx_output_drain(mgr, &svc->output, "service", svc->unit.name, 0);
     quiescence = nx_proc_group_state(&svc->proc);
+    if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING &&
+        (quiescence == NX_PROC_GROUP_LIVE || quiescence == NX_PROC_GROUP_UNKNOWN)) {
+        /* Keep the leader zombie unreaped while stopping: its PID anchors the
+         * original PGID for scan_fallback(), and reaping it would make
+         * nx_proc_group_state() report EMPTY_KERNEL without observing the
+         * surviving group members. Poll escalates at the stop deadline. */
+        nx_mgr_set_reason(svc, "leader exited; waiting for group quiescence");
+        return;
+    }
     if (svc->proc.exited) {
         nx_proc_reap(&svc->proc);
     }
@@ -372,6 +382,7 @@ static unsigned poll_once(nx_manager *mgr)
     unsigned changed = 0;
     uint64_t now = nx_mgr_now_ms();
 
+    mgr->in_poll = true;
     /* stdout/stderr must be drained before lifecycle decisions so final
      * output is not lost when a process is reaped in this iteration. */
     nx_mgr_drain_outputs(mgr);
@@ -397,7 +408,13 @@ static unsigned poll_once(nx_manager *mgr)
             }
             if (leader_exited) {
                 if (nx_proc_group_alive(&svc->proc)) {
-                    if (!svc->group_kill_sent) {
+                    if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING) {
+                        /* A graceful stop owns the group until its deadline:
+                         * the leader may exit first while descendants finish
+                         * their own cleanup. Escalation is deadline-driven. */
+                        nx_mgr_set_reason(svc,
+                                          "leader exited; group finishing; waiting for stop deadline");
+                    } else if (!svc->group_kill_sent) {
                         bool transitioned = false;
                         nx_error kill_err;
                         if (nx_lifecycle_state(&svc->life) == NX_SERVICE_RUNNING) {
@@ -433,12 +450,26 @@ static unsigned poll_once(nx_manager *mgr)
                             }
                         }
                     }
+                    if (nx_lifecycle_state(&svc->life) != NX_SERVICE_STOPPING) {
+                        continue;
+                    }
+                } else {
+                    nx_mgr_handle_exit(mgr, svc);
+                    changed++;
                     continue;
                 }
-                nx_mgr_handle_exit(mgr, svc);
-                changed++;
-                continue;
             }
+        }
+        if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING &&
+            svc->unit.kind == NX_UNIT_KIND_SCRIPTED && svc->has_proc &&
+            svc->start_deadline_ms != 0 && now >= svc->start_deadline_ms &&
+            !svc->start_timeout_hit) {
+            svc->start_timeout_hit = true;
+            nx_mgr_set_reason(svc, "startup command timeout, killing");
+            (void)nx_mgr_kill_process_group(&svc->proc);
+            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                           "startup command of '%s' timed out", svc->unit.name);
+            changed++;
         }
         if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING && svc->has_proc && svc->proc.active &&
             now >= svc->stop_deadline_ms && !svc->stop_timeout_hit) {
@@ -482,6 +513,9 @@ static unsigned poll_once(nx_manager *mgr)
                 svc->release_pending = false;
                 nx_mgr_release_unused_dependencies(mgr, svc->unit.name, NULL);
                 changed++;
+            } else if (nx_mgr_job_covers(mgr, i)) {
+                /* A queued stop already owns this unit and its closure; an
+                 * independent release stop would duplicate the transition. */
             } else if (now >= svc->release_retry_at_ms) {
                 /* The release responsibility is manager-level and survives
                  * the instance lease array that created it. Retry here even
@@ -499,6 +533,8 @@ static unsigned poll_once(nx_manager *mgr)
             changed++;
         }
     }
+    changed += nx_mgr_jobs_step(mgr);
+    mgr->in_poll = false;
     return changed;
 }
 
