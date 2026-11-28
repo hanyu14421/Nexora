@@ -2,13 +2,8 @@
 
 #include "nexora/service/event.h"
 
-#include <ctype.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <stdio.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
 
 static uint64_t monotonic_ms(void)
 {
@@ -133,24 +128,6 @@ const char *nx_event_type_name(nx_event_type type)
     }
 }
 
-const char *nx_log_level_name(nx_log_level level)
-{
-    switch (level) {
-    case NX_LOG_DEBUG:
-        return "debug";
-    case NX_LOG_INFO:
-        return "info";
-    case NX_LOG_NOTICE:
-        return "notice";
-    case NX_LOG_WARN:
-        return "warn";
-    case NX_LOG_ERROR:
-        return "error";
-    default:
-        return "unknown";
-    }
-}
-
 static nx_log_level event_level(const nx_event *event)
 {
     switch (event->type) {
@@ -173,140 +150,27 @@ static nx_log_level event_level(const nx_event *event)
     }
 }
 
-static void append_sanitized(char *dst, size_t cap, const char *src)
-{
-    size_t used = strlen(dst);
-    size_t i = 0;
-
-    while (src != NULL && src[i] != '\0' && used + 1 < cap) {
-        unsigned char ch = (unsigned char)src[i++];
-        char out = (char)ch;
-        if (ch == '"' || ch == '\\') {
-            out = '\'';
-        } else if (ch < 0x20 || ch == 0x7f) {
-            out = ' ';
-        }
-        dst[used++] = out;
-    }
-    dst[used] = '\0';
-}
-
-void nx_log_init(nx_log_sink *log)
-{
-    if (log == NULL) {
-        return;
-    }
-    memset(log, 0, sizeof(*log));
-    log->fd = -1;
-    log->min_level = NX_LOG_INFO;
-}
-
-nx_error nx_log_open(nx_log_sink *log, const char *path, nx_log_level min_level,
-                     const char *unit_filter)
-{
-    int fd;
-
-    if (log == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    nx_log_close(log);
-    nx_log_init(log);
-    log->min_level = min_level;
-    if (unit_filter != NULL) {
-        (void)snprintf(log->unit, sizeof(log->unit), "%s", unit_filter);
-    }
-    if (path == NULL || path[0] == '\0' || strcmp(path, "-") == 0) {
-        log->fd = STDERR_FILENO;
-        log->owns_fd = false;
-        return NX_OK;
-    }
-    fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NONBLOCK, 0640);
-    if (fd < 0) {
-        return NX_ERR_IO;
-    }
-    log->fd = fd;
-    log->owns_fd = true;
-    return NX_OK;
-}
-
-void nx_log_set_filter(nx_log_sink *log, nx_log_level min_level, const char *unit_filter,
-                       const char *module_filter)
-{
-    if (log == NULL) {
-        return;
-    }
-    log->min_level = min_level;
-    log->unit[0] = '\0';
-    log->module[0] = '\0';
-    if (unit_filter != NULL && unit_filter[0] != '\0') {
-        (void)snprintf(log->unit, sizeof(log->unit), "%s", unit_filter);
-    }
-    if (module_filter != NULL && module_filter[0] != '\0') {
-        (void)snprintf(log->module, sizeof(log->module), "%s", module_filter);
-    }
-}
-
-void nx_log_close(nx_log_sink *log)
-{
-    if (log == NULL) {
-        return;
-    }
-    if (log->owns_fd && log->fd >= 0) {
-        (void)close(log->fd);
-    }
-    log->fd = -1;
-    log->owns_fd = false;
-}
-
 bool nx_log_event(nx_log_sink *log, const nx_event *event)
 {
-    char line[NX_EVENT_LOG_LINE_MAX];
-    char stamp[32];
-    char message[NX_EVENT_MESSAGE_MAX];
-    struct timespec now;
-    struct tm tm;
-    nx_log_level level;
-    ssize_t written;
-    size_t len;
+    nx_log_record record;
 
     if (log == NULL || event == NULL || log->fd < 0) {
         return false;
     }
-    level = event_level(event);
-    if (level < log->min_level) {
-        return true;
-    }
-    if (log->unit[0] != '\0' && strcmp(log->unit, event->unit) != 0) {
-        return true;
-    }
-    if (log->module[0] != '\0' && strcmp(log->module, event->module) != 0) {
-        return true;
-    }
-    (void)clock_gettime(CLOCK_REALTIME, &now);
-    if (gmtime_r(&now.tv_sec, &tm) == NULL ||
-        strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S", &tm) == 0) {
-        (void)snprintf(stamp, sizeof(stamp), "1970-01-01T00:00:00");
-    }
-    message[0] = '\0';
-    append_sanitized(message, sizeof(message), event->message);
-    (void)snprintf(line, sizeof(line),
-                   "ts=%s.%03ldZ level=%s module=%s unit=%s type=%s old=%s new=%s phase=%s "
-                   "result=%s pid=%d req=%llu msg=\"%s\"\n",
-                   stamp, now.tv_nsec / 1000000L, nx_log_level_name(level),
-                   event->module[0] == '\0' ? "-" : event->module,
-                   event->unit[0] == '\0' ? "-" : event->unit,
-                   nx_event_type_name(event->type), nx_service_state_name(event->old_state),
-                   nx_service_state_name(event->new_state),
-                   nx_service_phase_name(event->phase), nx_error_name(event->result), event->pid,
-                   (unsigned long long)event->request_id, message);
-    len = strlen(line);
-    written = write(log->fd, line, len);
-    if (written < 0 || (size_t)written != len) {
-        log->dropped++;
-        return false;
-    }
-    log->written++;
-    return true;
+    memset(&record, 0, sizeof(record));
+    record.level = event_level(event);
+    record.module = event->module;
+    record.unit = event->unit;
+    record.type = nx_event_type_name(event->type);
+    record.old_state = nx_service_state_name(event->old_state);
+    record.new_state = nx_service_state_name(event->new_state);
+    record.phase = nx_service_phase_name(event->phase);
+    record.result = nx_error_name(event->result);
+    record.pid = event->pid > 0 ? event->pid : -1;
+    record.has_request_id = event->request_id != 0;
+    record.request_id = event->request_id;
+    record.message = event->message;
+    return nx_log_write(log, &record);
 }
 
 size_t nx_event_bus_drain_log(nx_event_bus *bus, nx_log_sink *log, size_t limit)

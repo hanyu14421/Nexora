@@ -6,7 +6,7 @@
  * full subscriber queue cannot stall a state transition.
  *
  * Consumers pull records from the ring:
- *   - the structured text log drains at most a bounded number per loop;
+ *   - the structured log drains at most a bounded number per loop;
  *   - IPC subscriptions replay from a per-client sequence number;
  *   - a full ring drops the oldest records and exposes a dropped counter.
  */
@@ -19,6 +19,7 @@
 
 #include "nexora/common/error.h"
 #include "nexora/config/unit.h"
+#include "nexora/log/log.h"
 #include "nexora/service/state.h"
 
 #ifdef __cplusplus
@@ -81,38 +82,16 @@ uint64_t nx_event_bus_latest(const nx_event_bus *bus);
 uint64_t nx_event_bus_oldest(const nx_event_bus *bus);
 uint64_t nx_event_bus_dropped(const nx_event_bus *bus);
 
-typedef enum {
-    NX_LOG_DEBUG = 0,
-    NX_LOG_INFO,
-    NX_LOG_NOTICE,
-    NX_LOG_WARN,
-    NX_LOG_ERROR
-} nx_log_level;
+/* Sink ownership, formatting and rotation live in nexora/log/log.h; the
+ * event layer only adapts an nx_event into an nx_log_record. */
 
-typedef struct {
-    int fd;
-    bool owns_fd;
-    nx_log_level min_level;
-    char unit[NX_UNIT_NAME_MAX];   /* empty means no unit filter */
-    char module[NX_EVENT_MODULE_MAX]; /* empty means no module filter */
-    uint64_t written;
-    uint64_t dropped;
-} nx_log_sink;
-
-void nx_log_init(nx_log_sink *log);
-nx_error nx_log_open(nx_log_sink *log, const char *path, nx_log_level min_level,
-                     const char *unit_filter);
-void nx_log_close(nx_log_sink *log);
-void nx_log_set_filter(nx_log_sink *log, nx_log_level min_level, const char *unit_filter,
-                       const char *module_filter);
-
-/* Format one event and write it best-effort. The core never waits for a slow
- * sink beyond one bounded write; a failed write increments dropped. */
+/* Format one event as a JSON line and write it best-effort. The core never
+ * waits for a slow sink beyond one bounded write; a failed write increments
+ * dropped. */
 bool nx_log_event(nx_log_sink *log, const nx_event *event);
 size_t nx_event_bus_drain_log(nx_event_bus *bus, nx_log_sink *log, size_t limit);
 
 const char *nx_event_type_name(nx_event_type type);
-const char *nx_log_level_name(nx_log_level level);
 
 /* The Service Manager calls this after every legal state transition and after
  * each control operation. A hook must copy what it needs and return promptly;
