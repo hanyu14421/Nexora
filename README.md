@@ -150,7 +150,7 @@ nx_manager_stop(&mgr, "web");
 
 状态记录对外不透明，生命周期状态由统一引擎维护；当前实现中只有 `src/service/state.c` 负责写入状态。
 
-更多语义、配置子集和限制见 [Service Manager 设计文档](docs/service-manager.md)。
+`nx-runtime` 会把已准备的 Socket/Timer 注册为 prepared internal 节点，因此 Service 可以 `Requires=web.socket` / `Requires=job.timer` 做启动排序；独立 Manager 没有外部激活引擎，会在计划阶段报缺失。更多语义、配置子集和限制见 [Service Manager 设计文档](docs/service-manager.md)。
 
 ## 日志
 

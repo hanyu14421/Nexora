@@ -32,6 +32,24 @@ static void append_cleanup_error(char *summary, size_t cap, const char *name,
                    name, message == NULL || message[0] == '\0' ? "failed" : message);
 }
 
+static void name_with_suffix(char *dst, size_t cap, const char *stem, const char *suffix)
+{
+    size_t stem_len = strlen(stem);
+    size_t suffix_len = strlen(suffix);
+
+    if (cap == 0) {
+        return;
+    }
+    if (stem_len + suffix_len >= cap) {
+        stem_len = cap - 1u - suffix_len;
+    }
+    if (stem_len > 0) {
+        memcpy(dst, stem, stem_len);
+    }
+    memcpy(dst + stem_len, suffix, suffix_len);
+    dst[stem_len + suffix_len] = '\0';
+}
+
 static void normalize_service_name(char *name)
 {
     size_t len = strlen(name);
@@ -181,6 +199,40 @@ nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *
     err = validate_links(runtime);
     if (err != NX_OK) {
         return err;
+    }
+    {
+        char names[NX_SOCKET_UNIT_MAX + NX_TIMER_MAX][NX_UNIT_NAME_MAX];
+        const char *refs[NX_SOCKET_UNIT_MAX + NX_TIMER_MAX];
+        size_t name_count = 0;
+        size_t i;
+
+        /* Parsed units store the filename stem; the dependency graph uses the
+         * full unit name so a socket and service with the same stem stay
+         * distinct. */
+        for (i = 0; i < runtime->activation.unit_count &&
+                    name_count < sizeof(refs) / sizeof(refs[0]); i++) {
+            name_with_suffix(names[name_count], sizeof(names[name_count]),
+                             runtime->activation.units[i].name, ".socket");
+            refs[name_count] = names[name_count];
+            name_count++;
+        }
+        for (i = 0; i < runtime->timers.unit_count &&
+                    name_count < sizeof(refs) / sizeof(refs[0]); i++) {
+            name_with_suffix(names[name_count], sizeof(names[name_count]),
+                             runtime->timers.units[i].name, ".timer");
+            refs[name_count] = names[name_count];
+            name_count++;
+        }
+        /* Sockets are bound and timers are armed by nx_runtime_start() before
+         * any service can be started. Registering them as prepared internal
+         * nodes lets a service Require= a .socket/.timer and get correct
+         * ordering/release semantics without the manager spawning anything. */
+        err = nx_manager_register_prepared_units(&runtime->manager, refs, name_count,
+                                                 &runtime->last_diag);
+        if (err != NX_OK) {
+            set_error(runtime, nx_unit_diag_message(&runtime->last_diag));
+            return err;
+        }
     }
     nx_manager_set_event_hook(&runtime->manager, runtime_event_hook, runtime);
     if (runtime->state_dir[0] != '\0') {
@@ -496,7 +548,7 @@ void nx_runtime_set_log_filter(nx_runtime *runtime, nx_log_level min_level,
 
 size_t nx_runtime_service_count(const nx_runtime *runtime)
 {
-    return runtime == NULL ? 0 : nx_manager_count(&runtime->manager);
+    return runtime == NULL ? 0 : nx_manager_service_count(&runtime->manager);
 }
 
 const char *nx_runtime_error(const nx_runtime *runtime)

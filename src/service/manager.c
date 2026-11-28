@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/service/manager.h"
+#include "nexora/config/unit_syntax.h"
 
 #include <signal.h>
 #include <stdio.h>

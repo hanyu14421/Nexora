@@ -127,16 +127,24 @@ CRLF 归一，整行注释规则一致，section/key 名称、控制字符、行
 
 跨类型引用按实际能力收敛：
 
-- Service 的 `Requires/Wants/After/Before/Conflicts` 只接受 Service；`db.service` 归一为 `db`，
-  `web.socket` / `job.timer` 直接解析失败。此前 `nx verify` 会接受目录里存在的 Socket/Timer
-  目标，但 Manager 的依赖图按精确名字找不到它们，形成“检查通过、运行时失败”的漂移。
+- Service 的 `Requires/Wants/After/Before/Conflicts` 现在可以指向 Service、Socket、Timer：
+  `db.service` 归一为 `db`，`web.socket` / `job.timer` 保留后缀。`nx-runtime` 在
+  `nx_activation_prepare()` / `nx_timers_start()` 之后把 Socket/Timer 注册为 prepared internal
+  节点并重建依赖图，因此 `Requires=web.socket` 先等 prepared 节点 RUNNING 再启动服务；节点停止
+  不关闭 runtime 级 listener/timer。独立 Manager 没有外部激活引擎，这类依赖在计划阶段报缺失。
 - Socket 的 `Service=web.service`、Timer 的 `Unit=backup.service` 同样归一为无后缀名字；
   指向 `.socket` / `.timer` 的值被拒绝。跨类型方向固定为 Socket/Timer → Service，与统一运行时
   的实际能力一致。
 - 文件 stem 规则统一为 `nx_unit_stem_valid()`：非空、不以 `.` 开头、`[A-Za-z0-9_.@-]`；
   Service 以前接受 `.hidden.service`，现在与 Socket/Timer 一样拒绝。
+- `nx_manager_register_prepared_units()` 增加 prepared 节点标记；`nx_manager_service_count()`
+  只统计真实 `.service`，`nx_runtime_service_count()` 与 IPC list 的 services 计数不再包含
+  `dep.socket` / `dep.timer`，Socket/Timer 仍各自单独列出。
 
-验证：`test_unit_config` 114 checks（新增 BOM/CRLF/bad key/control char/outside section/
+验证：`test_unit_config` 112 checks（新增 BOM/CRLF/bad key/control char/outside section/
 依赖后缀），`test_socket_config` 88 checks，`test_timer_config` 162 checks，
-`test_check_unit` 54 checks（新增 Service→Socket 依赖拒绝与 `.service` 后缀通过）。
-全量 74 项通过，1 项既有 skip；ASan/UBSan 跑三组解析测试通过；文件大小、核心边界通过。
+`test_check_unit` 55 checks（Service→Socket/Timer 依赖与 `.service` 后缀通过）。
+`test_runtime` 92 checks，新增 Service `Requires=dep.socket` 与 `Requires=tick.timer` 两场景：
+prepared 节点先 RUNNING、服务随后启动，服务停止后节点 STOPPED 且 runtime 级 listener/timer 不关闭；
+`nx_runtime_service_count()` 不计 prepared 节点。
+全量 74 项通过，1 项既有 skip；ASan/UBSan `test_runtime` 通过；文件大小、核心边界通过。

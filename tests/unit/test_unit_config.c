@@ -279,21 +279,13 @@ static void nx_test_dependency_suffix_normalization(void)
     nx_unit_diag diag;
 
     NX_CHECK(parse_text_as("suffix",
-                           "[Unit]\nRequires=db.service cache\n[Service]\n"
-                           "ExecStart=/bin/true\n", &unit, &diag));
-    NX_CHECK_INT(unit.requires_count, 2);
+                           "[Unit]\nRequires=db.service cache web.socket job.timer\n"
+                           "[Service]\nExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK_INT(unit.requires_count, 4);
     NX_CHECK_STR(unit.requires[0], "db");
     NX_CHECK_STR(unit.requires[1], "cache");
-
-    NX_CHECK(!parse_text_as("sockdep",
-                            "[Unit]\nRequires=web.socket\n[Service]\n"
-                            "ExecStart=/bin/true\n", &unit, &diag));
-    NX_CHECK(strstr(nx_unit_diag_message(&diag), "cannot name socket units") != NULL);
-
-    NX_CHECK(!parse_text_as("timerdep",
-                            "[Unit]\nRequires=job.timer\n[Service]\n"
-                            "ExecStart=/bin/true\n", &unit, &diag));
-    NX_CHECK(strstr(nx_unit_diag_message(&diag), "cannot name timer units") != NULL);
+    NX_CHECK_STR(unit.requires[2], "web.socket");
+    NX_CHECK_STR(unit.requires[3], "job.timer");
 }
 
 static void nx_test_load_dir_reports_filename(void)

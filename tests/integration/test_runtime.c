@@ -416,6 +416,79 @@ static void nx_test_template_socket_links_to_base_service(void)
     nx_runtime_close(&runtime);
 }
 
+static void nx_test_service_requires_prepared_socket(void)
+{
+    char root[256];
+    char state[320];
+    char control[384];
+    char body[768];
+    nx_runtime runtime;
+    nx_error err;
+
+    if (!nx_tmp_make(root, sizeof(root), "rt-dep")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    (void)snprintf(control, sizeof(control), "%s/control.sock", state);
+    NX_CHECK(nx_tmp_write(root, "dep.service",
+                          "[Service]\nExecStart=/bin/sleep 30\nTimeoutStopSec=2\n"));
+    (void)snprintf(body, sizeof(body),
+                   "[Socket]\nListenStream=%s/dep.sock\nService=dep\n", root);
+    NX_CHECK(nx_tmp_write(root, "dep.socket", body));
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Unit]\nRequires=dep.socket\n[Service]\n"
+                          "ExecStart=/bin/sleep 30\nTimeoutStopSec=2\n"));
+
+    nx_runtime_init(&runtime);
+    err = nx_runtime_load(&runtime, root, state, "none", control);
+    NX_CHECK_INT(err, NX_OK);
+    NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&runtime.manager, "app"), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "dep.socket"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "app"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_runtime_service_count(&runtime), 2);
+
+    NX_CHECK_INT(nx_manager_stop(&runtime.manager, "app"), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "dep.socket"), NX_SERVICE_STOPPED);
+    nx_runtime_stop(&runtime);
+    nx_runtime_close(&runtime);
+}
+
+static void nx_test_service_requires_prepared_timer(void)
+{
+    char root[256];
+    char state[320];
+    char control[384];
+    nx_runtime runtime;
+    nx_error err;
+
+    if (!nx_tmp_make(root, sizeof(root), "rt-deptimer")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    (void)snprintf(control, sizeof(control), "%s/control.sock", state);
+    NX_CHECK(nx_tmp_write(root, "tick.service",
+                          "[Service]\nExecStart=/bin/sleep 30\nTimeoutStopSec=2\n"));
+    NX_CHECK(nx_tmp_write(root, "tick.timer",
+                          "[Timer]\nOnBootSec=3600\nUnit=tick\n"));
+    NX_CHECK(nx_tmp_write(root, "waiter.service",
+                          "[Unit]\nRequires=tick.timer\n[Service]\n"
+                          "ExecStart=/bin/sleep 30\nTimeoutStopSec=2\n"));
+    nx_runtime_init(&runtime);
+    err = nx_runtime_load(&runtime, root, state, "none", control);
+    NX_CHECK_INT(err, NX_OK);
+    NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&runtime.manager, "waiter"), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "tick.timer"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "waiter"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_stop(&runtime.manager, "waiter"), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "tick.timer"), NX_SERVICE_STOPPED);
+    nx_runtime_stop(&runtime);
+    nx_runtime_close(&runtime);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -423,5 +496,7 @@ int main(void)
     NX_RUN(nx_test_socket_activation_keeps_listener);
     NX_RUN(nx_test_timer_does_not_duplicate_running_service);
     NX_RUN(nx_test_template_socket_links_to_base_service);
+    NX_RUN(nx_test_service_requires_prepared_socket);
+    NX_RUN(nx_test_service_requires_prepared_timer);
     NX_TEST_END();
 }

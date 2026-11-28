@@ -145,6 +145,8 @@ typedef struct {
      * their dependency closure. A transient lease keeps the unit alive even
      * when no loaded service currently Requires it. */
     unsigned transient_leases;
+    /* Unit activated outside the manager (prepared .socket/.timer node). */
+    bool prepared;
 
     /* stdout/stderr captured into the structured sink while the manager has
      * one configured. fds stay readable after exit until both streams EOF. */
@@ -218,7 +220,18 @@ void nx_manager_init(nx_manager *mgr);
 
 nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *diag);
 
+/* Register units whose activation is owned outside the Service Manager
+ * (currently .socket and .timer prepared by nx-runtime). They are represented
+ * as Kind=internal / Ready=immediate nodes so the dependency planner can
+ * order and release them; no command is spawned. Registration rebuilds the
+ * graph and must happen before the first start. A name must end in .socket or
+ * .timer and must not duplicate a loaded service. */
+nx_error nx_manager_register_prepared_units(nx_manager *mgr, const char *const *names,
+                                            size_t count, nx_unit_diag *diag);
+
 size_t nx_manager_count(const nx_manager *mgr);
+/* Count of real .service units, excluding prepared socket/timer nodes. */
+size_t nx_manager_service_count(const nx_manager *mgr);
 nx_service *nx_manager_find(nx_manager *mgr, const char *name);
 const nx_service *nx_manager_find_const(const nx_manager *mgr, const char *name);
 nx_service_state nx_manager_state(const nx_manager *mgr, const char *name);

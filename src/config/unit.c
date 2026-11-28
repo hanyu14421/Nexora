@@ -102,11 +102,10 @@ static bool valid_name(const char *s)
     return nx_unit_stem_valid(s);
 }
 
-/* A service dependency must name a .service unit. An omitted suffix means
- * .service (the systemd convention), and an explicit .service suffix is
- * normalized away so the graph has one spelling. Socket and Timer units are
- * not services: requiring one cannot start it through this manager and would
- * make `nx verify` accept a configuration the runtime rejects. */
+/* A bare dependency name means .service and an explicit .service suffix is
+ * normalized away. .socket / .timer names stay suffixed and resolve to
+ * prepared activation units registered by nx-runtime; a standalone manager
+ * reports them missing until that registration happens. */
 static bool normalize_dependency(const char *token, char *out, size_t cap, int line,
                                  nx_unit_diag *diag)
 {
@@ -115,17 +114,11 @@ static bool normalize_dependency(const char *token, char *out, size_t cap, int l
 
     if (n > 8 && strcmp(token + n - 8, ".service") == 0) {
         cut = 8;
-    } else if (n > 7 && strcmp(token + n - 7, ".socket") == 0) {
-        diag_set(diag, line,
-                 "service dependencies cannot name socket units; link the socket to its "
-                 "service with Service=");
-        return false;
-    } else if (n > 6 && strcmp(token + n - 6, ".timer") == 0) {
-        diag_set(diag, line,
-                 "service dependencies cannot name timer units; link the timer to its "
-                 "service with Unit=");
-        return false;
     }
+    /* .socket/.timer references keep their suffix: the runtime registers
+     * prepared activation units under exactly that name, so stripping it
+     * would alias the dependency to a same-stem service. Bare names still
+     * mean .service. */
     n -= cut;
     if (n >= cap || n == 0) {
         diag_set(diag, line, "invalid unit name in dependency list");

@@ -56,11 +56,14 @@ static void cmd_list(nx_ipc_server *ipc, nx_ipc_client *client, uint64_t req)
     size_t i;
 
     (void)nx_ipc_appendf(client, "OK list req=%" PRIu64 " services=%zu sockets=%zu timers=%zu\n",
-                  req, nx_manager_count(ipc->manager),
+                  req, nx_manager_service_count(ipc->manager),
                   ipc->activation == NULL ? 0 : ipc->activation->socket_count,
                   ipc->timers == NULL ? 0 : ipc->timers->unit_count);
     for (i = 0; i < nx_manager_count(ipc->manager); i++) {
         const nx_service *svc = &ipc->manager->services[i];
+        if (svc->prepared) {
+            continue;
+        }
         (void)nx_ipc_appendf(client, "SVC name=%s state=%s phase=%s explicit=%d\n", svc->unit.name,
                       nx_service_state_name(nx_lifecycle_state(&svc->life)),
                       nx_service_phase_name(nx_service_phase_of(svc)),

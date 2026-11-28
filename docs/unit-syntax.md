@@ -67,14 +67,24 @@ Nexora **不在词法层做引号或反斜杠解码**。value 是字面文本：
 
 ## 6. 跨 Unit 引用与联动
 
-Nexora 目前只有 Service 进入统一生命周期引擎；Socket 与 Timer 通过统一运行时把就绪事件翻译成 Manager 请求。
+Unit 名称有两种写法：
 
-- Service 的 `Requires` / `Wants` / `After` / `Before` / `Conflicts` 只能指向 **Service**：
-  - `Requires=db` 与 `Requires=db.service` 等价，解析后统一存为 `db`。
-  - `Requires=web.socket`、`Requires=job.timer` 是解析错误。服务不能把 Socket/Timer 当作可启动依赖；否则 `nx verify` 会通过而 Manager 无法装载。
-- Socket 的 `Service=web` 与 `Service=web.service` 等价，解析后统一存为 `web`；`Service=` 不能指向 `.socket` 或 `.timer`。
-- Timer 的 `Unit=backup` 与 `Unit=backup.service` 等价，解析后统一存为 `backup`；`Unit=` 不能指向 `.socket` 或 `.timer`。
-- 因此跨类型连接是单向的：**Socket/Timer → Service**。反向依赖在后续版本若实现，必须先扩展 Manager 的依赖图，而不是只放宽解析器。
+- 不带后缀的 `db` 总是表示 `db.service`。
+- 带后缀的 `web.socket`、`job.timer` 保留后缀，不会退化成同名 Service。
+
+在 `nx-runtime` 中，Socket 和 Timer 先于任何 Service 由 `nx_activation_prepare()` / `nx_timers_start()` 准备：listener 已绑定，timer 已装载。Manager 把这些外部 Unit 注册为 **prepared internal 节点**，因此依赖图可以承载它们，而不需要 Manager 自己 bind socket 或 arm timer。
+
+- Service 的 `Requires` / `Wants` / `After` / `Before` / `Conflicts` 可以指向 Service、Socket 或 Timer：
+  - `Requires=db` / `Requires=db.service` → `db`
+  - `Requires=web.socket` → `web.socket`
+  - `Requires=job.timer` → `job.timer`
+- 对 Socket/Timer 的依赖是**就绪屏障**：prepared 节点在依赖层中先达到 `RUNNING`，然后依赖方 Service 才启动。Socket 的实际 listener 在 runtime 启动时已经准备好，不是在这条依赖触发时才 bind。
+- 停止 Service 时，prepared 节点按普通内部 Unit 释放：节点回到 `STOPPED`，但 Socket/Timer 的 runtime 所有权不变，listener 仍由 `nx_activation` 持有，timer 仍由 `nx_timers` 调度。它们是 runtime 级资源，不会因为某个 Service 停止而关闭。
+- 只有 `nx-runtime` 注册 prepared 节点。直接用 `nx_manager_load_dir()` 的独立 Manager/`nx service` 场景没有外部激活引擎，`Requires=web.socket` 会在启动计划里报缺失目标；`nx verify` 只验证文件存在性，不声称独立 Manager 能拉起 Socket。
+- Socket 的 `Service=web` / `web.service` 与 Timer 的 `Unit=backup` / `backup.service` 仍然只指向 Service；`Service=` / `Unit=` 不能指向 `.socket` 或 `.timer`。
+- 因此跨类型连接有两个方向：
+  1. **Socket/Timer → Service**：激活/定时事件提交启动请求。
+  2. **Service → Socket/Timer**：Service 依赖 prepared 节点做启动排序，不取得 listener 所有权。
 
 ## 7. 语法检查与运行时一致性
 
@@ -82,7 +92,7 @@ Nexora 目前只有 Service 进入统一生命周期引擎；Socket 与 Timer �
 
 - 语法层拒绝的配置，`nx verify` 报 `error`，运行时同样拒绝。
 - `nx verify` 的目录级检查使用与运行时相同的名称规范化规则；所以 `Requires=db.service` 在检查器和 Manager 中都解析为 `db`。
-- `nx verify` 的跨类型检查额外验证 Socket/Timer 的 `Service=`/`Unit=` 目标存在；运行时在 `nx_runtime_load()` 的 `validate_links()` 再做一次同样的目标存在性检查，避免检查器与运行时漂移。
+- `nx verify` 的跨类型检查验证两个方向：Service 依赖里的 `.socket`/`.timer` 目标存在，以及 Socket/Timer 的 `Service=`/`Unit=` 目标 Service 存在；运行时 `validate_links()` 再次验证 Socket/Timer → Service，Service → prepared 节点则在启动计划中验证。
 - 语法检查只读：不创建状态目录、不绑定 socket、不启动进程。
 
 ## 8. 版本演进
