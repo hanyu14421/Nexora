@@ -7,7 +7,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,14 +17,10 @@
 #define NX_FIX_MAX_BYTES (4u * 1024u * 1024u)
 #define NX_FIX_PATH_MAX 4096
 
-static void set_error(nx_fix_summary *summary, const char *fmt, ...)
+static void set_error(nx_fix_summary *summary, const char *path, const char *message)
 {
-    va_list ap;
-
     summary->errors++;
-    va_start(ap, fmt);
-    (void)vsnprintf(summary->error, sizeof(summary->error), fmt, ap);
-    va_end(ap);
+    (void)snprintf(summary->error, sizeof(summary->error), "%s: %s", path, message);
 }
 
 static int unit_kind(const char *name)
@@ -151,7 +146,7 @@ static nx_error fix_file(const char *path, nx_fix_summary *summary, FILE *log)
     changes_before = summary->changes;
     err = read_all(path, &src, &len);
     if (err != NX_OK) {
-        set_error(summary, "%s: cannot read unit file", path);
+        set_error(summary, path, "cannot read unit file");
         return err;
     }
     norm = malloc(len + 1u);
@@ -164,7 +159,7 @@ static nx_error fix_file(const char *path, nx_fix_summary *summary, FILE *log)
         free(src);
         free(norm);
         free(dst);
-        set_error(summary, "%s: out of memory", path);
+        set_error(summary, path, "out of memory");
         return NX_ERR_INTERNAL;
     }
 
@@ -218,7 +213,7 @@ static nx_error fix_file(const char *path, nx_fix_summary *summary, FILE *log)
             free(src);
             free(norm);
             free(dst);
-            set_error(summary, "%s: out of memory", path);
+            set_error(summary, path, "out of memory");
             return NX_ERR_INTERNAL;
         }
         changed = nx_fix_line(line_start, &current, out_line, line_len + 32u, reason,
@@ -238,7 +233,7 @@ static nx_error fix_file(const char *path, nx_fix_summary *summary, FILE *log)
                 free(src);
                 free(norm);
                 free(dst);
-                set_error(summary, "%s: repaired file grew unexpectedly", path);
+                set_error(summary, path, "repaired file grew unexpectedly");
                 return NX_ERR_OVERFLOW;
             }
             memcpy(dst + out_pos, out_line, out_len);
@@ -260,7 +255,7 @@ static nx_error fix_file(const char *path, nx_fix_summary *summary, FILE *log)
     }
     err = write_all(path, dst, out_pos);
     if (err != NX_OK) {
-        set_error(summary, "%s: cannot rewrite unit file", path);
+        set_error(summary, path, "cannot rewrite unit file");
     } else {
         summary->changed_files++;
     }
@@ -276,7 +271,7 @@ static nx_error fix_dir(const char *dir, nx_fix_summary *summary, FILE *log)
     struct dirent *ent;
 
     if (d == NULL) {
-        set_error(summary, "%s: cannot open unit directory", dir);
+        set_error(summary, dir, "cannot open unit directory");
         return NX_ERR_IO;
     }
     while ((ent = readdir(d)) != NULL) {
@@ -286,7 +281,11 @@ static nx_error fix_dir(const char *dir, nx_fix_summary *summary, FILE *log)
             continue;
         }
         if (snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name) >= (int)sizeof(path)) {
-            set_error(summary, "%s/%s: path too long", dir, ent->d_name);
+            {
+                char joined[NX_FIX_PATH_MAX];
+                (void)snprintf(joined, sizeof(joined), "%s/%s", dir, ent->d_name);
+                set_error(summary, joined, "path too long");
+            }
             continue;
         }
         (void)fix_file(path, summary, log);
@@ -303,7 +302,7 @@ nx_error nx_check_fix_path(const char *path, nx_fix_summary *summary, FILE *log)
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (stat(path, &st) != 0) {
-        set_error(summary, "%s: path does not exist", path);
+        set_error(summary, path, "path does not exist");
         return NX_ERR_NOT_FOUND;
     }
     if (S_ISDIR(st.st_mode)) {
