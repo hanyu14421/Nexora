@@ -148,21 +148,27 @@ jobs:
             2>&1 | tee -a container-build.log
           cmake --build build -j"$(nproc)" 2>&1 | tee -a container-build.log
 
+      # Mount the workspace at its original absolute path: test binaries embed
+      # absolute paths from the runner build (NX_CLI, build/tests/*), so a
+      # different mount point would produce 127/ENOENT instead of test results.
+      # Run as the runner uid, not root: several suites assert permission
+      # failures (read-only state directory, unreadable log file) and root
+      # bypasses those checks, turning expected failures into false passes.
       - name: Environment probe inside the container
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm -v "$PWD:/repo" -w /repo \
-            -e NX_FIXTURES=/repo/tests/fixtures \
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e NX_FIXTURES="$PWD/tests/fixtures" \
             -e NX_EXPECTED_ENV=container \
-            ubuntu:24.04 build/tests/test_real_environment 2>&1 | tee -a container-test.log
+            ubuntu:24.04 "$PWD/build/tests/test_real_environment" 2>&1 | tee -a container-test.log
 
       - name: Full suite inside the container
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm -v "$PWD:/repo" -w /repo \
-            -e NX_FIXTURES=/repo/tests/fixtures \
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e NX_FIXTURES="$PWD/tests/fixtures" \
             ubuntu:24.04 sh -c '
               set -u
               failed=0
