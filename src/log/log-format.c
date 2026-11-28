@@ -180,6 +180,25 @@ size_t nx_log_format_line(const nx_log_record *record, char *dst, size_t cap)
     return lb.len;
 }
 
+void nx_log_format_time_ms(uint64_t wall_ms, char *dst, size_t cap)
+{
+    char stamp[40];
+    time_t seconds = (time_t)(wall_ms / 1000u);
+    struct tm tm;
+
+    if (dst == NULL || cap == 0) {
+        return;
+    }
+    if (gmtime_r(&seconds, &tm) == NULL ||
+        strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S", &tm) == 0) {
+        (void)snprintf(dst, cap, "1970-01-01T00:00:00.000Z");
+        return;
+    }
+    (void)snprintf(stamp + strlen(stamp), sizeof(stamp) - strlen(stamp), ".%03uZ",
+                   (unsigned)(wall_ms % 1000u));
+    (void)snprintf(dst, cap, "%s", stamp);
+}
+
 const char *nx_log_level_name(nx_log_level level)
 {
     switch (level) {
