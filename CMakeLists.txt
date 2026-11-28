@@ -1,0 +1,230 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(
+  Nexora
+  VERSION 0.1.3
+  DESCRIPTION "Nexora service manager - environment detection, core environment view and PID 1 groundwork"
+  LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(NEXORA_WERROR "Treat compiler warnings as errors" ON)
+option(NEXORA_BUILD_TESTS "Build the unit and behaviour tests" ON)
+
+set(NEXORA_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+                    -Wmissing-prototypes -Wvla -Wpointer-arith -Wformat=2)
+if(NEXORA_WERROR)
+  list(APPEND NEXORA_WARNINGS -Werror)
+endif()
+
+# Some toolchains define _FORTIFY_SOURCE in their built-in preamble under an
+# optimization level. Inspect the compiler's own predefined macros with the
+# same optimization settings before adding a fallback level; otherwise a
+# second command-line definition becomes a macro-redefinition error.
+set(NEXORA_FORTIFY_CHECK_FLAGS ${CMAKE_C_FLAGS})
+if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+  list(APPEND NEXORA_FORTIFY_CHECK_FLAGS -O2)
+elseif(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+  list(APPEND NEXORA_FORTIFY_CHECK_FLAGS -Os)
+endif()
+execute_process(
+  COMMAND ${CMAKE_C_COMPILER} ${NEXORA_FORTIFY_CHECK_FLAGS} -E -dM -
+  INPUT_FILE /dev/null
+  OUTPUT_VARIABLE NEXORA_PREDEFINED_MACROS
+  ERROR_QUIET
+  RESULT_VARIABLE NEXORA_MACRO_CHECK_RC
+)
+if(NEXORA_MACRO_CHECK_RC EQUAL 0 AND
+   NEXORA_PREDEFINED_MACROS MATCHES "#define[ \t]+_FORTIFY_SOURCE[ \t]")
+  set(NEXORA_FORTIFY_PREDEFINED TRUE)
+else()
+  set(NEXORA_FORTIFY_PREDEFINED FALSE)
+endif()
+
+function(nx_apply_warnings target)
+  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(${target} PRIVATE ${NEXORA_WARNINGS})
+    if(NOT NEXORA_FORTIFY_PREDEFINED)
+      target_compile_definitions(${target} PRIVATE _FORTIFY_SOURCE=2)
+    endif()
+  endif()
+endfunction()
+
+# ---------------------------------------------------------------- common layer
+set(NEXORA_COMMON_SOURCES
+    src/common/status.c
+    src/common/error.c
+    src/common/io.c
+    src/common/evidence.c
+    src/common/activation.c)
+
+add_library(nexora_common STATIC ${NEXORA_COMMON_SOURCES})
+add_library(Nexora::common ALIAS nexora_common)
+target_include_directories(nexora_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_definitions(nexora_common PRIVATE _POSIX_C_SOURCE=200809L)
+nx_apply_warnings(nexora_common)
+
+# ----------------------------------------------------------- detection module
+set(NEXORA_ENVIRONMENT_SOURCES
+    src/environment/types.c
+    src/environment/mountinfo.c
+    src/environment/namespace.c
+    src/environment/cgroup.c
+    src/environment/cgroup-mount.c
+    src/environment/container.c
+    src/environment/container-classify.c
+    src/environment/host-type.c
+    src/environment/runtime.c
+    src/environment/distro.c
+    src/environment/architecture.c
+    src/environment/libc.c
+    src/environment/kernel.c
+    src/environment/init.c
+    src/environment/capabilities.c
+    src/environment/detect.c
+    src/pid1/environment.c
+    src/pid1/bootstrap.c
+    src/pid1/signal.c
+    src/pid1/reaper.c
+    src/pid1/shutdown.c)
+
+add_library(nexora_environment STATIC ${NEXORA_ENVIRONMENT_SOURCES})
+add_library(Nexora::environment ALIAS nexora_environment)
+target_link_libraries(nexora_environment PUBLIC nexora_common)
+target_compile_definitions(nexora_environment PRIVATE _POSIX_C_SOURCE=200809L)
+nx_apply_warnings(nexora_environment)
+
+# ------------------------------------------------- Service Manager core facade
+# The core links only the common layer: no detection code, no /proc access.
+set(NEXORA_SMCORE_SOURCES
+    src/core/environment.c
+    src/core/policy.c)
+
+add_library(nexora_smcore STATIC ${NEXORA_SMCORE_SOURCES})
+add_library(Nexora::smcore ALIAS nexora_smcore)
+target_link_libraries(nexora_smcore PUBLIC nexora_common)
+nx_apply_warnings(nexora_smcore)
+
+# Adapter: the only bridge between the core and the detection implementation.
+add_library(nexora_smcore_adapter STATIC src/adapters/environment_provider.c)
+add_library(Nexora::smcore_adapter ALIAS nexora_smcore_adapter)
+target_link_libraries(nexora_smcore_adapter PUBLIC nexora_smcore nexora_environment)
+nx_apply_warnings(nexora_smcore_adapter)
+
+# --------------------------------------------------------- service manager
+# Lifecycle, supervision, unit parsing and dependency scheduling. This is a
+# normal user-space manager; PID 1 specific code stays in nexora_environment.
+set(NEXORA_SERVICE_SOURCES
+    src/config/unit.c
+    src/config/unit-service.c
+    src/service/state.c
+    src/service/process.c
+    src/service/process-spawn.c
+    src/service/manager-exec.c
+    src/service/process-cgroup.c
+    src/service/process-cgroup-enter.c
+    src/service/process-abort.c
+    src/service/dependency.c
+    src/service/graph.c
+    src/service/event.c
+    src/service/manager.c
+    src/service/manager-event.c
+    src/service/scheduler.c
+    src/service/manager-plan.c
+    src/service/manager-process.c
+    src/service/manager-stop.c
+    src/service/manager-reload.c
+    src/service/manager-activation.c
+    src/service/manager-instance.c)
+
+add_library(nexora_service STATIC ${NEXORA_SERVICE_SOURCES})
+add_library(Nexora::service ALIAS nexora_service)
+target_link_libraries(nexora_service PUBLIC nexora_common nexora_environment)
+target_compile_definitions(nexora_service PRIVATE _POSIX_C_SOURCE=200809L)
+nx_apply_warnings(nexora_service)
+
+# ------------------------------------------------------- socket activation
+set(NEXORA_ACTIVATION_SOURCES
+    src/activation/socket-config.c
+    src/activation/socket.c
+    src/activation/socket-close.c
+    src/activation/socket-runtime.c
+    src/activation/socket-import.c
+    src/activation/fdholder.c
+    src/activation/fdholder-entry.c
+    src/activation/fdholder-wire.c
+    src/activation/fdholder-access.c
+    src/activation/fdholder-dump.c
+    src/activation/fdholder-client.c)
+
+add_library(nexora_activation STATIC ${NEXORA_ACTIVATION_SOURCES})
+add_library(Nexora::activation ALIAS nexora_activation)
+target_link_libraries(nexora_activation PUBLIC nexora_common nexora_service)
+target_compile_definitions(nexora_activation PRIVATE _POSIX_C_SOURCE=200809L)
+nx_apply_warnings(nexora_activation)
+
+# ---------------------------------------------------------------- timer units
+set(NEXORA_TIMER_SOURCES
+    src/timer/calendar.c
+    src/timer/calendar-next.c
+    src/timer/calendar-shorthand.c
+    src/timer/timer-config.c
+    src/timer/timezone.c
+    src/timer/timer.c
+    src/timer/timer-stop.c)
+
+add_library(nexora_timer STATIC ${NEXORA_TIMER_SOURCES})
+add_library(Nexora::timer ALIAS nexora_timer)
+target_link_libraries(nexora_timer PUBLIC nexora_common nexora_service)
+target_compile_definitions(nexora_timer PRIVATE _POSIX_C_SOURCE=200809L)
+nx_apply_warnings(nexora_timer)
+
+# ---------------------------------------------------------- unified runtime
+set(NEXORA_RUNTIME_SOURCES
+    src/runtime/ipc.c
+    src/runtime/ipc-command.c
+    src/runtime/runtime.c)
+
+add_library(nexora_runtime STATIC ${NEXORA_RUNTIME_SOURCES})
+add_library(Nexora::runtime ALIAS nexora_runtime)
+target_link_libraries(nexora_runtime PUBLIC nexora_common nexora_service nexora_activation nexora_timer)
+target_compile_definitions(nexora_runtime PRIVATE _POSIX_C_SOURCE=200809L)
+nx_apply_warnings(nexora_runtime)
+
+# ---------------------------------------------------------------- executables
+add_executable(nx-envinfo src/cli/env-report.c)
+target_link_libraries(nx-envinfo PRIVATE nexora_environment)
+nx_apply_warnings(nx-envinfo)
+
+add_executable(nx-core-view src/cli/core-view.c)
+target_link_libraries(nx-core-view PRIVATE nexora_smcore_adapter)
+nx_apply_warnings(nx-core-view)
+
+add_executable(nx-manager src/cli/service-manager.c)
+target_link_libraries(nx-manager PRIVATE nexora_service)
+nx_apply_warnings(nx-manager)
+
+add_executable(nx-activate src/cli/activation.c)
+target_link_libraries(nx-activate PRIVATE nexora_activation)
+nx_apply_warnings(nx-activate)
+
+add_executable(nx-fdholder src/cli/fdholder.c)
+target_link_libraries(nx-fdholder PRIVATE nexora_activation)
+nx_apply_warnings(nx-fdholder)
+
+add_executable(nx-timer src/cli/timer.c)
+target_link_libraries(nx-timer PRIVATE nexora_timer)
+nx_apply_warnings(nx-timer)
+
+add_executable(nx-runtime src/cli/runtime.c)
+target_link_libraries(nx-runtime PRIVATE nexora_runtime)
+nx_apply_warnings(nx-runtime)
+
+if(NEXORA_BUILD_TESTS)
+  include(CTest)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
