@@ -1,0 +1,475 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "../harness.h"
+#include "fdholder-internal.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static int count_fds(void)
+{
+    DIR *d = opendir("/proc/self/fd");
+    int count = 0;
+    struct dirent *e;
+
+    if (d == NULL) {
+        return -1;
+    }
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] != '.') {
+            count++;
+        }
+    }
+    closedir(d);
+    return count - 1; /* the directory fd itself */
+}
+
+static int raw_send_header(int sock, unsigned char header[6], size_t bytes, int fd,
+                           size_t nfds, unsigned declared)
+{
+    struct msghdr msg;
+    struct iovec iov;
+    union {
+        struct cmsghdr align;
+        unsigned char buf[CMSG_SPACE(20 * sizeof(int))];
+    } control;
+    struct cmsghdr *cmsg;
+    int sendfds[20];
+    ssize_t sent;
+    size_t i;
+
+    header[4] = (unsigned char)(declared >> 8);
+    header[5] = (unsigned char)declared;
+    memset(&msg, 0, sizeof(msg));
+    memset(&control, 0, sizeof(control));
+    iov.iov_base = header;
+    iov.iov_len = bytes;
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    for (i = 0; i < nfds; i++) {
+        sendfds[i] = dup(fd);
+    }
+    if (nfds > 0) {
+        msg.msg_control = control.buf;
+        msg.msg_controllen = CMSG_SPACE(nfds * sizeof(int));
+        cmsg = CMSG_FIRSTHDR(&msg);
+        if (cmsg == NULL) {
+            size_t j;
+            for (j = 0; j < nfds; j++) close(sendfds[j]);
+            return -1;
+        }
+        cmsg->cmsg_level = SOL_SOCKET;
+        cmsg->cmsg_type = SCM_RIGHTS;
+        cmsg->cmsg_len = CMSG_LEN(nfds * sizeof(int));
+        for (i = 0; i < nfds; i++) {
+            memcpy((unsigned char *)CMSG_DATA(cmsg) + i * sizeof(int), &sendfds[i],
+                   sizeof(int));
+        }
+    }
+    sent = sendmsg(sock, &msg, MSG_NOSIGNAL);
+    for (i = 0; i < nfds; i++) {
+        close(sendfds[i]);
+    }
+    return (int)sent;
+}
+
+/* Sends a SCM_RIGHTS control message whose cmsg_len carries no descriptor
+ * bytes while the header declares one fd. The parser must reject the count
+ * mismatch rather than treating the empty control as a valid zero-fd frame. */
+static int raw_send_empty_rights(int sock, unsigned char header[6], unsigned declared)
+{
+    struct msghdr msg;
+    struct iovec iov;
+    union {
+        struct cmsghdr align;
+        unsigned char buf[CMSG_SPACE(sizeof(int))];
+    } control;
+    struct cmsghdr *cmsg;
+
+    header[4] = (unsigned char)(declared >> 8);
+    header[5] = (unsigned char)declared;
+    memset(&msg, 0, sizeof(msg));
+    memset(&control, 0, sizeof(control));
+    iov.iov_base = header;
+    iov.iov_len = 6;
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control.buf;
+    msg.msg_controllen = CMSG_LEN(0);
+    cmsg = CMSG_FIRSTHDR(&msg);
+    if (cmsg == NULL) {
+        return -1;
+    }
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    cmsg->cmsg_len = CMSG_LEN(0);
+    return (int)sendmsg(sock, &msg, MSG_NOSIGNAL);
+}
+
+static void nx_test_empty_scm_rights_rejected(void)
+{
+    int sv[2];
+    unsigned char header[6] = {0, 0, 0, 0, 0, 1};
+    int fds[1] = {-1};
+    size_t nfds = 0;
+    size_t len = 7;
+
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    {
+        int sent = raw_send_empty_rights(sv[0], header, 1);
+        NX_CHECK_INT(sent, 6);
+        if (sent != 6) {
+            /* The frame never became readable; do not block the suite. */
+            close(sv[0]);
+            close(sv[1]);
+            return;
+        }
+    }
+    NX_CHECK_INT(nx_fdh_frame_recv(sv[1], NULL, 0, &len, fds, &nfds), -1);
+    NX_CHECK_INT(nfds, 0);
+    close(sv[0]);
+    close(sv[1]);
+}
+
+static void nx_test_frame_roundtrip(void)
+{
+    int sv[2];
+    int pipefd[2];
+    char payload[256];
+    char got[256];
+    size_t len = 0;
+    size_t nfds = 0;
+    int fds[2] = {-1, -1};
+
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_CHECK_INT(pipe(pipefd), 0);
+    memset(payload, 'x', sizeof(payload));
+    NX_CHECK_INT(nx_fdh_frame_send(sv[0], payload, sizeof(payload), &pipefd[0], 1), 0);
+    NX_CHECK_INT(nx_fdh_frame_recv(sv[1], got, sizeof(got), &len, fds, &nfds), 0);
+    NX_CHECK_INT(len, sizeof(payload));
+    NX_CHECK(memcmp(payload, got, sizeof(payload)) == 0);
+    NX_CHECK_INT(nfds, 1);
+    NX_CHECK(fds[0] >= 0);
+    nx_fdh_close_fds(fds, nfds);
+    close(pipefd[0]);
+    close(pipefd[1]);
+    close(sv[0]);
+    close(sv[1]);
+}
+
+static void nx_test_short_header_closes_fd(void)
+{
+    int sv[2];
+    int pipefd[2];
+    unsigned char header[6] = {0, 0, 0, 0, 0, 0};
+    int fds[16];
+    size_t nfds = 0;
+    size_t got_len = 0;
+    int before;
+    size_t i;
+
+    for (i = 0; i < 16; i++) fds[i] = -1;
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_CHECK_INT(pipe(pipefd), 0);
+    before = count_fds();
+    NX_CHECK_INT(raw_send_header(sv[0], header, 3, pipefd[0], 1, 1), 3);
+    close(sv[0]);
+    NX_CHECK_INT(nx_fdh_frame_recv(sv[1], NULL, 0, &got_len, fds, &nfds), -1);
+    NX_CHECK(count_fds() <= before);
+    NX_CHECK_INT(fds[0], -1);
+    close(sv[1]);
+    close(pipefd[0]);
+    close(pipefd[1]);
+    NX_CHECK_INT(nfds, 0);
+}
+
+static void nx_test_header_count_mismatch(void)
+{
+    int sv[2];
+    int pipefd[2];
+    unsigned char header[6] = {0, 0, 0, 0, 0, 0};
+    int fds[16];
+    size_t nfds = 0;
+    size_t got_len = 0;
+    int before;
+    size_t i;
+
+    for (i = 0; i < 16; i++) fds[i] = -1;
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_CHECK_INT(pipe(pipefd), 0);
+    before = count_fds();
+    NX_CHECK_INT(raw_send_header(sv[0], header, 6, pipefd[0], 1, 2), 6);
+    NX_CHECK_INT(nx_fdh_frame_recv(sv[1], NULL, 0, &got_len, fds, &nfds), -1);
+    NX_CHECK_INT(count_fds(), before);
+    NX_CHECK_INT(fds[0], -1);
+    close(sv[0]);
+    close(sv[1]);
+    close(pipefd[0]);
+    close(pipefd[1]);
+    NX_CHECK_INT(nfds, 0);
+}
+
+static void nx_test_no_deadline_blocks(void)
+{
+    int sv[2];
+    int pipefd[2];
+    char *payload;
+    pid_t child;
+    struct timespec cpu_start;
+    struct timespec cpu_end;
+    long cpu_ms;
+
+    payload = malloc(4096);
+    NX_CHECK(payload != NULL);
+    if (payload == NULL) return;
+    memset(payload, 'b', 4096);
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_CHECK_INT(pipe(pipefd), 0);
+    {
+        int small = 1024;
+        (void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small));
+    }
+    child = fork();
+    if (child == 0) {
+        char got[4096];
+        size_t len = 0;
+        size_t nfds = 0;
+        int fds[1] = {-1};
+        struct timespec ts = {0, 200 * 1000 * 1000};
+        int ok;
+        close(sv[0]);
+        (void)nanosleep(&ts, NULL);
+        ok = nx_fdh_frame_recv(sv[1], got, sizeof(got), &len, fds, &nfds);
+        _exit(ok == 0 && len == 4096 ? 0 : 1);
+    }
+    close(sv[1]);
+    NX_CHECK(child > 0);
+    (void)clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu_start);
+    NX_CHECK_INT(nx_fdh_frame_send(sv[0], payload, 4096, &pipefd[0], 1), 0);
+    (void)clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu_end);
+    cpu_ms = (cpu_end.tv_sec - cpu_start.tv_sec) * 1000 +
+             (cpu_end.tv_nsec - cpu_start.tv_nsec) / 1000000;
+    close(sv[0]);
+    waitpid(child, &child, 0);
+    NX_CHECK_INT(WEXITSTATUS(child), 0);
+    NX_CHECK(cpu_ms < 100);
+    close(pipefd[0]);
+    close(pipefd[1]);
+    free(payload);
+}
+
+static void nx_test_short_send_loop(void)
+{
+    int sv[2];
+    char *payload;
+    int pipefd[2];
+    pid_t child;
+
+    payload = malloc(4096);
+    NX_CHECK(payload != NULL);
+    if (payload == NULL) return;
+    memset(payload, 's', 4096);
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_CHECK_INT(pipe(pipefd), 0);
+    {
+        int small = 1024;
+        (void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small));
+    }
+    child = fork();
+    if (child == 0) {
+        char got[4096];
+        size_t len = 0;
+        size_t nfds = 0;
+        int fds[1] = {-1};
+        int ok;
+        close(sv[0]);
+        ok = nx_fdh_frame_recv(sv[1], got, sizeof(got), &len, fds, &nfds);
+        _exit(ok == 0 && len == 4096 ? 0 : 1);
+    }
+    close(sv[1]);
+    NX_CHECK(child > 0);
+    NX_CHECK_INT(nx_fdh_frame_send(sv[0], payload, 4096, &pipefd[0], 1), 0);
+    close(sv[0]);
+    waitpid(child, &child, 0);
+    NX_CHECK_INT(WEXITSTATUS(child), 0);
+    close(pipefd[0]);
+    close(pipefd[1]);
+    free(payload);
+}
+
+
+static void nx_test_fd_count_boundaries(void)
+{
+    int sv[2];
+    int pipefd[2];
+    int many[NX_FDHOLDER_WIRE_FDS_MAX];
+    int fds[NX_FDHOLDER_WIRE_FDS_MAX];
+    size_t nfds = 0;
+    size_t len = 1;
+    size_t i;
+    int before;
+
+    for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
+        many[i] = -1;
+        fds[i] = -1;
+    }
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_CHECK_INT(pipe(pipefd), 0);
+    for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
+        many[i] = pipefd[0];
+    }
+    NX_CHECK_INT(nx_fdh_frame_send(sv[0], NULL, 0, many, NX_FDHOLDER_WIRE_FDS_MAX), 0);
+    NX_CHECK_INT(nx_fdh_frame_recv(sv[1], NULL, 0, &len, fds, &nfds), 0);
+    NX_CHECK_INT(nfds, NX_FDHOLDER_WIRE_FDS_MAX);
+    NX_CHECK_INT(len, 0);
+    for (i = 0; i < nfds; i++) {
+        NX_CHECK(fds[i] >= 0);
+    }
+    nx_fdh_close_fds(fds, nfds);
+
+    /* One descriptor beyond the wire cap must be closed, not silently
+     * truncated into a frame that claims to carry all of them. */
+    before = count_fds();
+    {
+        unsigned char header[6] = {0, 0, 0, 0, 0, 0};
+        NX_CHECK_INT(raw_send_header(sv[0], header, 6, pipefd[0],
+                                     NX_FDHOLDER_WIRE_FDS_MAX + 1,
+                                     NX_FDHOLDER_WIRE_FDS_MAX + 1), 6);
+        NX_CHECK_INT(nx_fdh_frame_recv(sv[1], NULL, 0, &len, fds, &nfds), -1);
+    }
+    NX_CHECK(count_fds() <= before);
+    NX_CHECK_INT(nfds, 0);
+    close(sv[0]);
+    close(sv[1]);
+    close(pipefd[0]);
+    close(pipefd[1]);
+}
+
+static void nx_test_entry_id_boundaries(void)
+{
+    nx_fdholder holder;
+    int pipefd[2];
+    char maxid[NX_FDHOLDER_ID_MAX];
+    char longid[NX_FDHOLDER_ID_MAX + 1];
+    char raw[NX_FDHOLDER_ID_MAX];
+
+    memset(&holder, 0, sizeof(holder));
+    NX_CHECK_INT(pipe(pipefd), 0);
+    memset(maxid, 'a', NX_FDHOLDER_ID_MAX - 1);
+    maxid[NX_FDHOLDER_ID_MAX - 1] = '\0';
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, maxid, pipefd[0], 0, false), 0);
+    NX_CHECK_INT(strlen(holder.entries[0].id), NX_FDHOLDER_ID_MAX - 1);
+    NX_CHECK(strcmp(holder.entries[0].id, maxid) == 0);
+    close(holder.entries[0].fd);
+    close(pipefd[1]);
+
+    memset(&holder, 0, sizeof(holder));
+    NX_CHECK_INT(pipe(pipefd), 0);
+    memset(longid, 'b', NX_FDHOLDER_ID_MAX);
+    longid[NX_FDHOLDER_ID_MAX] = '\0';
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, longid, pipefd[0], 0, false), EINVAL);
+    NX_CHECK_INT(nx_fdh_put_entry_n(&holder, longid, NX_FDHOLDER_ID_MAX, pipefd[0],
+                                    0, false), EINVAL);
+    close(pipefd[0]);
+    close(pipefd[1]);
+
+    memset(&holder, 0, sizeof(holder));
+    NX_CHECK_INT(pipe(pipefd), 0);
+    memset(raw, 'c', sizeof(raw));
+    NX_CHECK_INT(nx_fdh_put_entry_n(&holder, raw, sizeof(raw), pipefd[0], 0,
+                                    false), EINVAL);
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, raw, pipefd[0], 0, false), EINVAL);
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, "", pipefd[0], 0, false), EINVAL);
+    close(pipefd[0]);
+    close(pipefd[1]);
+
+    /* Embedded NUL with an explicit length must be rejected before lookup or
+     * replacement, leaving an existing entry byte-for-byte untouched. */
+    memset(&holder, 0, sizeof(holder));
+    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, "keep", pipefd[0], 123, false), 0);
+    {
+        const char nulid[4] = {'a', 'b', '\0', 'c'};
+        int rejectfd[2];
+        int keepfd = holder.entries[0].fd;
+        nx_fdholder before = holder;
+        size_t i;
+
+        NX_CHECK_INT(pipe(rejectfd), 0);
+        NX_CHECK_INT(nx_fdh_put_entry_n(&holder, nulid, 4, rejectfd[0], 0, true), EINVAL);
+        NX_CHECK(memcmp(&holder, &before, sizeof(holder)) == 0);
+        NX_CHECK(holder.entries[0].used);
+        NX_CHECK_STR(holder.entries[0].id, "keep");
+        NX_CHECK_INT(holder.entries[0].fd, keepfd);
+        NX_CHECK_INT(holder.entries[0].expires_ms, 123);
+        NX_CHECK_INT(fcntl(keepfd, F_GETFD), 0);
+        for (i = 1; i < NX_FDHOLDER_MAX; i++) {
+            NX_CHECK(!holder.entries[i].used);
+        }
+        close(rejectfd[0]);
+        close(rejectfd[1]);
+    }
+    close(holder.entries[0].fd);
+    close(pipefd[1]);
+}
+
+static void nx_test_write_deadline_backpressure(void)
+{
+    int sv[2];
+    char *payload;
+    int rcvbuf = 1024;
+    struct timespec start;
+    struct timespec end;
+    long elapsed_ms;
+    int rc;
+
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_CHECK_INT(setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf)), 0);
+    payload = malloc(8 * 1024 * 1024);
+    NX_CHECK(payload != NULL);
+    if (payload == NULL) {
+        close(sv[0]);
+        close(sv[1]);
+        return;
+    }
+    memset(payload, 'x', 8 * 1024 * 1024);
+    nx_fdh_wire_set_deadline(0);
+    (void)clock_gettime(CLOCK_MONOTONIC, &start);
+    nx_fdh_wire_set_deadline((uint64_t)start.tv_sec * 1000ULL +
+                             (uint64_t)start.tv_nsec / 1000000ULL + 1000u);
+    rc = nx_fdh_wire_send_all(sv[0], payload, 8 * 1024 * 1024);
+    (void)clock_gettime(CLOCK_MONOTONIC, &end);
+    nx_fdh_wire_set_deadline(0);
+    elapsed_ms = (long)(end.tv_sec - start.tv_sec) * 1000 +
+                 (end.tv_nsec - start.tv_nsec) / 1000000;
+    NX_CHECK_INT(rc, -1);
+    NX_CHECK(elapsed_ms >= 700);
+    NX_CHECK(elapsed_ms < 2500);
+    free(payload);
+    close(sv[0]);
+    close(sv[1]);
+}
+
+int main(void)
+{
+    NX_TEST_BEGIN();
+    NX_RUN(nx_test_frame_roundtrip);
+    NX_RUN(nx_test_empty_scm_rights_rejected);
+    NX_RUN(nx_test_short_header_closes_fd);
+    NX_RUN(nx_test_header_count_mismatch);
+    NX_RUN(nx_test_no_deadline_blocks);
+    NX_RUN(nx_test_short_send_loop);
+    NX_RUN(nx_test_fd_count_boundaries);
+    NX_RUN(nx_test_entry_id_boundaries);
+    NX_RUN(nx_test_write_deadline_backpressure);
+    NX_TEST_END();
+}

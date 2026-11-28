@@ -1,0 +1,221 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "harness.h"
+#include "tempdir.h"
+
+#include "nexora/config/unit.h"
+
+static int parse_text_as(const char *name, const char *text, nx_unit *unit, nx_unit_diag *diag)
+{
+    char dir[256];
+    char file[128];
+    char path[512];
+
+    if (!nx_tmp_make(dir, sizeof(dir), "unit")) {
+        return 0;
+    }
+    (void)snprintf(file, sizeof(file), "%s.service", name);
+    if (!nx_tmp_write(dir, file, text)) {
+        return 0;
+    }
+    (void)snprintf(path, sizeof(path), "%s/%s", dir, file);
+    return nx_unit_parse_file(path, unit, diag) == NX_OK;
+}
+
+static void nx_test_good_unit(void)
+{
+    static const char *text =
+        "[Unit]\n"
+        "Description=Example service\n"
+        "Requires=db\n"
+        "Wants=cache\n"
+        "After=db\n"
+        "Before=cache\n"
+        "Conflicts=other\n"
+        "\n"
+        "[Service]\n"
+        "Type=simple\n"
+        "ExecStart=/bin/sh -c 'sleep 5'\n"
+        "ExecStop=/bin/sh -c 'true'\n"
+        "Restart=on-failure\n"
+        "RestartSec=2\n"
+        "TimeoutStartSec=3\n"
+        "TimeoutStopSec=1\n"
+        "StartLimitBurst=4\n"
+        "StartLimitIntervalSec=20\n"
+        "RunInCgroup=/v1/svc\n"
+        "Environment=FOO=hello world\n"
+        "Environment=BAR=second\n"
+        "WorkingDirectory=/tmp\n"
+        "Umask=0027\n";
+    char dir[256];
+    char path[512];
+    nx_unit unit;
+    nx_unit_diag diag;
+
+    if (!nx_tmp_make(dir, sizeof(dir), "cfg")) {
+        NX_CHECK(false);
+        return;
+    }
+    if (!nx_tmp_write(dir, "good.service", text)) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(path, sizeof(path), "%s/good.service", dir);
+    NX_CHECK_INT(nx_unit_parse_file(path, &unit, &diag), NX_OK);
+    NX_CHECK_STR(unit.name, "good");
+    NX_CHECK_INT(unit.requires_count, 1);
+    NX_CHECK_STR(unit.requires[0], "db");
+    NX_CHECK_STR(unit.wants[0], "cache");
+    NX_CHECK_STR(unit.after[0], "db");
+    NX_CHECK_STR(unit.before[0], "cache");
+    NX_CHECK_STR(unit.conflicts[0], "other");
+    NX_CHECK_INT(unit.restart, NX_RESTART_ON_FAILURE);
+    NX_CHECK_INT(unit.restart_sec, 2);
+    NX_CHECK_INT(unit.timeout_start_sec, 3);
+    NX_CHECK_INT(unit.timeout_stop_sec, 1);
+    NX_CHECK_INT(unit.start_limit_burst, 4);
+    NX_CHECK_INT(unit.start_limit_interval_sec, 20);
+    NX_CHECK(unit.has_exec_stop);
+    NX_CHECK_STR(unit.exec_stop, "/bin/sh -c 'true'");
+    NX_CHECK_STR(unit.run_in_cgroup, "/v1/svc");
+    NX_CHECK_INT(unit.environment_count, 2);
+    NX_CHECK_STR(unit.environment[0], "FOO=hello world");
+    NX_CHECK_STR(unit.environment[1], "BAR=second");
+    NX_CHECK(unit.has_working_directory);
+    NX_CHECK_STR(unit.working_directory, "/tmp");
+    NX_CHECK(unit.has_umask);
+    NX_CHECK_INT(unit.umask, 0027u);
+    NX_CHECK_STR(nx_restart_policy_name(unit.restart), "on-failure");
+}
+
+static void nx_test_unknown_directive_is_rejected(void)
+{
+    nx_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(!parse_text_as("bad1", "[Service]\nType=simple\nExecStart=/bin/true\nUser=nobody\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "unsupported") != NULL);
+    NX_CHECK(!parse_text_as("bad_env1",
+                            "[Service]\nExecStart=/bin/true\nEnvironment=NOEQUALS\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "KEY=VALUE") != NULL);
+    NX_CHECK(!parse_text_as("bad_env2",
+                            "[Service]\nExecStart=/bin/true\nEnvironment=1BAD=x\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "key must match") != NULL);
+    NX_CHECK(!parse_text_as("bad_env3",
+                            "[Service]\nExecStart=/bin/true\nEnvironment=LISTEN_FDS=1\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "LISTEN_") != NULL);
+    NX_CHECK(!parse_text_as("bad_cwd",
+                            "[Service]\nExecStart=/bin/true\nWorkingDirectory=relative\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "absolute") != NULL);
+    NX_CHECK(!parse_text_as("bad_umask",
+                            "[Service]\nExecStart=/bin/true\nUmask=0999\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "octal") != NULL);
+    NX_CHECK(!parse_text_as("overflow_umask",
+                            "[Service]\nExecStart=/bin/true\nUmask=0010000\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "octal") != NULL);
+    NX_CHECK(!parse_text_as("dup_cwd",
+                            "[Service]\nExecStart=/bin/true\nWorkingDirectory=/tmp\n"
+                            "WorkingDirectory=/var\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "duplicate") != NULL);
+
+    NX_CHECK(!parse_text_as("bad2", "[Unit]\nEnvironment=A=1\n[Service]\nExecStart=/bin/true\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "unsupported") != NULL);
+}
+
+static void nx_test_duplicate_and_missing_keys(void)
+{
+    nx_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(!parse_text_as("dup", "[Service]\nExecStart=/bin/true\nExecStart=/bin/false\n", &unit,
+                            &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "duplicate ExecStart") != NULL);
+
+    NX_CHECK(!parse_text_as("dupcg", "[Service]\nExecStart=/bin/true\n"
+                                      "RunInCgroup=/a\nRunInCgroup=/b\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "duplicate RunInCgroup") != NULL);
+
+    NX_CHECK(!parse_text_as("missing", "[Service]\nType=simple\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "missing required ExecStart") != NULL);
+}
+
+static void nx_test_run_in_cgroup_paths_are_validated(void)
+{
+    nx_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(!parse_text_as("cgabs", "[Service]\nExecStart=/bin/true\n"
+                                      "RunInCgroup=/../escape\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "invalid RunInCgroup") != NULL);
+    NX_CHECK(!parse_text_as("cgrel", "[Service]\nExecStart=/bin/true\n"
+                                      "RunInCgroup=../escape\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "invalid RunInCgroup") != NULL);
+    NX_CHECK(!parse_text_as("cgempty", "[Service]\nExecStart=/bin/true\n"
+                                        "RunInCgroup=/a//b\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "invalid RunInCgroup") != NULL);
+    NX_CHECK(!parse_text_as("cgtrail", "[Service]\nExecStart=/bin/true\n"
+                                        "RunInCgroup=/a/\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "invalid RunInCgroup") != NULL);
+    NX_CHECK(!parse_text_as("cgdot", "[Service]\nExecStart=/bin/true\n"
+                                      "RunInCgroup=/a/./b\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "invalid RunInCgroup") != NULL);
+    NX_CHECK(parse_text_as("cgroot", "[Service]\nExecStart=/bin/true\n"
+                                      "RunInCgroup=/\n", &unit, &diag));
+    NX_CHECK_STR(unit.run_in_cgroup, "/");
+}
+
+static void nx_test_unsupported_types_and_syntax(void)
+{
+    nx_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(!parse_text_as("forking", "[Service]\nType=forking\nExecStart=/bin/true\n", &unit,
+                            &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "only Type=simple") != NULL);
+
+    NX_CHECK(!parse_text_as("badcmd", "[Service]\nExecStart=\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "empty command") != NULL);
+
+    NX_CHECK(!parse_text_as("install", "[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "unsupported section") != NULL);
+}
+
+static void nx_test_load_dir_reports_filename(void)
+{
+    char dir[256];
+    nx_unit units[NX_UNIT_MAX];
+    size_t count = 0;
+    nx_unit_diag diag;
+
+    if (!nx_tmp_make(dir, sizeof(dir), "load")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(dir, "one.service",
+                          "[Unit]\nDescription=one\n[Service]\nExecStart=/bin/sleep 10\n"));
+    NX_CHECK(nx_tmp_write(dir, "two.service", "[Service]\nNotAKey=1\n"));
+    NX_CHECK_INT(nx_unit_load_dir(dir, units, NX_UNIT_MAX, &count, &diag), NX_ERR_PARSE);
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "two.service") != NULL);
+}
+
+int main(void)
+{
+    NX_TEST_BEGIN();
+    NX_RUN(nx_test_good_unit);
+    NX_RUN(nx_test_unknown_directive_is_rejected);
+    NX_RUN(nx_test_duplicate_and_missing_keys);
+    NX_RUN(nx_test_run_in_cgroup_paths_are_validated);
+    NX_RUN(nx_test_unsupported_types_and_syntax);
+    NX_RUN(nx_test_load_dir_reports_filename);
+    NX_TEST_END();
+}

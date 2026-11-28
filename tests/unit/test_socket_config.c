@@ -1,0 +1,228 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "harness.h"
+#include "tempdir.h"
+
+#include "nexora/activation/socket.h"
+
+static int parse_socket_text(const char *name, const char *text, nx_socket_unit *unit,
+                             nx_unit_diag *diag)
+{
+    char dir[256];
+    char file[96];
+    char path[512];
+
+    if (!nx_tmp_make(dir, sizeof(dir), "sockcfg")) {
+        return 0;
+    }
+    (void)snprintf(file, sizeof(file), "%s.socket", name);
+    if (!nx_tmp_write(dir, file, text)) {
+        return 0;
+    }
+    (void)snprintf(path, sizeof(path), "%s/%s", dir, file);
+    return nx_socket_unit_parse_file(path, unit, diag) == NX_OK;
+}
+
+static void nx_test_good_socket_unit(void)
+{
+    static const char *text =
+        "[Unit]\n"
+        "Description=Test socket\n"
+        "[Socket]\n"
+        "ListenStream=127.0.0.1:0\n"
+        "ListenDatagram=/tmp/nexora-test.sock\n"
+        "Backlog=16\n"
+        "SocketMode=0600\n"
+        "Service=echo\n"
+        "Accept=no\n";
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_socket_text("web", text, &unit, &diag));
+    NX_CHECK_STR(unit.name, "web");
+    NX_CHECK_STR(unit.description, "Test socket");
+    NX_CHECK_STR(unit.service, "echo");
+    NX_CHECK_INT(unit.endpoint_count, 2);
+    NX_CHECK_INT(unit.endpoints[0].source, NX_SOCKET_SOURCE_BIND);
+    NX_CHECK_INT(unit.endpoints[0].kind, NX_SOCKET_KIND_STREAM);
+    NX_CHECK_STR(unit.endpoints[0].address, "127.0.0.1:0");
+    NX_CHECK_INT(unit.endpoints[1].kind, NX_SOCKET_KIND_DATAGRAM);
+    NX_CHECK_STR(unit.endpoints[1].address, "/tmp/nexora-test.sock");
+    NX_CHECK_INT(unit.backlog, 16);
+    NX_CHECK(unit.mode_set);
+    NX_CHECK_INT(unit.mode, 0600);
+    NX_CHECK(!unit.accept);
+    NX_CHECK_INT(unit.layout, NX_FD_LAYOUT_SYSTEMD);
+    NX_CHECK_INT(unit.max_connections, 8);
+    NX_CHECK_STR(unit.fd_name, "web");
+    NX_CHECK(!unit.reuse_port && !unit.keep_alive && !unit.no_delay);
+    NX_CHECK(!unit.free_bind && !unit.broadcast);
+    NX_CHECK_INT(unit.ipv6_only, 0);
+}
+
+static void nx_test_accept_and_socket_options(void)
+{
+    static const char *text =
+        "[Socket]\n"
+        "ListenStream=[::1]:0\n"
+        "Accept=yes\n"
+        "MaxConnections=4\n"
+        "Handoff=s6\n"
+        "FileDescriptorName=connection\n"
+        "ReusePort=yes\n"
+        "KeepAlive=yes\n"
+        "NoDelay=yes\n"
+        "FreeBind=yes\n"
+        "BindIPv6Only=ipv6-only\n"
+        "Service=echo\n";
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_socket_text("accept", text, &unit, &diag));
+    NX_CHECK(unit.accept);
+    NX_CHECK_INT(unit.layout, NX_FD_LAYOUT_S6);
+    NX_CHECK_INT(unit.max_connections, 4);
+    NX_CHECK_STR(unit.fd_name, "connection");
+    NX_CHECK(unit.reuse_port && unit.keep_alive && unit.no_delay && unit.free_bind);
+    NX_CHECK_INT(unit.ipv6_only, 1);
+    NX_CHECK_STR(unit.endpoints[0].address, "[::1]:0");
+
+    NX_CHECK(parse_socket_text("bcast",
+        "[Socket]\nListenDatagram=127.0.0.1:0\nBroadcast=yes\n", &unit, &diag));
+    NX_CHECK(unit.broadcast);
+}
+
+static void nx_test_fdholder_and_log_options(void)
+{
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+    NX_CHECK(parse_socket_text("held",
+                               "[Socket]\nFdHolder=/run/nx/fdholder\nFdHolderId=main\n"
+                               "Accept=yes\nService=tmpl@\nLogDirectory=/tmp/nx-logs\n",
+                               &unit, &diag));
+    NX_CHECK_INT(unit.endpoint_count, 1);
+    NX_CHECK_INT(unit.endpoints[0].source, NX_SOCKET_SOURCE_FDHOLDER);
+    NX_CHECK_STR(unit.endpoints[0].provider, "/run/nx/fdholder");
+    NX_CHECK_STR(unit.endpoints[0].provider_id, "main");
+    NX_CHECK_STR(unit.log_dir, "/tmp/nx-logs");
+    NX_CHECK(unit.accept);
+    NX_CHECK_STR(unit.service, "tmpl@");
+    NX_CHECK(!parse_socket_text("bad-fd1", "[Socket]\nFdHolder=/run/x\n", &unit, &diag));
+    NX_CHECK(parse_socket_text("mixed", "[Socket]\nFdHolder=/run/x\nFdHolderId=i\n"
+                               "ListenStream=127.0.0.1:0\n", &unit, &diag));
+    NX_CHECK_INT(unit.endpoint_count, 2);
+    NX_CHECK_INT(unit.endpoints[0].source, NX_SOCKET_SOURCE_BIND);
+    NX_CHECK_INT(unit.endpoints[1].source, NX_SOCKET_SOURCE_FDHOLDER);
+    NX_CHECK(!parse_socket_text("bad-log", "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "LogDirectory=relative\n", &unit, &diag));
+}
+
+static void nx_test_defaults_and_name(void)
+{
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_socket_text("defaults", "[Socket]\nListenStream=8080\n", &unit, &diag));
+    NX_CHECK_STR(unit.service, "defaults");
+    NX_CHECK_INT(unit.backlog, 128);
+    NX_CHECK_INT(unit.mode, 0660);
+    NX_CHECK(!unit.mode_set);
+}
+
+static void nx_test_rejections(void)
+{
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(!parse_socket_text("bad1", "[Socket]\nListenFIFO=/tmp/x\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "unsupported") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad2", "[Socket]\nListenDatagram=127.0.0.1:0\nAccept=yes\n",
+                                &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "Accept=yes is only valid") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad3", "[Socket]\nListenStream=127.0.0.1:0\nService=a\nService=b\n",
+                                &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "duplicate Service") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad4", "[Socket]\nBacklog=16\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "needs ListenStream") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad5", "[Socket]\nListenStream=127.0.0.1:0\nSocketMode=0999\n",
+                                &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "SocketMode") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad6", "[Install]\nWantedBy=x\n[Socket]\nListenStream=1\n",
+                                &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "unsupported section") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad7",
+        "[Socket]\nListenStream=127.0.0.1:0\nAccept=yes\nMaxConnections=0\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "MaxConnections") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad8",
+        "[Socket]\nListenStream=127.0.0.1:0\nAccept=yes\nHandoff=none\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "Handoff") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad9",
+        "[Socket]\nListenStream=127.0.0.1:0\nHandoff=s6\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "requires Accept=yes") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad13",
+        "[Socket]\nListenStream=127.0.0.1:0\nMaxConnections=2\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "requires Accept=yes") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad10",
+        "[Socket]\nListenStream=127.0.0.1:0\nBroadcast=yes\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "requires ListenDatagram") != NULL);
+
+    NX_CHECK(!parse_socket_text("bad11",
+        "[Socket]\nListenStream=[::1]:0\nBindIPv6Only=ipv4-only\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "BindIPv6Only") != NULL);
+
+}
+
+static void nx_test_load_dir(void)
+{
+    char dir[256];
+    nx_activation act;
+    nx_unit_diag diag;
+
+    if (!nx_tmp_make(dir, sizeof(dir), "sockdir")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(dir, "a.socket", "[Socket]\nListenStream=127.0.0.1:0\n"));
+    NX_CHECK(nx_tmp_write(dir, "b.socket",
+                          "[Socket]\nListenDatagram=127.0.0.1:0\nService=echo\nBacklog=8\n"));
+    NX_CHECK(nx_tmp_write(dir, "ignored.service", "[Service]\nExecStart=/bin/true\n"));
+    NX_CHECK_INT(nx_activation_load_dir(&act, dir, &diag), NX_OK);
+    NX_CHECK_INT(act.unit_count, 2);
+    {
+        size_t i;
+        int found_a = 0;
+        int found_echo = 0;
+
+        for (i = 0; i < act.unit_count; i++) {
+            if (strcmp(act.units[i].service, "a") == 0) {
+                found_a = 1;
+            }
+            if (strcmp(act.units[i].service, "echo") == 0) {
+                found_echo = 1;
+            }
+        }
+        NX_CHECK(found_a && found_echo);
+    }
+}
+
+int main(void)
+{
+    NX_TEST_BEGIN();
+    NX_RUN(nx_test_good_socket_unit);
+    NX_RUN(nx_test_defaults_and_name);
+    NX_RUN(nx_test_accept_and_socket_options);
+    NX_RUN(nx_test_fdholder_and_log_options);
+    NX_RUN(nx_test_rejections);
+    NX_RUN(nx_test_load_dir);
+    NX_TEST_END();
+}
