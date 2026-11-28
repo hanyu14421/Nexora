@@ -143,8 +143,13 @@ target_link_libraries(test_log_hardening PRIVATE nexora_log)
 target_compile_definitions(test_log_hardening PRIVATE NX_LOG_CLI="$<TARGET_FILE:nx-log>")
 add_dependencies(test_log_hardening nx-log)
 
+# Read-side and event-ring edge cases (B5, C3).
+nx_add_test(test_log_edges unit/test_log_edges.c nexora_service)
+target_link_libraries(test_log_edges PRIVATE nexora_log)
+
 # Unified entry point and the read-only configuration checker.
 nx_add_test(test_check_unit unit/test_check_unit.c nexora_check)
+nx_add_test(test_check_capacity unit/test_check_capacity.c nexora_check)
 nx_add_test(test_nx_cli integration/test_nx_cli.c nexora_check)
 target_compile_definitions(test_nx_cli PRIVATE NX_CLI="$<TARGET_FILE:nx>")
 add_dependencies(test_nx_cli nx)
