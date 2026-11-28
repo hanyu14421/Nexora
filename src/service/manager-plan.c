@@ -23,6 +23,25 @@ nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
                        "unit '%s' still has a supervised process group", svc->unit.name);
         return NX_ERR_CONFLICT;
     }
+    /* Last line of defence: no caller may spawn a unit while a mutually
+     * exclusive unit still owns a process, containment or pending stop. */
+    {
+        size_t i;
+        for (i = 0; i < mgr->count; i++) {
+            nx_service *other = &mgr->services[i];
+            if (other == svc || !nx_mgr_unit_conflicts(&svc->unit, &other->unit)) {
+                continue;
+            }
+            if (nx_lifecycle_state(&other->life) == NX_SERVICE_STOPPED &&
+                !other->has_proc && !other->exec_stop_active && !other->restart_pending) {
+                continue;
+            }
+            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                           "unit '%s' conflicts with unit '%s' which has not released its "
+                           "resources", svc->unit.name, other->unit.name);
+            return NX_ERR_CONFLICT;
+        }
+    }
     if (!nx_mgr_set_state(svc, NX_SERVICE_STARTING, "starting")) {
         return NX_ERR_INTERNAL;
     }
@@ -151,7 +170,10 @@ nx_error nx_mgr_start_dependency_closure_for(nx_manager *mgr, const nx_unit *ove
                        nx_unit_diag_message(&diag));
         return err;
     }
-    nx_mgr_stop_conflicts_units(mgr, units, mgr->count + 1, &plan);
+    err = nx_mgr_stop_conflicts_units(mgr, units, mgr->count + 1, &plan);
+    if (err != NX_OK) {
+        return err;
+    }
     err = nx_mgr_run_plan(mgr, &plan, mgr->count, NULL, false, &failed);
     if (err != NX_OK) {
         return err;

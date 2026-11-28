@@ -8,51 +8,94 @@
 #include <string.h>
 #include <time.h>
 
-static bool units_conflict(const nx_unit *a, const nx_unit *b)
+bool nx_mgr_unit_conflicts(const nx_unit *a, const nx_unit *b)
 {
     return nx_mgr_list_contains((const char *)a->conflicts, a->conflicts_count, b->name) ||
            nx_mgr_list_contains((const char *)b->conflicts, b->conflicts_count, a->name);
 }
 
-void nx_mgr_stop_conflicts(nx_manager *mgr, const nx_start_plan *plan)
+/* A conflict can only be ignored when the other unit has reached STOPPED and
+ * released every resource. STOPPING, STARTING, FAILED-with-supervision and
+ * restart-pending services all still own something; treating them as "not
+ * running" is what allowed two mutually exclusive units to overlap. */
+static bool conflict_still_owns(const nx_service *svc)
+{
+    nx_service_state state = nx_lifecycle_state(&svc->life);
+
+    if (state == NX_SERVICE_STOPPED) {
+        return false;
+    }
+    if (state == NX_SERVICE_RUNNING || state == NX_SERVICE_STARTING ||
+        state == NX_SERVICE_STOPPING) {
+        return true;
+    }
+    return svc->has_proc || svc->exec_stop_active || svc->restart_pending;
+}
+
+static bool plan_contains_index(const nx_start_plan *plan, size_t index)
+{
+    size_t j;
+    for (j = 0; j < plan->count; j++) {
+        if (plan->entries[j].index == index) {
+            return true;
+        }
+    }
+    return false;
+}
+
+nx_error nx_mgr_stop_conflicts(nx_manager *mgr, const nx_start_plan *plan)
 {
     size_t i;
     size_t j;
 
     for (i = 0; i < mgr->count; i++) {
         nx_service *other = &mgr->services[i];
-        if (nx_lifecycle_state(&other->life) != NX_SERVICE_RUNNING) {
+        if (!conflict_still_owns(other) || plan_contains_index(plan, i)) {
             continue;
         }
         for (j = 0; j < plan->count; j++) {
             const nx_unit *u = &mgr->services[plan->entries[j].index].unit;
-            if (units_conflict(&other->unit, u)) {
-                (void)nx_manager_stop(mgr, other->unit.name);
+            if (nx_mgr_unit_conflicts(&other->unit, u)) {
+                nx_error err = nx_manager_stop(mgr, other->unit.name);
+                if (err != NX_OK) {
+                    (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                                   "cannot stop conflicting unit '%s': stop did not reach a "
+                                   "released state", other->unit.name);
+                    return err;
+                }
                 break;
             }
         }
     }
+    return NX_OK;
 }
 
-void nx_mgr_stop_conflicts_units(nx_manager *mgr, const nx_unit *units, size_t count,
-                                 const nx_start_plan *plan)
+nx_error nx_mgr_stop_conflicts_units(nx_manager *mgr, const nx_unit *units, size_t count,
+                                     const nx_start_plan *plan)
 {
     size_t i;
     size_t j;
 
     for (i = 0; i < mgr->count; i++) {
         nx_service *other = &mgr->services[i];
-        if (nx_lifecycle_state(&other->life) != NX_SERVICE_RUNNING) {
+        if (!conflict_still_owns(other) || plan_contains_index(plan, i)) {
             continue;
         }
         for (j = 0; j < plan->count; j++) {
             if (plan->entries[j].index < count &&
-                units_conflict(&other->unit, &units[plan->entries[j].index])) {
-                (void)nx_manager_stop(mgr, other->unit.name);
+                nx_mgr_unit_conflicts(&other->unit, &units[plan->entries[j].index])) {
+                nx_error err = nx_manager_stop(mgr, other->unit.name);
+                if (err != NX_OK) {
+                    (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                                   "cannot stop conflicting unit '%s': stop did not reach a "
+                                   "released state", other->unit.name);
+                    return err;
+                }
                 break;
             }
         }
     }
+    return NX_OK;
 }
 
 static void stop_sleep(void)

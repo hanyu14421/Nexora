@@ -23,7 +23,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 | | `Requires` | 强依赖，缺失即启动失败 |
 | | `Wants` | 弱依赖，缺失忽略，失败不传播 |
 | | `After` / `Before` | 仅排序，不隐含启动或失败传播 |
-| | `Conflicts` | 同一启动计划内互斥；已运行的冲突服务先被停止 |
+| | `Conflicts` | 同一启动计划内互斥；冲突服务必须先停止并释放全部资源，否则整个启动计划失败 |
 | `[Service]` | `Type=simple` | 唯一支持的类型；其它类型明确拒绝 |
 | | `ExecStart` | 必填，仅一条；经 `/bin/sh -c` 执行 |
 | | `ExecStop` | 可选，停止前执行；与默认信号共享 `TimeoutStopSec` 预算 |
@@ -165,7 +165,11 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
 1. `Requires` 递归加入闭包，缺失 Unit 直接报错；`Wants` 存在则加入，缺失跳过。
 2. 建边：`Requires/Wants` 的提供者 → 使用者；`After` 指向的服务 → 当前服务；`Before` 反向。
 3. DFS 检测环，诊断输出完整环路径（`a -> b -> a`）。
-4. 检查闭包内 `Conflicts`；启动前还会停止已运行的冲突服务。
+4. 检查闭包内 `Conflicts`；启动前还会停止仍持有资源的冲突服务。停止必须真正到达
+   `STOPPED`（进程、containment、ExecStop/ExecReload 辅助进程全部回收）才允许继续；
+   `RUNNING`、`STARTING`、`STOPPING`、以及仍持有进程或待重启的 `FAILED` 都算“占用中”，
+   不能当作“未运行”跳过。停止失败时 `nx_manager_start()` /
+   `nx_manager_start_all()` / 自动重启 / 依赖闭包路径一律 fail closed，不会先拉起新服务。
 5. Kahn 拓扑排序得到**层级**：同一层没有排序约束，管理器在同一轮并行 spawn。
 
 失败传播：

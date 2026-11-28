@@ -268,6 +268,7 @@ tools/                开发和质量检查脚本
 - [第二十三节审查修复状态](docs/review-round4.md)
 - [第二十四节审查修复状态](docs/review-round5.md)
 - [第二十五节审查修复状态](docs/review-round6.md)
+- [第二十六节审查修复状态](docs/review-round7.md)
 
 ---
 

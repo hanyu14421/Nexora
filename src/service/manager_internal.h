@@ -33,7 +33,8 @@ typedef bool (*nx_mgr_reload_reap_hook)(void);
 void nx_mgr_set_reload_reap_hook(nx_mgr_reload_reap_hook hook);
 bool nx_mgr_reload_abort(nx_service *svc);
 void nx_mgr_propagate_failure(nx_manager *mgr, const nx_service *failed);
-void nx_mgr_stop_conflicts(nx_manager *mgr, const nx_start_plan *plan);
+bool nx_mgr_unit_conflicts(const nx_unit *a, const nx_unit *b);
+nx_error nx_mgr_stop_conflicts(nx_manager *mgr, const nx_start_plan *plan);
 void nx_mgr_clear_activation(nx_service *svc);
 nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc);
 bool nx_mgr_required_dep_unavailable(const nx_manager *mgr, const nx_unit *unit,
@@ -41,8 +42,8 @@ bool nx_mgr_required_dep_unavailable(const nx_manager *mgr, const nx_unit *unit,
 nx_error nx_mgr_run_plan(nx_manager *mgr, const nx_start_plan *plan, size_t service_count,
                          const char *target, bool require_target, unsigned *failed);
 nx_error nx_mgr_start_dependency_closure_for(nx_manager *mgr, const nx_unit *overlay);
-void nx_mgr_stop_conflicts_units(nx_manager *mgr, const nx_unit *units, size_t count,
-                                 const nx_start_plan *plan);
+nx_error nx_mgr_stop_conflicts_units(nx_manager *mgr, const nx_unit *units, size_t count,
+                                     const nx_start_plan *plan);
 bool nx_mgr_restart_policy_matches(const nx_unit *unit, int exit_code, int signal);
 bool nx_mgr_restart_budget_take(const nx_unit *unit, unsigned *count,
                                 uint64_t *window_start, uint64_t now);

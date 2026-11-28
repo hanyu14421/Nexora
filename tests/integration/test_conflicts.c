@@ -1,0 +1,82 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "harness.h"
+#include "tempdir.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "nexora/service/manager.h"
+#include "nexora/service/process.h"
+#include "../../src/service/manager_internal.h"
+
+static bool deny_reload_reap(void)
+{
+    return false;
+}
+
+/* A Conflicts= stop that does not reach a released state must abort the start
+ * plan instead of letting the two mutually exclusive units overlap. */
+static void nx_test_conflicts_stop_failure_blocks_start(void)
+{
+    char root[256];
+    char body[1024];
+    nx_manager mgr;
+    nx_unit_diag diag;
+    nx_service *a;
+    nx_service *b;
+    nx_error start_err;
+
+    if (!nx_tmp_make(root, sizeof(root), "conflictdeny")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(body, sizeof(body),
+                   "[Service]\nType=simple\nExecStart=/bin/sleep 30\nTimeoutStopSec=1\n");
+    NX_CHECK(nx_tmp_write(root, "a.service", body));
+    (void)snprintf(body, sizeof(body),
+                   "[Unit]\nConflicts=a\n[Service]\nType=simple\n"
+                   "ExecStart=/bin/sleep 30\nTimeoutStopSec=1\n");
+    NX_CHECK(nx_tmp_write(root, "b.service", body));
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    if (nx_manager_count(&mgr) == 0) {
+        return;
+    }
+    NX_CHECK_INT(nx_manager_start(&mgr, "a"), NX_OK);
+    a = nx_manager_find(&mgr, "a");
+    NX_CHECK(a != NULL && a->has_proc);
+
+    /* Make A's stop path provably fail: its reload helper cannot be reaped. */
+    NX_CHECK_INT(nx_proc_spawn("/bin/true", &a->reload, 1000), NX_OK);
+    a->reload_active = true;
+    nx_mgr_set_reload_reap_hook(deny_reload_reap);
+
+    start_err = nx_manager_start(&mgr, "b");
+    NX_CHECK_INT(start_err != NX_OK, true);
+    b = nx_manager_find(&mgr, "b");
+    NX_CHECK(b != NULL);
+    NX_CHECK_INT(nx_lifecycle_state(&b->life), NX_SERVICE_STOPPED);
+    NX_CHECK(!b->has_proc);
+    /* A is left STOPPING with its process still supervised: neither overlap nor
+     * release happened, so it still owns the conflict. */
+    NX_CHECK(nx_lifecycle_state(&a->life) != NX_SERVICE_STOPPED);
+    NX_CHECK(a->has_proc);
+    NX_CHECK(strstr(nx_manager_error_message(&mgr), "conflicting unit") != NULL);
+
+    /* Once the conflicting stop can complete again, the start must work. */
+    nx_mgr_set_reload_reap_hook(NULL);
+    a->reload_active = false;
+    nx_proc_reap(&a->reload);
+    NX_CHECK_INT(nx_manager_stop(&mgr, "a"), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&mgr, "b"), NX_OK);
+    NX_CHECK_INT(nx_manager_stop(&mgr, "b"), NX_OK);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+
+int main(void)
+{
+    NX_TEST_BEGIN();
+    NX_RUN(nx_test_conflicts_stop_failure_blocks_start);
+    NX_TEST_END();
+}

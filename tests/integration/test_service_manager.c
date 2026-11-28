@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "nexora/service/manager.h"
+#include "nexora/service/process.h"
 #include "../../src/service/manager_internal.h"
 
 static int exists(const char *path)
@@ -574,6 +575,7 @@ static void nx_test_failed_start_releases_dependencies(void)
     NX_CHECK_INT(nx_manager_wait_state(&mgr, "dep", NX_SERVICE_STOPPED, 1000), NX_OK);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
+
 
 int main(void)
 {

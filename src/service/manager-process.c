@@ -75,7 +75,7 @@ nx_stop_result nx_mgr_stop_process(nx_proc *proc, bool *has_proc, uint64_t deadl
         if (timeout_hit != NULL) {
             *timeout_hit = true;
         }
-        (void)nx_proc_signal(proc, SIGKILL);
+        (void)nx_mgr_kill_process_group(proc);
         deadline = nx_mgr_now_ms() + 2000u;
         while (nx_mgr_now_ms() < deadline && nx_proc_group_alive(proc)) {
             if (proc->active) {

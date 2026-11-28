@@ -290,7 +290,11 @@ nx_error nx_manager_start(nx_manager *mgr, const char *name)
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, nx_unit_diag_message(&diag));
         return err;
     }
-    nx_mgr_stop_conflicts(mgr, &plan);
+    err = nx_mgr_stop_conflicts(mgr, &plan);
+    if (err != NX_OK) {
+        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, mgr->last_error);
+        return err;
+    }
     {
         nx_service *target = nx_mgr_find_service(mgr, name);
         if (target != NULL) {
@@ -334,7 +338,11 @@ nx_error nx_manager_start_all(nx_manager *mgr)
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err, nx_unit_diag_message(&diag));
         return err;
     }
-    nx_mgr_stop_conflicts(mgr, &plan);
+    err = nx_mgr_stop_conflicts(mgr, &plan);
+    if (err != NX_OK) {
+        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err, mgr->last_error);
+        return err;
+    }
     for (i = 0; i < mgr->count; i++) {
         mgr->services[i].explicit_active = true;
         mgr->services[i].release_pending = false;
@@ -389,7 +397,13 @@ static void restart_with_dependencies(nx_manager *mgr, nx_service *svc)
         nx_mgr_propagate_failure(mgr, svc);
         return;
     }
-    nx_mgr_stop_conflicts(mgr, &plan);
+    err = nx_mgr_stop_conflicts(mgr, &plan);
+    if (err != NX_OK) {
+        svc->restart_pending = false;
+        nx_mgr_set_reason(svc, "restart blocked: conflicting unit did not stop");
+        nx_mgr_propagate_failure(mgr, svc);
+        return;
+    }
     err = nx_mgr_run_plan(mgr, &plan, mgr->count, svc->unit.name, true, &failed);
     if (err != NX_OK && svc->restart_pending) {
         svc->restart_pending = false;
