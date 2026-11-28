@@ -818,7 +818,7 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
 ## 11. 统一运行时、IPC 与事件日志（本轮新架构）
 
 这一节描述本轮新增的真实实现，而不是目标声明。`nx-runtime` 是唯一把 Service、Socket、Timer、
-日志和 IPC 放进一个事件循环的进程；`nx-manager`、`nx-activate`、`nx-timer` 保留为独立的兼容入口。
+日志和 IPC 放进一个事件循环的进程；`nx-manager`、`nx-activate`、`nx-timer` 保留为 `make dev` 构建的独立兼容入口。
 
 ```bash
 ./build/nx-runtime ./units
@@ -1004,7 +1004,7 @@ ERR start req=8 unit=web result=io msg="unit 'web' is not running"
 `--once` 只输出下一条事件后退出，适合脚本。`since=N` 可重放事件环内的记录，`since=0` 从环中
 最旧一条开始。客户端只消费欢迎帧和事件行，不把事件写回 Manager。
 
-未支持：日志查询（用 `nx logs`/`nx-log`）、启动/停止 runtime 本身、认证代理（仍由 runtime 的
+未支持：日志查询（用 `nx logs`）、启动/停止 runtime 本身、认证代理（仍由 runtime 的
 `SO_PEERCRED` 与 `0600` socket 负责）。`nx ctl` 不格式化或重写 Unit 状态，只透传控制面响应，
 避免在客户端引入第二套状态解释。
 
@@ -1022,8 +1022,8 @@ ERR start req=8 unit=web result=io msg="unit 'web' is not running"
 - `--unit-dir=DIR` 解析为 `DIR/.nexora-state/runtime.log`；
 - `--state-dir=DIR` 解析为 `DIR/runtime.log`；
 - 两者都不给时读取 `./.nexora-state/runtime.log`；
-- 显式 `-f/--file` 优先，仍走 `nx-log` 的完整过滤、跟随和 JSON 输出；
-- 自定义 `--log=FILE` 的 runtime 需用 `nx log --file FILE`（`nx logs` 不知道自定义路径）。
+- 显式 `-f/--file` 优先，仍使用 `nx_log_cli` 的完整过滤、跟随和 JSON 输出；
+- 自定义 `--log=FILE` 的 runtime 用 `nx logs --file FILE`；
 
-`nx logs` 只是给 `nx-log` 补默认路径的包装，不复制查询语法；日志查询仍保持只读，不接触
+`nx logs` 复用 `nx_log_cli`，只补默认路径，不复制查询语法；日志查询仍保持只读，不接触
 Manager 或控制面。

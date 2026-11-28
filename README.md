@@ -24,7 +24,7 @@
 | 配置检查 | `nx verify` 检查语法与语义（依赖目标、顺序环、Socket/Timer 引用）、批量汇总、稳定退出码；`--fix` 可安全修正大小写/拼写/分隔符等词法问题；详情见 [配置检查](docs/verify.md) |
 | 控制面 | `nx ctl` 通过 NXIPC/1 驱动运行中的 `nx-runtime`：`ping`/`list`/`status`/`start`/`stop`/`restart`/`reload`/`subscribe`；详情见 [Service Manager](docs/service-manager.md) 第 11.6 节 |
 | Socket Activation | TCP/UDP、Unix socket、多个 socket 关联服务、连接 handler 和 fd handoff 子集 |
-| 日志 | JSON Lines 结构化日志、大小轮转与保留、`nx-log` 过滤查询与 follow；`nx logs` 默认读取 runtime 的 `<state>/runtime.log`；详情见 [日志子系统](docs/logging.md) |
+| 日志 | JSON Lines 结构化日志、大小轮转与保留、`nx logs` 过滤查询与 follow，默认读取 runtime 的 `<state>/runtime.log`；详情见 [日志子系统](docs/logging.md) |
 | Timer | 相对时间、OnCalendar、随机延迟、持久化触发与时钟变化处理子集 |
 | PID 1 | 仅保留架构边界和预留接口，尚不是可用的 PID 1 实现 |
 
@@ -72,28 +72,85 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 - 支持 C11 的 C 编译器（GCC 或 Clang）
 - 无第三方运行时依赖
 
-### 编译与测试
+### 构建产物
+
+默认构建只生成 **4 个发布二进制**，与 dinit 的 `dinit` / `dinitctl` / `dinit-check` /
+`dinit-monitor` 对应：
+
+| Nexora | dinit 对应 | 作用 |
+|---|---|---|
+| `nx-runtime` | `dinit` | 唯一的事件循环守护进程：Service、Socket、Timer、日志、NXIPC |
+| `nx` | `dinitctl` | 统一控制与查询入口：`ctl`、`verify`、`logs`、`runtime` |
+| `nx-check` | `dinit-check` | 只读 Unit 检查，等价于 `nx verify` |
+| `nx-monitor` | `dinit-monitor` | 只订阅 runtime 事件流，不接受 start/stop 等生命周期命令 |
+
+`nx-manager`、`nx-fdholder`、`nx-log`、`nx-envinfo` 是测试直接调用的支撑程序；
+`nx-core-view`、`nx-activate`、`nx-timer` 属于额外开发工具。它们都不进入默认构建，也不安装。
+`NEXORA_BUILD_TESTS=ON` 只额外构建测试实际用到的四个支撑程序，不再一次性打开全部开发前端。
+
+### 优化与构建类型
+
+- `make` 默认 `MinSizeRel`：`-Os -DNDEBUG`，Linux 上额外加 `-fno-plt`，并保留
+  `_FORTIFY_SOURCE=2`。这与 dinit 默认的 `-Os -fno-plt` 优化方向一致。
+- `Release` / `MinSizeRel` / `RelWithDebInfo` 默认启用 LTO（`-flto`），对应 dinit Linux
+  配置里的 `-flto`；可用 `--disable-lto` 或 `-DNEXORA_LTO=OFF` 关闭。
+- `make debug` 或 `./configure --build-type=Debug`：使用 `-Og`，保留调试信息，同时满足
+  glibc 对 fortify 必须有优化的要求；Debug 不启用 LTO。
+- 需要与 dinit 测试一样启用 sanitizer 时，可加
+  `./configure --sanitize=address,undefined`，或 CMake 传
+  `-DNEXORA_SANITIZE=address,undefined`。默认不启用，避免把 sanitizer 运行时问题混进常规
+  发布构建。
+
+### Make / configure
 
 ```bash
-# 配置（严格警告和测试默认开启，仍显式写出便于核对）
+./configure                 # 默认 MinSizeRel、测试关闭、开发工具关闭
+make                        # 只构建 4 个发布二进制
+make check                  # 构建并运行 unit 测试套件
+make check-igr              # 构建并运行 integration 测试套件
+make check-all              # 运行全部测试
+make dev                    # 额外构建模块诊断前端
+make install                # 安装 4 个发布二进制
+```
+
+`./configure` 常用选项：
+
+```bash
+./configure --prefix=/usr --build-type=Debug --enable-tests --enable-dev-tools
+./configure --sanitize=address,undefined --disable-lto
+```
+
+`make check` / `check-igr` 会自动打开测试；测试只额外拉入 `nx-manager`、`nx-fdholder`、
+`nx-log`、`nx-envinfo` 四个被直接调用的支撑程序，其余开发前端仍需 `--enable-dev-tools`。测试与发布
+二进制使用同一套 CMake 目标，不维护第二套编译图。
+
+测试套件的两层划分与 dinit 的 `make check` / `make check-igr` 对齐：`check` 跑 unit 标签，
+`check-igr` 跑 integration 标签。与 dinit 把多个测试文件聚合成少数几个测试二进制不同，
+Nexora 保留每个测试文件一个 CTest 可执行文件，失败能直接定位到文件和用例；这是为了适配
+当前以单元/集成边界组织测试的方式。
+
+### 直接使用 CMake
+
+CMake 仍是唯一的实际构建系统，Makefile 和 `configure` 只是薄前端：
+
+```bash
 cmake -S . -B build \
   -DCMAKE_BUILD_TYPE=Debug \
   -DNEXORA_WERROR=ON \
   -DNEXORA_BUILD_TESTS=ON
 
-# 构建
 cmake --build build --parallel
 
-# 测试：必须在 build 目录内执行 ctest
-(cd build && ctest --output-on-failure -j"$(nproc)")
+(cd build && ctest -L unit --output-on-failure -j"$(nproc)")
+(cd build && ctest -L integration --output-on-failure -j"$(nproc)")
 ```
 
-> 本项目最低要求 CMake 3.16，因此这里不使用 `ctest --test-dir`（该参数从 CMake 3.20 才提供）。
-> 已验证的 CI 组合还包括 Clang 和 Ubuntu 22.04/24.04；需要与 CI 一致时可安装 Ninja 并加
-> `-G Ninja`。
+> 默认 `cmake -S . -B build` 使用 `MinSizeRel` 且不构建测试；上面的 Debug 配置用于开发。
+> 本项目最低要求 CMake 3.16，因此文档不使用 `ctest --test-dir`（该参数从 CMake 3.20 才提供）。
 >
 > 完整测试建议使用普通用户执行。root 会绕过权限检查，`test_timer_persist_recovery`
-> 和 `test_log_rotate` 中的权限拒绝用例会自动 skip；这不是失败。
+> 和 `test_log_rotate` 中的权限拒绝用例会自动 skip；这不是失败。CI 还覆盖 Clang 和
+> Ubuntu 22.04/24.04；需要与 CI 一致时可安装 Ninja 并加 `-G Ninja`。
 
 可选的静态规则检查：
 
@@ -104,44 +161,30 @@ bash tools/check-core-boundary.sh
 
 ### 常用程序
 
+发布二进制：
+
 ```bash
-# 统一入口（列出子命令与帮助）
 ./build/nx help
-
-# 只读检查 Unit 配置（目录或单个文件）
 ./build/nx verify units/
-./build/nx verify units/ --fix   # 安全语法纠错后再检查
+./build/nx verify units/ --fix
+./build/nx-check units/
 
-# 启动统一运行时，并从另一个终端驱动它
 ./build/nx-runtime --unit-dir=units --state-dir=units/.nexora-state
 ./build/nx ctl --control=units/.nexora-state/control.sock list
 ./build/nx ctl --control=units/.nexora-state/control.sock start web
-./build/nx ctl --control=units/.nexora-state/control.sock subscribe since=0
+./build/nx-monitor --state-dir=units/.nexora-state --once since=0
 ./build/nx logs --unit-dir=units -n 20
+```
 
-# 环境报告
-./build/nx-envinfo
+`make dev` 后可用模块前端（不安装）：
 
-# 显示判断依据
+```bash
 ./build/nx-envinfo --evidence
-
-# 核心环境视图
 ./build/nx-core-view
-
-# 列出 Unit
 ./build/nx-manager units list
-
-# Socket Activation
 ./build/nx-activate units
-
-# Timer
 ./build/nx-timer units state
-
-# 查询结构化日志（末 20 条，仅 web 单元，最低级别 warn）
 ./build/nx-log --file /tmp/nexora.log --unit web --level warn -n 20
-
-# 跟踪日志
-./build/nx-log --file /tmp/nexora.log --follow
 ```
 
 命令参数和运行前提以对应程序的帮助信息及设计文档为准。
@@ -190,10 +233,10 @@ nx_manager_stop(&mgr, "web");
 {"ts":"2026-11-28T10:00:00.123Z","level":"notice","module":"manager","unit":"web","type":"state","new":"running","phase":"active","result":"ok"}
 ```
 
-- 已实现：结构化字段、控制字符转义（保证一条记录一个物理行）、按大小轮转与保留份数、并发写入加锁、受管服务/实例 stdout/stderr 按行汇入、`nx-log` 过滤与 follow。
+- 已实现：结构化字段、控制字符转义（保证一条记录一个物理行）、按大小轮转与保留份数、并发写入加锁、受管服务/实例 stdout/stderr 按行汇入、`nx logs` 过滤与 follow。
 - 未实现：总配额/磁盘剩余空间保护、journal 二进制格式兼容、读取游标持久化、`StandardOutput=`/`StandardError=` 的完整 systemd 取值。
 
-字段表、轮转语义和 `nx-log` 全部参数见 [日志子系统](docs/logging.md)。
+字段表、轮转语义和 `nx logs` 全部参数见 [日志子系统](docs/logging.md)。
 
 ## Socket Activation
 

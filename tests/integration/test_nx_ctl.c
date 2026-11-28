@@ -21,6 +21,9 @@
 #ifndef NX_RUNTIME
 #define NX_RUNTIME "nx-runtime"
 #endif
+#ifndef NX_MONITOR
+#define NX_MONITOR "nx-monitor"
+#endif
 
 static void wait_ms(unsigned ms)
 {
@@ -99,6 +102,58 @@ static int run_ctl(const char *control, const char *extra, char *out, size_t cap
     return WIFEXITED(status) ? WEXITSTATUS(status) : -2;
 }
 
+static int compose_command(char *out, size_t cap, const char *tool,
+                           const char *args, const char *file)
+{
+    size_t tool_len = strlen(tool);
+    size_t args_len = strlen(args);
+    size_t file_len = strlen(file);
+    size_t pos = 0;
+
+    if (tool_len + 1u + args_len + 3u + file_len + 5u + 1u > cap) {
+        return 0;
+    }
+    memcpy(out + pos, tool, tool_len);
+    pos += tool_len;
+    out[pos++] = ' ';
+    memcpy(out + pos, args, args_len);
+    pos += args_len;
+    memcpy(out + pos, " > ", 3u);
+    pos += 3u;
+    memcpy(out + pos, file, file_len);
+    pos += file_len;
+    memcpy(out + pos, " 2>&1", 5u);
+    pos += 5u;
+    out[pos] = '\0';
+    return 1;
+}
+
+static int run_monitor(const char *args, char *out, size_t cap)
+{
+    char command[1024];
+    char path[256];
+    FILE *f;
+    int status;
+    size_t n = 0;
+
+    (void)snprintf(path, sizeof(path), "/tmp/nx-mon-out-%ld.txt", (long)getpid());
+    if (!compose_command(command, sizeof(command), NX_MONITOR, args, path)) {
+        return -1;
+    }
+    status = system(command);
+    f = fopen(path, "r");
+    if (f != NULL) {
+        n = fread(out, 1, cap - 1u, f);
+        (void)fclose(f);
+    }
+    out[n] = '\0';
+    (void)remove(path);
+    if (status == -1) {
+        return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -2;
+}
+
 static int run_nx(const char *args, char *out, size_t cap)
 {
     char command[1024];
@@ -108,7 +163,9 @@ static int run_nx(const char *args, char *out, size_t cap)
     size_t n = 0;
 
     (void)snprintf(path, sizeof(path), "/tmp/nx-ctl-out-%ld.txt", (long)getpid());
-    (void)snprintf(command, sizeof(command), "%s %s > %s 2>&1", NX_CLI, args, path);
+    if (!compose_command(command, sizeof(command), NX_CLI, args, path)) {
+        return -1;
+    }
     status = system(command);
     f = fopen(path, "r");
     if (f != NULL) {
@@ -167,6 +224,12 @@ static void nx_test_ctl_drives_runtime(void)
     NX_CHECK(strstr(out, "ERR not-found") != NULL);
     NX_CHECK_INT(run_ctl(control, "--once subscribe since=0", out, sizeof(out)), 0);
     NX_CHECK(strstr(out, "EVENT seq=") != NULL);
+    (void)snprintf(args, sizeof(args), "--state-dir=%s --once since=0", state);
+    NX_CHECK_INT(run_monitor(args, out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "EVENT seq=") != NULL);
+    (void)snprintf(args, sizeof(args), "start web");
+    NX_CHECK_INT(run_monitor(args, out, sizeof(out)), 2);
+    NX_CHECK(strstr(out, "unexpected argument") != NULL);
     (void)snprintf(args, sizeof(args), "logs --state-dir=%s -n 20", state);
     NX_CHECK_INT(run_nx(args, out, sizeof(out)), 0);
     NX_CHECK(strstr(out, "runtime started") != NULL);

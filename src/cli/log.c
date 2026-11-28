@@ -60,7 +60,9 @@ static bool parse_long(const char *text, long *out)
     return true;
 }
 
-int main(int argc, char **argv)
+#include "log-cli.h"
+
+int nx_log_cli(int argc, char **argv)
 {
     nx_log_query query;
     int status;

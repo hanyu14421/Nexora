@@ -15,6 +15,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nx-ctl.h"
+#include "log-cli.h"
 #include "nexora/check/check.h"
 
 #include <stdio.h>
@@ -30,6 +31,7 @@ typedef struct {
 } nx_subcommand;
 
 static const nx_subcommand nx_commands[] = {
+#ifdef NEXORA_DEV_TOOLS
     {"env", "nx-envinfo", "print the detected Linux environment"},
     {"core", "nx-core-view", "print the core environment view and policy"},
     {"service", "nx-manager", "service operations: list, status, plan, start, stop, restart"},
@@ -37,6 +39,7 @@ static const nx_subcommand nx_commands[] = {
     {"timer", "nx-timer", "timer units: triggers, state and polling"},
     {"log", "nx-log", "query and follow the JSON Lines log"},
     {"fdholder", "nx-fdholder", "s6 style fd holding daemon and client"},
+#endif
     {"runtime", "nx-runtime", "unified runtime: manager + socket + timer + ipc"},
 };
 
@@ -54,7 +57,7 @@ static void nx_overview(FILE *out)
                   "  verify PATH...    read-only Unit configuration check (syntax + semantics)\n"
                   "          --fix      apply safe syntax repairs before checking\n"
                   "  ctl COMMAND       drive a running nx-runtime (ping/list/status/start/stop/...)\n"
-                  "  logs [OPTIONS]    nx-log with the runtime's default log file\n");
+                  "  logs [OPTIONS]    query the runtime log with nx-log-compatible filters\n");
     for (i = 0; i < sizeof(nx_commands) / sizeof(nx_commands[0]); i++) {
         (void)fprintf(out, "  %-16s  %s\n", nx_commands[i].command,
                       nx_commands[i].summary);
@@ -83,10 +86,16 @@ static bool nx_sibling_path(const char *name, char *out, size_t cap)
         return false;
     }
     slash[1] = '\0';
-    if (strlen(self) + strlen(name) + 1u > cap) {
-        return false;
+    {
+        size_t self_len = strlen(self);
+        size_t name_len = strlen(name);
+
+        if (self_len + name_len + 1u > cap) {
+            return false;
+        }
+        memcpy(out, self, self_len);
+        memcpy(out + self_len, name, name_len + 1u);
     }
-    (void)snprintf(out, cap, "%s%s", self, name);
     return true;
 }
 
@@ -103,7 +112,7 @@ static bool nx_join_path(char *out, size_t cap, const char *base, const char *su
     return true;
 }
 
-/* `nx logs` is a thin convenience wrapper: nx-log owns the query language,
+/* `nx logs` is a thin convenience wrapper: nx_log_cli owns the query language,
  * while this command only supplies the runtime's default log path. Keeping
  * the parser in one place avoids a second, subtly different query syntax. */
 static int nx_logs_cli(int argc, char **argv)
@@ -113,19 +122,19 @@ static int nx_logs_cli(int argc, char **argv)
     const char *file = NULL;
     const char *safe_argv[40];
     char default_file[2u * NX_PATH_MAX];
-    char path[NX_PATH_MAX];
     int safe_n = 0;
     int i;
 
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             (void)fprintf(stdout,
-                          "usage: %s [--unit-dir=DIR | --state-dir=DIR] [nx-log options]\n"
+                          "usage: %s [--unit-dir=DIR | --state-dir=DIR] [log query options]\n"
                           "\n"
-                          "Reads the runtime log through nx-log. Without --file, the path is\n"
+                          "Reads the runtime log with nx-log-compatible filters. Without --file, the\n"
+                          "path is\n"
                           "DIR/.nexora-state/runtime.log for --unit-dir, DIR/runtime.log for\n"
                           "--state-dir, or ./.nexora-state/runtime.log by default.\n"
-                          "Run `nx log --help` for filters, --follow and --json.\n",
+                          "Filters: --unit, --source, --level, --since, --until, -n, --follow, --json.\n",
                           argv[0]);
             return 0;
         }
@@ -179,10 +188,6 @@ static int nx_logs_cli(int argc, char **argv)
         safe_n += 2;
         safe_argv[safe_n] = NULL;
     }
-    if (!nx_sibling_path("nx-log", path, sizeof(path)) || access(path, X_OK) != 0) {
-        (void)fprintf(stderr, "nx: logs needs 'nx-log' next to the nx binary\n");
-        return 127;
-    }
     {
         char *child_argv[40];
         int n = 0;
@@ -192,10 +197,8 @@ static int nx_logs_cli(int argc, char **argv)
             child_argv[n++] = (char *)safe_argv[i];
         }
         child_argv[n] = NULL;
-        (void)execv(path, child_argv);
+        return nx_log_cli(n, child_argv);
     }
-    (void)fprintf(stderr, "nx: cannot execute '%s'\n", path);
-    return 127;
 }
 
 static int nx_delegate(const nx_subcommand *command, int argc, char **argv)

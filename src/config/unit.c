@@ -371,7 +371,7 @@ nx_error nx_unit_load_dir(const char *dir, nx_unit *units, size_t cap, size_t *c
         }
         (void)snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name);
         if (nx_unit_parse_file(path, &units[*count], diag) != NX_OK) {
-            char msg[300];
+            char msg[640];
             int line = diag == NULL ? 0 : diag->line;
             (void)snprintf(msg, sizeof(msg), "%s: %s", ent->d_name, nx_unit_diag_message(diag));
             diag_set(diag, line, msg);

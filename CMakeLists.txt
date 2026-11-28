@@ -11,13 +11,47 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Dinit's default build is optimized (`-Os`) unless the caller asks otherwise.
+# Keep the same default here while preserving CMake's normal build types.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE "MinSizeRel" CACHE STRING
+      "Build type: Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
+endif()
+
 option(NEXORA_WERROR "Treat compiler warnings as errors" ON)
-option(NEXORA_BUILD_TESTS "Build the unit and behaviour tests" ON)
+option(NEXORA_BUILD_TESTS "Build the unit and behaviour tests" OFF)
+option(NEXORA_BUILD_DEV_TOOLS "Build module-specific diagnostic front ends" OFF)
+option(NEXORA_LTO "Use link-time optimisation for optimised builds" ON)
+set(NEXORA_SANITIZE "" CACHE STRING
+    "Sanitizer list for the whole build, e.g. address,undefined; empty disables")
 
 set(NEXORA_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
                     -Wmissing-prototypes -Wvla -Wpointer-arith -Wformat=2)
 if(NEXORA_WERROR)
   list(APPEND NEXORA_WARNINGS -Werror)
+endif()
+
+# Dinit builds with -fno-plt by default on Linux. The flag keeps calls on
+# their normal relocation path instead of routing every external call through
+# the PLT, which matters for the small, hot control/runtime binaries.
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+   CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel|RelWithDebInfo)$")
+  add_compile_options(-fno-plt)
+endif()
+
+if(NEXORA_LTO AND CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel|RelWithDebInfo)$")
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT NEXORA_IPO_SUPPORTED OUTPUT NEXORA_IPO_OUTPUT)
+  if(NEXORA_IPO_SUPPORTED)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
+  else()
+    message(WARNING "NEXORA_LTO requested but IPO is unavailable: ${NEXORA_IPO_OUTPUT}")
+  endif()
+endif()
+
+if(NEXORA_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-fsanitize=${NEXORA_SANITIZE} -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=${NEXORA_SANITIZE})
 endif()
 
 # Some toolchains define _FORTIFY_SOURCE in their built-in preamble under an
@@ -245,41 +279,67 @@ target_compile_definitions(nexora_check PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_check)
 
 # ---------------------------------------------------------------- executables
-add_executable(nx src/cli/nx.c src/cli/nx-ctl.c)
-target_link_libraries(nx PRIVATE nexora_check)
+# Four release binaries, matching dinit's dinit / dinitctl / dinit-check /
+# dinit-monitor split:
+#   nx-runtime  manager + socket + timer + IPC daemon
+#   nx          unified control/query entry point
+#   nx-check    read-only unit checker
+#   nx-monitor  runtime event stream subscriber
+add_executable(nx src/cli/nx.c src/cli/nx-ctl.c src/cli/log.c)
+target_link_libraries(nx PRIVATE nexora_check nexora_log)
 nx_apply_warnings(nx)
 
-add_executable(nx-envinfo src/cli/env-report.c)
-target_link_libraries(nx-envinfo PRIVATE nexora_environment)
-nx_apply_warnings(nx-envinfo)
+add_executable(nx-check src/cli/nx-check.c)
+target_link_libraries(nx-check PRIVATE nexora_check)
+nx_apply_warnings(nx-check)
 
-add_executable(nx-core-view src/cli/core-view.c)
-target_link_libraries(nx-core-view PRIVATE nexora_smcore_adapter)
-nx_apply_warnings(nx-core-view)
-
-add_executable(nx-manager src/cli/service-manager.c)
-target_link_libraries(nx-manager PRIVATE nexora_service)
-nx_apply_warnings(nx-manager)
-
-add_executable(nx-activate src/cli/activation.c)
-target_link_libraries(nx-activate PRIVATE nexora_activation)
-nx_apply_warnings(nx-activate)
-
-add_executable(nx-fdholder src/cli/fdholder.c)
-target_link_libraries(nx-fdholder PRIVATE nexora_activation)
-nx_apply_warnings(nx-fdholder)
-
-add_executable(nx-timer src/cli/timer.c)
-target_link_libraries(nx-timer PRIVATE nexora_timer)
-nx_apply_warnings(nx-timer)
+add_executable(nx-monitor src/cli/nx-monitor.c src/cli/nx-ctl.c)
+nx_apply_warnings(nx-monitor)
 
 add_executable(nx-runtime src/cli/runtime.c)
 target_link_libraries(nx-runtime PRIVATE nexora_runtime)
 nx_apply_warnings(nx-runtime)
 
-add_executable(nx-log src/cli/log.c)
-target_link_libraries(nx-log PRIVATE nexora_log)
-nx_apply_warnings(nx-log)
+install(TARGETS nx nx-check nx-monitor nx-runtime RUNTIME DESTINATION bin)
+
+# Module front ends are diagnostic/dedicated-process tools. They are not part
+# of the release set; `make dev` or NEXORA_BUILD_DEV_TOOLS=ON builds them.
+# The test suite invokes these four front ends directly. Build them whenever
+# tests are requested; other module front ends stay behind NEXORA_BUILD_DEV_TOOLS
+# so a test build does not inflate the installable/release binary set.
+if(NEXORA_BUILD_DEV_TOOLS OR NEXORA_BUILD_TESTS)
+  target_compile_definitions(nx PRIVATE NEXORA_DEV_TOOLS=1)
+
+  add_executable(nx-envinfo src/cli/env-report.c)
+  target_link_libraries(nx-envinfo PRIVATE nexora_environment)
+  nx_apply_warnings(nx-envinfo)
+
+  add_executable(nx-manager src/cli/service-manager.c)
+  target_link_libraries(nx-manager PRIVATE nexora_service)
+  nx_apply_warnings(nx-manager)
+
+  add_executable(nx-fdholder src/cli/fdholder.c)
+  target_link_libraries(nx-fdholder PRIVATE nexora_activation)
+  nx_apply_warnings(nx-fdholder)
+
+  add_executable(nx-log src/cli/log.c src/cli/nx-log-main.c)
+  target_link_libraries(nx-log PRIVATE nexora_log)
+  nx_apply_warnings(nx-log)
+endif()
+
+if(NEXORA_BUILD_DEV_TOOLS)
+  add_executable(nx-core-view src/cli/core-view.c)
+  target_link_libraries(nx-core-view PRIVATE nexora_smcore_adapter)
+  nx_apply_warnings(nx-core-view)
+
+  add_executable(nx-activate src/cli/activation.c)
+  target_link_libraries(nx-activate PRIVATE nexora_activation)
+  nx_apply_warnings(nx-activate)
+
+  add_executable(nx-timer src/cli/timer.c)
+  target_link_libraries(nx-timer PRIVATE nexora_timer)
+  nx_apply_warnings(nx-timer)
+endif()
 
 if(NEXORA_BUILD_TESTS)
   include(CTest)

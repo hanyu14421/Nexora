@@ -14,9 +14,15 @@ function(nx_add_test name source lib)
     endif()
     target_compile_options(${name} PRIVATE ${NX_TEST_WARNINGS})
   endif()
+  get_filename_component(nx_test_group ${source} DIRECTORY)
+  if(nx_test_group STREQUAL "unit")
+    set(nx_test_label unit)
+  else()
+    set(nx_test_label integration)
+  endif()
   add_test(NAME ${name} COMMAND ${name})
   set_tests_properties(${name} PROPERTIES ENVIRONMENT "NX_FIXTURES=${NX_TEST_FIXTURES};NX_CTEST=1"
-                         SKIP_RETURN_CODE 77)
+                         SKIP_RETURN_CODE 77 LABELS ${nx_test_label})
 endfunction()
 
 set(NX_ENV_TESTS
@@ -178,10 +184,12 @@ add_dependencies(test_nx_cli nx)
 nx_add_test(test_nx_ctl integration/test_nx_ctl.c nexora_check)
 target_compile_definitions(test_nx_ctl PRIVATE
                             NX_CLI="$<TARGET_FILE:nx>"
-                            NX_RUNTIME="$<TARGET_FILE:nx-runtime>")
-add_dependencies(test_nx_ctl nx nx-runtime)
+                            NX_RUNTIME="$<TARGET_FILE:nx-runtime>"
+                            NX_MONITOR="$<TARGET_FILE:nx-monitor>")
+add_dependencies(test_nx_ctl nx nx-runtime nx-monitor)
 
 # Architecture guard: the core must not reach into the detection layer.
 add_test(NAME core_boundary
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check-core-boundary.sh)
-set_tests_properties(core_boundary PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..)
+set_tests_properties(core_boundary PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..
+                         LABELS unit)

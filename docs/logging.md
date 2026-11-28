@@ -61,10 +61,10 @@ Manager 在加载到结构化 sink 后，为每个受管服务建立两组匿名
   - `keep = 0` 表示不保留历史，原地截断。
 - 进程重启后打开已有文件会读取其大小，避免在超限文件上继续无限追加。
 
-## 查询 `nx-log`
+## 查询日志（`nx logs`）
 
 ```text
-nx-log --file /run/nexora/logs/manager.log [--unit web] [--source socket] \
+./build/nx logs --file /run/nexora/logs/manager.log [--unit web] [--source socket] \
        [--level warn] [--since 2026-11-28T00:00:00] [--until ...] \
        [-n 20] [--follow] [--json]
 

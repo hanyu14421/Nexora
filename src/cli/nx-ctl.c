@@ -171,8 +171,9 @@ static bool send_line(int fd, const char *line, char *err, size_t err_cap)
         (void)snprintf(err, err_cap, "request is too long");
         return false;
     }
-    (void)snprintf(buf, sizeof(buf), "%s\n", line);
-    len = strlen(buf);
+    memcpy(buf, line, len);
+    buf[len++] = '\n';
+    buf[len] = '\0';
     while (len > 0) {
         ssize_t n;
         int rc = wait_fd(fd, POLLOUT, NX_CTL_TIMEOUT_MS);

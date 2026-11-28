@@ -1,0 +1,68 @@
+#!/bin/sh
+# Nexora's small configure front end, modelled on dinit's ./configure.
+# It writes config.mk; the actual compile graph remains CMake.
+set -eu
+
+prefix=/usr/local
+build_type=MinSizeRel
+werror=ON
+build_tests=OFF
+build_dev_tools=OFF
+lto=ON
+sanitize=""
+generator=
+
+usage() {
+    cat <<'USAGE'
+Usage: ./configure [OPTION]...
+
+Generates config.mk for the Nexora Makefile.
+
+  -h, --help                 show this help
+      --prefix=DIR           install prefix [/usr/local]
+      --build-type=TYPE      Debug, Release, RelWithDebInfo or MinSizeRel [MinSizeRel]
+      --enable-werror        treat warnings as errors [default]
+      --disable-werror       do not use -Werror
+      --enable-tests         build the test suite
+      --disable-tests        do not build tests [default]
+      --enable-dev-tools     build module-specific diagnostic binaries
+      --disable-dev-tools    build only the four release binaries [default]
+      --enable-lto           use link-time optimisation for optimised builds [default]
+      --disable-lto          disable link-time optimisation
+      --sanitize=LIST        build with sanitizers, e.g. address,undefined
+      --generator=NAME       CMake generator, for example Ninja
+USAGE
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help) usage; exit 0 ;;
+        --prefix=*) prefix=${arg#*=} ;;
+        --build-type=*) build_type=${arg#*=} ;;
+        --enable-werror) werror=ON ;;
+        --disable-werror) werror=OFF ;;
+        --enable-tests) build_tests=ON ;;
+        --disable-tests) build_tests=OFF ;;
+        --enable-dev-tools) build_dev_tools=ON ;;
+        --disable-dev-tools) build_dev_tools=OFF ;;
+        --enable-lto) lto=ON ;;
+        --disable-lto) lto=OFF ;;
+        --sanitize=*) sanitize=${arg#*=} ;;
+        --generator=*) generator=${arg#*=} ;;
+        *) echo "configure: unknown option '$arg'" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+cat > config.mk <<MK
+PREFIX := $prefix
+BUILD_TYPE := $build_type
+WERROR := $werror
+BUILD_TESTS := $build_tests
+BUILD_DEV_TOOLS := $build_dev_tools
+LTO := $lto
+SANITIZE := $sanitize
+GENERATOR := $generator
+MK
+
+echo "configure: wrote config.mk"
+echo "  prefix=$prefix build_type=$build_type werror=$werror tests=$build_tests dev_tools=$build_dev_tools lto=$lto sanitize=$sanitize"
