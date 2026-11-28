@@ -4,13 +4,19 @@
  * is deliberately human readable and scriptable: a plain `grep`/`jq`/text
  * pipeline can consume it, and no proprietary binary reader is required.
  *
- * Writes are best effort and non-blocking: a slow or full file never stalls the
- * caller, and a failed write increments `dropped` instead of returning an error
- * on the lifecycle path.
+ * Writes never fail the caller: a failed or short write increments `dropped`
+ * instead of returning an error on the lifecycle path. A short write marks the
+ * sink as needing a terminator, so the next successful write closes the broken
+ * record first and JSONL framing survives the error. Writes are direct
+ * append(2) calls, so a slow disk can block the logging thread; callers keep
+ * one record per call and watch `dropped` rather than assuming a queue.
  *
  * Rotation is size based and keeps a bounded number of rotated files. A sink
- * rotates under an advisory lock (`<path>.lock`); if the lock is busy the write
- * continues in the current file rather than blocking or failing.
+ * rotates under an advisory lock (`<path>.lock`); while another process holds
+ * that lock the record is appended to the current file instead of being
+ * dropped. Size accounting uses fstat() on the descriptor, and a descriptor
+ * that points at an already rotated file is reopened before the next write, so
+ * several processes appending to one file agree on when to rotate.
  */
 #ifndef NEXORA_LOG_LOG_H
 #define NEXORA_LOG_LOG_H
@@ -53,7 +59,8 @@ typedef struct {
     uint64_t rotations;
     size_t max_bytes;     /* 0 disables size based rotation */
     unsigned keep;        /* number of rotated files retained */
-    uint64_t bytes_written; /* bytes this sink has appended to the current file */
+    uint64_t bytes_written; /* last observed size of the current file */
+    bool partial_pending; /* a short write left an unterminated record on disk */
 } nx_log_sink;
 
 /* One structured record. Unset optional strings are omitted from the output;
@@ -108,6 +115,11 @@ size_t nx_log_format_line(const nx_log_record *record, char *dst, size_t cap);
 /* Parse "debug"/"info"/"notice"/"warn"/"error" (case insensitive). */
 bool nx_log_level_parse(const char *text, nx_log_level *out);
 const char *nx_log_level_name(nx_log_level level);
+
+/* Render CLOCK_REALTIME milliseconds as "YYYY-MM-DDTHH:MM:SS.mmmZ". Used to
+ * stamp a record with the time the event happened, not the time it was
+ * drained from the queue. */
+void nx_log_format_time_ms(uint64_t wall_ms, char *dst, size_t cap);
 
 #ifdef __cplusplus
 }
