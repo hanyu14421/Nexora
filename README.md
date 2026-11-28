@@ -184,7 +184,7 @@ Service=web
 ./build/nx-activate units
 ```
 
-当前实现覆盖 TCP/UDP、Unix stream/datagram、多个 socket 关联同一 service，以及文档所列的连接 handler、IPv6、fd handoff 和 fdholder 能力子集。
+当前实现覆盖 TCP/UDP、Unix stream/datagram、多个 socket 关联同一 service，以及文档所列的 connection handler、IPv6、fd handoff 和 fdholder 能力子集。
 
 对于 s6 风格 fdholder，可使用 `nx-fdholder serve` 启动 daemon，并通过 `nx-fdholder bind` 在独立进程中提前 bind 和保存 listener。
 
@@ -262,6 +262,7 @@ tools/                开发和质量检查脚本
 - [Service Manager 设计与支持范围](docs/service-manager.md)
 - [日志子系统](docs/logging.md)
 - [配置检查](docs/verify.md)
+- [审查发现修复状态](docs/review-fixes.md)
 
 ---
 
