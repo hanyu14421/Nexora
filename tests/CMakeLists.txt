@@ -133,6 +133,12 @@ nx_add_test(test_log_format unit/test_log_format.c nexora_log)
 nx_add_test(test_log_rotate unit/test_log_rotate.c nexora_log)
 nx_add_test(test_log_query unit/test_log_query.c nexora_log)
 
+# Unified entry point and the read-only configuration checker.
+nx_add_test(test_check_unit unit/test_check_unit.c nexora_check)
+nx_add_test(test_nx_cli integration/test_nx_cli.c nexora_check)
+target_compile_definitions(test_nx_cli PRIVATE NX_CLI="$<TARGET_FILE:nx>")
+add_dependencies(test_nx_cli nx)
+
 # Architecture guard: the core must not reach into the detection layer.
 add_test(NAME core_boundary
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check-core-boundary.sh)
