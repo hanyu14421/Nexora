@@ -1,0 +1,132 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "../harness.h"
+#include "fdholder-internal.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+/* Consume-with-ACK: the entry is leased, not deleted, until the client
+ * confirms the token. A failed/missing confirmation leaves the descriptor
+ * owned by the holder; a valid ACK commits exactly once. */
+static void nx_test_consume_ack_commits_on_confirmation(void)
+{
+    nx_fdholder holder;
+    nx_fdh_auth auth;
+    char payload[8];
+    char reply[16];
+    char ack[4];
+    size_t rlen = 0;
+    size_t rnfds = 0;
+    int rfds[1] = {-1};
+    int sv[2];
+    int data[2];
+    int entry_fd;
+
+    memset(&holder, 0, sizeof(holder));
+    memset(&auth, 0, sizeof(auth));
+    auth.permissive = true;
+    NX_CHECK(pipe(data) == 0);
+    entry_fd = data[0];
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, "x", entry_fd, 0, false), 0);
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+
+    payload[0] = 2;
+    payload[1] = 1;
+    payload[2] = 'x';
+    payload[3] = '\0';
+    NX_CHECK_INT(nx_fdh_handle_retrieve(&holder, sv[0], payload, 4, &auth), -1);
+    NX_CHECK_INT(nx_fdh_frame_recv(sv[1], reply, sizeof(reply), &rlen, rfds, &rnfds), 0);
+    NX_CHECK_INT(rlen, 5);
+    NX_CHECK_INT(reply[0], 0);
+    NX_CHECK_INT(rnfds, 1);
+    NX_CHECK(rfds[0] >= 0);
+
+    /* Not committed yet: the lease still owns the entry and hides it. */
+    NX_CHECK(nx_fdh_find_entry(&holder, "x") != NULL);
+    NX_CHECK(holder.entries[0].leased == true || holder.entries[1].leased == true);
+    NX_CHECK_INT(nx_fdh_handle_retrieve(&holder, sv[0], payload, 4, &auth), EBUSY);
+
+    ack[0] = reply[1];
+    ack[1] = reply[2];
+    ack[2] = reply[3];
+    ack[3] = reply[4];
+    NX_CHECK_INT(nx_fdh_handle_ack(&holder, ack, sizeof(ack)), 0);
+    NX_CHECK(nx_fdh_find_entry(&holder, "x") == NULL);
+    NX_CHECK_INT(fcntl(entry_fd, F_GETFD), -1); /* local copy closed on commit */
+
+    /* A replayed ACK cannot commit anything twice. */
+    NX_CHECK_INT(nx_fdh_handle_ack(&holder, ack, sizeof(ack)), ENOENT);
+
+    close(rfds[0]);
+    close(sv[0]);
+    close(sv[1]);
+    close(data[1]);
+}
+
+/* A lease whose client vanished expires into visibility again; it must not be
+ * exported to list/getdump while leased. */
+static void nx_test_consume_lease_expiry_rolls_back(void)
+{
+    nx_fdholder holder;
+    nx_fdh_auth auth;
+    char payload[4];
+    char reply[16];
+    size_t rlen = 0;
+    size_t rnfds = 0;
+    int rfds[1] = {-1};
+    int sv[2];
+    int data[2];
+    size_t i;
+    bool found = false;
+
+    nx_fdholder_init(&holder);
+    memset(&auth, 0, sizeof(auth));
+    auth.permissive = true;
+    NX_CHECK(pipe(data) == 0);
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, "y", data[0], 0, false), 0);
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    payload[0] = 2;
+    payload[1] = 1;
+    payload[2] = 'y';
+    payload[3] = '\0';
+    NX_CHECK_INT(nx_fdh_handle_retrieve(&holder, sv[0], payload, 4, &auth), -1);
+    NX_CHECK_INT(nx_fdh_frame_recv(sv[1], reply, sizeof(reply), &rlen, rfds, &rnfds), 0);
+    NX_CHECK_INT(rnfds, 1);
+
+    for (i = 0; i < NX_FDHOLDER_MAX; i++) {
+        if (holder.entries[i].used && strcmp(holder.entries[i].id, "y") == 0) {
+            found = true;
+            holder.entries[i].lease_ms = 1; /* already expired */
+        }
+    }
+    NX_CHECK(found);
+    nx_fdh_expire_entries(&holder);
+    found = false;
+    for (i = 0; i < NX_FDHOLDER_MAX; i++) {
+        if (holder.entries[i].used && strcmp(holder.entries[i].id, "y") == 0) {
+            found = true;
+            NX_CHECK(!holder.entries[i].leased);
+            NX_CHECK(fcntl(holder.entries[i].fd, F_GETFD) >= 0);
+        }
+    }
+    NX_CHECK(found);
+
+    close(rfds[0]);
+    close(sv[0]);
+    close(sv[1]);
+    close(data[1]);
+}
+
+
+int main(void)
+{
+    NX_TEST_BEGIN();
+    NX_RUN(nx_test_consume_ack_commits_on_confirmation);
+    NX_RUN(nx_test_consume_lease_expiry_rolls_back);
+    NX_TEST_END();
+}

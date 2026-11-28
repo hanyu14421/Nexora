@@ -3,6 +3,7 @@
 #include "harness.h"
 #include "tempdir.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -143,10 +144,89 @@ static void nx_test_persistent_stamp_failure_recovers(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+
+/* The stamp write must not follow a pre-planted symlink at the legacy fixed
+ * temp name, and must refuse to rename over a symlinked stamp path. */
+static void nx_test_stamp_symlink_is_not_followed(void)
+{
+    char state[256];
+    char victim[320];
+    char stamp[320];
+    char legacy_tmp[320];
+    nx_timers timers;
+    nx_timer_unit unit;
+
+    if (!nx_tmp_make(state, sizeof(state), "timersym")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(victim, sizeof(victim), "%s/victim", state);
+    (void)snprintf(stamp, sizeof(stamp), "%s/x.stamp", state);
+    (void)snprintf(legacy_tmp, sizeof(legacy_tmp), "%s/x.stamp.tmp", state);
+    NX_CHECK(nx_tmp_write(state, "victim", "KEEP\n"));
+    NX_CHECK_INT(symlink(victim, legacy_tmp), 0);
+    NX_CHECK_INT(symlink(victim, stamp), 0);
+
+    memset(&timers, 0, sizeof(timers));
+    memset(&unit, 0, sizeof(unit));
+    nx_timers_init(&timers);
+    (void)snprintf(unit.name, sizeof(unit.name), "x");
+    nx_timers_set_state_dir(&timers, state);
+
+    /* A symlinked stamp target is not a commit target. */
+    NX_CHECK(!nx_timer_stamp_write(&timers, &unit, 12345));
+    NX_CHECK_INT(nx_timer_stamp_read(&timers, &unit, &(time_t){0}), NX_STAMP_INVALID);
+
+    /* Remove the stamp symlink; the legacy fixed temp symlink must stay
+     * irrelevant because the writer uses a unique O_EXCL name. */
+    NX_CHECK_INT(unlink(stamp), 0);
+    NX_CHECK(nx_timer_stamp_write(&timers, &unit, 12345));
+    {
+        char text[32];
+        int fd = open(victim, O_RDONLY);
+        ssize_t n;
+        NX_CHECK(fd >= 0);
+        n = read(fd, text, sizeof(text) - 1);
+        close(fd);
+        NX_CHECK(n >= 0);
+        text[n > 0 ? n : 0] = '\0';
+        NX_CHECK_STR(text, "KEEP\n");
+    }
+    {
+        time_t value = 0;
+        NX_CHECK_INT(nx_timer_stamp_read(&timers, &unit, &value), NX_STAMP_OK);
+        NX_CHECK(value == (time_t)12345);
+    }
+    NX_CHECK_INT(unlink(legacy_tmp), 0);
+}
+
+/* The state directory precondition is validated, not assumed: symlinks,
+ * foreign ownership and group/world-writable modes are rejected. */
+static void nx_test_state_dir_trust_check(void)
+{
+    char state[256];
+    char link[320];
+
+    if (!nx_tmp_make(state, sizeof(state), "timerstate")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK_INT(nx_timer_state_dir_check(state), 0);
+    NX_CHECK_INT(chmod(state, 0777), 0);
+    NX_CHECK_INT(nx_timer_state_dir_check(state), -1);
+    NX_CHECK_INT(chmod(state, 0700), 0);
+    (void)snprintf(link, sizeof(link), "%s.link", state);
+    NX_CHECK_INT(symlink(state, link), 0);
+    NX_CHECK_INT(nx_timer_state_dir_check(link), -1);
+    NX_CHECK_INT(unlink(link), 0);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_persistent_failed_start_keeps_cursor);
     NX_RUN(nx_test_persistent_stamp_failure_recovers);
+    NX_RUN(nx_test_stamp_symlink_is_not_followed);
+    NX_RUN(nx_test_state_dir_trust_check);
     NX_TEST_END();
 }

@@ -169,6 +169,7 @@ set(NEXORA_ACTIVATION_SOURCES
     src/activation/socket-runtime.c
     src/activation/socket-import.c
     src/activation/fdholder.c
+    src/activation/fdholder-owner.c
     src/activation/fdholder-entry.c
     src/activation/fdholder-wire.c
     src/activation/fdholder-access.c

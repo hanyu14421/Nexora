@@ -227,10 +227,10 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
         return NX_ERR_CONFLICT;
     }
     if (timers->unit_count > 0 && timers->state_dir_set) {
-        struct stat st;
-        if (stat(timers->state_dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        if (nx_timer_state_dir_check(timers->state_dir) != 0) {
             (void)snprintf(timers->last_error, sizeof(timers->last_error),
-                           "timer state directory is not usable: %.200s", timers->state_dir);
+                           "timer state directory is not trusted (symlink, owner or mode): %.180s",
+                           timers->state_dir);
             return NX_ERR_IO;
         }
     }

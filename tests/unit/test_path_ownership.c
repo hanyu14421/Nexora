@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "nexora/activation/fdholder.h"
 #include "nexora/activation/socket.h"
 
 static void unused_tmp_helper(void) __attribute__((unused));
@@ -84,10 +85,63 @@ static void nx_test_close_does_not_unlink_replacement(void)
     (void)unlink(path);
 }
 
+
+/* FD Holder cleanup is also inode-bound: a pathname replaced after bind must
+ * survive close(). */
+static void nx_test_fdholder_close_keeps_replacement(void)
+{
+    char root[256];
+    char path[320];
+    nx_fdholder holder;
+    FILE *f;
+
+    NX_CHECK(nx_tmp_make(root, sizeof(root), "pathown-fh"));
+    (void)snprintf(path, sizeof(path), "%s/h.sock", root);
+    NX_CHECK_INT(nx_fdholder_open(&holder, path), NX_OK);
+    NX_CHECK_INT(unlink(path), 0);
+    f = fopen(path, "w");
+    NX_CHECK(f != NULL);
+    if (f != NULL) {
+        (void)fputs("replacement\n", f);
+        (void)fclose(f);
+    }
+    nx_fdholder_close(&holder);
+    f = fopen(path, "r");
+    NX_CHECK(f != NULL);
+    if (f != NULL) {
+        char line[32];
+        NX_CHECK(fgets(line, sizeof(line), f) != NULL);
+        NX_CHECK_STR(line, "replacement\n");
+        (void)fclose(f);
+    }
+    (void)unlink(path);
+}
+
+/* A stale socket that is replaced between probe and unlink must not be
+ * removed by the opener; the replacement regular file stays intact. */
+static void nx_test_fdholder_stale_probe_keeps_replacement(void)
+{
+    char root[256];
+    char path[320];
+
+    NX_CHECK(nx_tmp_make(root, sizeof(root), "pathown-stale"));
+    (void)snprintf(path, sizeof(path), "%s/s.sock", root);
+    NX_CHECK(nx_tmp_write(root, "s.sock", "keep\n"));
+    /* Not a socket at all: open must refuse without touching the file. */
+    {
+        nx_fdholder holder;
+        NX_CHECK_INT(nx_fdholder_open(&holder, path), NX_ERR_CONFLICT);
+    }
+    NX_CHECK(access(path, F_OK) == 0);
+    (void)unlink(path);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_close_removes_own_socket);
     NX_RUN(nx_test_close_does_not_unlink_replacement);
+    NX_RUN(nx_test_fdholder_close_keeps_replacement);
+    NX_RUN(nx_test_fdholder_stale_probe_keeps_replacement);
     NX_TEST_END();
 }

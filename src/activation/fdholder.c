@@ -45,18 +45,31 @@ nx_fdholder_entry *nx_fdh_find_entry(nx_fdholder *holder, const char *id)
     return NULL;
 }
 
-static void expire_entries(nx_fdholder *holder)
+void nx_fdh_expire_entries(nx_fdholder *holder)
 {
     uint64_t now = now_ms();
     size_t i;
     for (i = 0; i < NX_FDHOLDER_MAX; i++) {
         nx_fdholder_entry *e = &holder->entries[i];
-        if (e->used && e->expires_ms != 0 && now >= e->expires_ms) {
+        if (!e->used) {
+            continue;
+        }
+        /* An unacknowledged consume lease expiring is a rollback, not a
+         * deletion: the descriptor stays owned by the holder and becomes
+         * visible again to future retrieve/list requests. */
+        if (e->leased && e->lease_ms != 0 && now >= e->lease_ms) {
+            e->leased = false;
+            e->lease_token = 0;
+            e->lease_ms = 0;
+        }
+        if (e->expires_ms != 0 && now >= e->expires_ms) {
             close(e->fd);
             memset(e, 0, sizeof(*e));
         }
     }
 }
+
+#define NX_FDHOLDER_LEASE_MS 60000ULL
 
 int nx_fdh_decode_deadline(const char *p, uint64_t *expires_ms)
 {
@@ -232,14 +245,41 @@ int nx_fdh_handle_retrieve(nx_fdholder *holder, int client, const char *p, size_
     if (e == NULL) {
         return ENOENT;
     }
+    if (e->leased) {
+        return EBUSY;
+    }
+    if (p[0] == 2) {
+        /* Consume with confirmation. The entry stays owned (and hidden from
+         * list/getdump/retrieve) until the client ACKs the token it received
+         * together with the descriptor. sendmsg only proves the frame entered
+         * the socket queue, not that the peer called recvmsg, so delivery is
+         * not committed on send success. */
+        unsigned char out[5];
+        uint32_t token;
+
+        do {
+            token = ++holder->lease_seq;
+        } while (token == 0);
+        out[0] = 0;
+        out[1] = (unsigned char)(token >> 24);
+        out[2] = (unsigned char)(token >> 16);
+        out[3] = (unsigned char)(token >> 8);
+        out[4] = (unsigned char)token;
+        if (nx_fdh_frame_send(client, out, sizeof(out), &e->fd, 1) != 0) {
+            return EIO;
+        }
+        e->leased = true;
+        e->lease_token = token;
+        e->lease_ms = now_ms() + NX_FDHOLDER_LEASE_MS;
+        return -1;
+    }
     fd = e->fd;
     {
         unsigned char ok = 0;
 
-        /* Send first, commit second: a consume request only removes the entry
-         * once the descriptor actually reached the client. If the frame never
-         * goes out, the holder keeps both the entry and its descriptor, so the
-         * FD cannot be lost on a broken connection. */
+        /* Non-ACK consume/peek. Send first: if the frame never goes out the
+         * holder keeps both the entry and its descriptor. On send success the
+         * consume point is "queued to the peer socket" (see docs). */
         if (nx_fdh_frame_send(client, &ok, 1, &fd, 1) != 0) {
             return EIO;
         }
@@ -251,6 +291,32 @@ int nx_fdh_handle_retrieve(nx_fdholder *holder, int client, const char *p, size_
         memset(e->id, 0, sizeof(e->id));
     }
     return -1;
+}
+
+int nx_fdh_handle_ack(nx_fdholder *holder, const char *p, size_t len)
+{
+    uint32_t token;
+    size_t i;
+
+    if (holder == NULL || p == NULL || len != 4) {
+        return EPROTO;
+    }
+    token = ((uint32_t)(unsigned char)p[0] << 24) | ((uint32_t)(unsigned char)p[1] << 16) |
+            ((uint32_t)(unsigned char)p[2] << 8) | (uint32_t)(unsigned char)p[3];
+    if (token == 0) {
+        return EPROTO;
+    }
+    for (i = 0; i < NX_FDHOLDER_MAX; i++) {
+        nx_fdholder_entry *e = &holder->entries[i];
+        if (e->used && e->leased && e->lease_token == token) {
+            close(e->fd);
+            memset(e, 0, sizeof(*e));
+            return 0;
+        }
+    }
+    /* Unknown or already expired lease: the client must not treat this as a
+     * successful commit. */
+    return ENOENT;
 }
 
 static int handle_delete(nx_fdholder *holder, const char *p, size_t len,
@@ -272,6 +338,9 @@ static int handle_delete(nx_fdholder *holder, const char *p, size_t len,
     e = nx_fdh_find_entry(holder, p + 1);
     if (e == NULL) {
         return ENOENT;
+    }
+    if (e->leased) {
+        return EBUSY; /* a pending consume lease must be resolved first */
     }
     close(e->fd);
     memset(e, 0, sizeof(*e));
@@ -296,7 +365,7 @@ static int handle_list(nx_fdholder *holder, int client, const char *p, size_t le
     for (i = 0; i < NX_FDHOLDER_MAX; i++) {
         nx_fdholder_entry *e = &holder->entries[i];
         size_t n;
-        if (!e->used) {
+        if (!e->used || e->leased) {
             continue;
         }
         n = strlen(e->id) + 1;
@@ -325,7 +394,7 @@ static void serve_client_inner(nx_fdholder *holder, int client)
     size_t i;
     nx_fdh_auth auth;
 
-    expire_entries(holder);
+    nx_fdh_expire_entries(holder);
     if (nx_fdh_authorize(holder->rules_enabled ? holder->rules_path : NULL, client, &auth) != 0 ||
         !auth.allowed) {
         nx_fdh_authorize_free(&auth);
@@ -344,8 +413,36 @@ static void serve_client_inner(nx_fdholder *holder, int client)
         result = handle_store(holder, payload + 1, len - 1, fds, nfds, &auth);
         break;
     case 'R':
-        result = nfds != 0 ? EPROTO
-                           : nx_fdh_handle_retrieve(holder, client, payload + 1, len - 1, &auth);
+        if (nfds != 0) {
+            result = EPROTO;
+            break;
+        }
+        result = nx_fdh_handle_retrieve(holder, client, payload + 1, len - 1, &auth);
+        if (result == -1 && payload[1] == 2) {
+            /* Consume-with-confirmation keeps the connection open for exactly
+             * one ACK frame; a missing/mismatched ACK leaves the lease to
+             * expire instead of silently dropping the descriptor. */
+            int afds[NX_FDHOLDER_WIRE_FDS_MAX];
+            size_t alen = 0;
+            size_t anfds = 0;
+            for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
+                afds[i] = -1;
+            }
+            if (nx_fdh_frame_recv(client, payload, sizeof(payload), &alen, afds, &anfds) != 0) {
+                nx_fdh_close_fds(afds, anfds);
+                nx_fdh_authorize_free(&auth);
+                return;
+            }
+            nx_fdh_close_fds(afds, anfds);
+            if (alen < 2 || payload[0] != 'A' || anfds != 0) {
+                result = EPROTO;
+            } else {
+                result = nx_fdh_handle_ack(holder, payload + 1, alen - 1);
+            }
+        }
+        break;
+    case 'A':
+        result = nfds != 0 ? EPROTO : nx_fdh_handle_ack(holder, payload + 1, len - 1);
         break;
     case 'D':
         result = nfds != 0 ? EPROTO
@@ -420,114 +517,6 @@ void nx_fdholder_init(nx_fdholder *holder)
     holder->listen_fd = -1;
 }
 
-static int socket_is_live(const char *path)
-{
-    struct sockaddr_un addr;
-    int fd;
-    int live;
-
-    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) {
-        return -1;
-    }
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    (void)snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
-        live = 1;
-    } else if (errno == ECONNREFUSED || errno == ENOENT) {
-        live = 0;
-    } else {
-        live = -1;
-    }
-    close(fd);
-    return live;
-}
-
-nx_error nx_fdholder_open_rules(nx_fdholder *holder, const char *path, const char *rules)
-{
-    struct sockaddr_un addr;
-    struct stat st;
-    int fd;
-
-    if (holder == NULL || path == NULL || strlen(path) >= sizeof(addr.sun_path)) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    if (rules != NULL) {
-        if (strlen(rules) >= NX_FDHOLDER_PATH_MAX || stat(rules, &st) != 0 ||
-            (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode))) {
-            return NX_ERR_INVALID_ARGUMENT;
-        }
-        if (S_ISREG(st.st_mode) && nx_fdh_rules_check(rules) != 0) {
-            set_error(holder, "cannot read CDB rules file");
-            return NX_ERR_INVALID_ARGUMENT;
-        }
-    }
-    nx_fdholder_init(holder);
-    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) {
-        set_error(holder, "cannot create fdholder socket");
-        return NX_ERR_IO;
-    }
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    (void)snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
-    if (lstat(path, &st) == 0) {
-        int live;
-        if (!S_ISSOCK(st.st_mode)) {
-            close(fd);
-            set_error(holder, "fdholder path exists and is not a socket");
-            return NX_ERR_CONFLICT;
-        }
-        live = socket_is_live(path);
-        if (live != 0) {
-            close(fd);
-            set_error(holder, live > 0 ? "fdholder socket is already active"
-                                       : "cannot probe existing fdholder socket");
-            return NX_ERR_CONFLICT;
-        }
-        (void)unlink(path);
-    }
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 32) != 0) {
-        close(fd);
-        set_error(holder, "cannot bind fdholder socket");
-        return NX_ERR_IO;
-    }
-    holder->listen_fd = fd;
-    (void)snprintf(holder->path, sizeof(holder->path), "%s", path);
-    holder->unlink_on_close = true;
-    if (rules != NULL) {
-        holder->rules_enabled = true;
-        (void)snprintf(holder->rules_path, sizeof(holder->rules_path), "%s", rules);
-    }
-    return NX_OK;
-}
-
-nx_error nx_fdholder_open(nx_fdholder *holder, const char *path)
-{
-    return nx_fdholder_open_rules(holder, path, NULL);
-}
-
-void nx_fdholder_close(nx_fdholder *holder)
-{
-    size_t i;
-    if (holder == NULL) {
-        return;
-    }
-    for (i = 0; i < NX_FDHOLDER_MAX; i++) {
-        if (holder->entries[i].used) {
-            close(holder->entries[i].fd);
-        }
-    }
-    if (holder->listen_fd >= 0) {
-        close(holder->listen_fd);
-        if (holder->unlink_on_close && holder->path[0] != '\0') {
-            (void)unlink(holder->path);
-        }
-    }
-    nx_fdholder_init(holder);
-}
-
 static void serve_client(nx_fdholder *holder, int client)
 {
     nx_fdh_wire_set_deadline(now_ms() + 2000u);
@@ -547,7 +536,7 @@ nx_error nx_fdholder_step(nx_fdholder *holder, unsigned timeout_ms, bool *served
     if (holder == NULL || holder->listen_fd < 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    expire_entries(holder);
+    nx_fdh_expire_entries(holder);
     pfd.fd = holder->listen_fd;
     pfd.events = POLLIN;
     pfd.revents = 0;

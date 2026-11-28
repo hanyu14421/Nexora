@@ -40,8 +40,8 @@ int nx_fdh_put_entry_n(nx_fdholder *holder, const char *id, size_t id_len, int f
     }
     e = find_entry_n(holder, id, id_len);
     if (e != NULL) {
-        if (!replace) {
-            return EBUSY;
+        if (!replace || e->leased) {
+            return EBUSY; /* leased: pending client confirmation owns it */
         }
         close(e->fd);
         memset(e, 0, sizeof(*e));

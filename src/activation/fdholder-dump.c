@@ -12,7 +12,7 @@ static unsigned count_entries(const nx_fdholder *holder)
     unsigned n = 0;
     size_t i;
     for (i = 0; i < NX_FDHOLDER_MAX; i++) {
-        if (holder->entries[i].used) {
+        if (holder->entries[i].used && !holder->entries[i].leased) {
             n++;
         }
     }
@@ -34,7 +34,7 @@ int nx_fdh_handle_getdump(nx_fdholder *holder, int client, const nx_fdh_auth *au
     for (i = 0; i < NX_FDHOLDER_MAX; i++) {
         nx_fdholder_entry *e = &holder->entries[i];
         size_t n;
-        if (!e->used) {
+        if (!e->used || e->leased) {
             continue;
         }
         nx_fdh_encode_deadline(e->expires_ms, payload + used);

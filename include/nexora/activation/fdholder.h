@@ -26,6 +26,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include "nexora/common/error.h"
 
@@ -42,15 +43,27 @@ typedef struct {
     char id[NX_FDHOLDER_ID_MAX];
     int fd;
     uint64_t expires_ms; /* 0 = never */
+    /* Consume-with-ACK lease: the entry stays owned by the holder until the
+     * client confirms receipt (or the lease expires and it becomes visible
+     * again). Leased entries are never listed or exported to other clients. */
+    bool leased;
+    uint32_t lease_token;
+    uint64_t lease_ms; /* absolute monotonic deadline of the lease */
 } nx_fdholder_entry;
 
 typedef struct {
     int listen_fd;
     char path[NX_FDHOLDER_PATH_MAX];
     bool unlink_on_close;
+    /* dev/ino of the socket node created by the successful bind; cleanup only
+     * unlinks the pathname while it still refers to this identity. */
+    bool path_identity_valid;
+    dev_t path_dev;
+    ino_t path_ino;
     bool rules_enabled;
     char rules_path[NX_FDHOLDER_PATH_MAX];
     nx_fdholder_entry entries[NX_FDHOLDER_MAX];
+    uint32_t lease_seq;
     char last_error[160];
 } nx_fdholder;
 

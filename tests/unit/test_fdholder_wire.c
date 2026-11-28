@@ -572,6 +572,7 @@ static void nx_test_consume_retrieve_failure_keeps_fd(void)
     close(data[1]);
 }
 
+
 int main(void)
 {
     NX_TEST_BEGIN();

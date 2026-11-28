@@ -20,7 +20,9 @@ void nx_timer_set_tz_offset_hook(long (*hook)(time_t now));
 #define NX_STAMP_MISSING 1
 #define NX_STAMP_INVALID (-1)
 
-/* Stamp file helpers implemented in timer-stamp.c. */
+/* Stamp file helpers implemented in timer-stamp.c. The state directory is
+ * validated for symlink/owner/mode trust before any stamp operation. */
+int nx_timer_state_dir_check(const char *dir);
 int nx_timer_stamp_read(const nx_timers *timers, const nx_timer_unit *unit, time_t *stamp);
 bool nx_timer_stamp_write(const nx_timers *timers, const nx_timer_unit *unit, time_t stamp);
 

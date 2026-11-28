@@ -329,6 +329,16 @@ systemd 与 s6 对“每连接程序”的 fd 约定不同，但两者只是同�
   回滚；没有分别注入 `F_GETFD`、`F_SETFD`、`F_GETFL`、`F_SETFL` 四个系统调用。该 hook
   只在 `src/activation/socket-internal.h` 中声明，不属于公开 activation API，且以 C11
   atomic 存取；生产调用者无法关闭 CLOEXEC/非阻塞不变量。
+- pathname 所有权按 inode 绑定：`bind()` 成功后立即记录 socket 节点的 `dev/ino`，正常 close
+  只在路径仍指向该 inode 时 unlink；启动时清理 stale socket 会在探测“已死”后重新 `lstat`
+  核对同一 inode 才 unlink，若 `bind()` 输掉竞争（`EADDRINUSE`）只允许对新的死 socket 再试一次。
+  路径在 bind 之后被替换为普通文件或别的 socket 时，close 不会删除替换对象。
+- consume retrieve 的可靠交付：`R` 的 delete 标志为 2 时启用确认模式——holder 发送 FD 时附带
+  4 字节 lease token，条目进入 60 秒 lease，期间对 list/getdump/其它 retrieve 都不可见，也不可
+  delete/store 覆盖；客户端 `recvmsg` 拿到 FD 后发送 `A` + token，holder 收到 ACK 才关闭本地副本
+  并删除条目。ACK 丢失或客户端在确认前崩溃时 lease 到期自动回滚为可见条目，FD 不会丢失
+  （代价是可能重复交付，语义为 at-least-once）。delete 标志 0/1 保持 s6 原生语义，即 consume
+  的点是“帧已排入对端 socket 队列”，不等于对端已经 `recvmsg`；该窗口写在这里而不是承诺可靠交付。
 - 每个 accepted client 使用单调时钟绝对 deadline（2 秒）覆盖整帧读取和响应写入：读/写都先
   `poll()` 再以 `MSG_DONTWAIT` 收发，逐字节 trickle 或对端不读大响应都不能刷新预算；
   写路径的 deadline 由 socketpair + 小接收缓冲 + 8 MiB payload 的背压测试覆盖，无 deadline
@@ -561,6 +571,13 @@ Unit=backup.service
   `nx_manager_start()` 返回成功后才发现并写 stamp。启动失败时磁盘游标保持不动，该 occurrence
   记为 pending，进程重启后会重新补发（at-least-once）；运行期间按 1 秒节流重试启动与写盘，
   不会把失败触发永久吞掉。
+- state directory 是运行时前置条件而不是隐含假设：`nx_timers_start()` 用
+  `open(O_NOFOLLOW)` + `fstat` 验证它是真实目录、owner 为当前 euid、且 group/other 不可写；
+  符号链接、权限过宽或属主不符会拒绝启动。所有 stamp 读写都通过目录 FD 相对路径完成。
+- 临时文件不再使用固定的 `<name>.stamp.tmp`：每次写入使用 `.<name>.<pid>.<seq>.tmp`、
+  `O_CREAT|O_EXCL|O_NOFOLLOW`、0600，避免预置符号链接把写入重定向到受害者文件，也避免两个
+  写入者互相覆盖。提交前还会 `fstatat(..., AT_SYMLINK_NOFOLLOW)` 检查目标 stamp 是普通文件且
+  属主为本进程 euid；预置的 `.stamp` 符号链接会让提交失败而不是跟随。
 - stamp 写失败（目录只读、磁盘满、`rename` 失败、`fsync` 失败）不会被当成“已消费”：
   运行时保持 `commit_pending` 并置 `persistence_degraded`，内存游标继续用于调度，磁盘游标
   落后，重试成功后自动恢复；`nx_timers_error()` 给出可观察原因。

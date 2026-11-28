@@ -147,7 +147,9 @@ nx_error nx_fdholder_retrieve(const char *path, const char *id, bool consume, in
         return NX_ERR_INVALID_ARGUMENT;
     }
     payload[0] = 'R';
-    payload[1] = consume ? 1 : 0;
+    /* consume uses mode 2: the holder keeps a lease until this client confirms
+     * that it actually received the descriptor. */
+    payload[1] = consume ? 2 : 0;
     payload[2] = (char)idlen;
     memcpy(payload + 3, id, idlen);
     payload[3 + idlen] = '\0';
@@ -161,15 +163,42 @@ nx_error nx_fdholder_retrieve(const char *path, const char *id, bool consume, in
         nx_fdh_close_fds(fds, nfds);
         return NX_ERR_IO;
     }
-    close(sock);
     if (reply[0] != 0) {
+        close(sock);
         nx_fdh_close_fds(fds, nfds);
         return map_reply((unsigned char)reply[0]);
     }
     if (nfds != 1 || fds[0] < 0) {
+        close(sock);
         nx_fdh_close_fds(fds, nfds);
         return NX_ERR_IO;
     }
+    if (consume) {
+        char ack[5];
+        char confirm[8];
+        size_t clen = 0;
+        size_t cn = 0;
+        int cfds[1] = {-1};
+
+        if (rlen < 5) {
+            close(sock);
+            nx_fdh_close_fds(fds, nfds);
+            return NX_ERR_IO;
+        }
+        ack[0] = 'A';
+        memcpy(ack + 1, reply + 1, 4);
+        if (nx_fdh_frame_send(sock, ack, sizeof(ack), NULL, 0) != 0 ||
+            nx_fdh_frame_recv(sock, confirm, sizeof(confirm), &clen, cfds, &cn) != 0 ||
+            clen < 1 || confirm[0] != 0) {
+            /* The holder keeps the entry until its lease expires, so a failed
+             * confirmation cannot silently destroy the only descriptor. */
+            close(sock);
+            nx_fdh_close_fds(cfds, cn);
+            nx_fdh_close_fds(fds, nfds);
+            return NX_ERR_IO;
+        }
+    }
+    close(sock);
     *out_fd = fds[0];
     return NX_OK;
 }
