@@ -1,0 +1,134 @@
+set(NX_TEST_FIXTURES "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
+function(nx_add_test name source lib)
+  add_executable(${name} ${source})
+  target_link_libraries(${name} PRIVATE ${lib})
+  target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    set(NX_TEST_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wvla)
+    if(NEXORA_WERROR)
+      list(APPEND NX_TEST_WARNINGS -Werror)
+    endif()
+    target_compile_options(${name} PRIVATE ${NX_TEST_WARNINGS})
+  endif()
+  add_test(NAME ${name} COMMAND ${name})
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT "NX_FIXTURES=${NX_TEST_FIXTURES};NX_CTEST=1"
+                         SKIP_RETURN_CODE 77)
+endfunction()
+
+set(NX_ENV_TESTS
+    test_io
+    test_evidence
+    test_mountinfo
+    test_cgroup
+    test_distro
+    test_container
+    test_host_type
+    test_namespace
+    test_pid1_identity
+    test_capabilities
+    test_detect)
+
+foreach(unit ${NX_ENV_TESTS})
+  nx_add_test(${unit} unit/${unit}.c nexora_environment)
+endforeach()
+
+# Core tests link only the core facade: they prove the interface works without
+# any detection implementation behind it.
+nx_add_test(test_core_environment unit/test_core_environment.c nexora_smcore)
+nx_add_test(test_core_policy unit/test_core_policy.c nexora_smcore)
+
+nx_add_test(test_real_environment integration/test_real_environment.c nexora_environment)
+nx_add_test(test_missing_evidence integration/test_missing_evidence.c nexora_environment)
+nx_add_test(test_core_adapter integration/test_core_adapter.c nexora_smcore_adapter)
+
+# Service manager: pure units first, then real child processes.
+nx_add_test(test_activation_plan unit/test_activation_plan.c nexora_common)
+nx_add_test(test_process unit/test_process.c nexora_service)
+nx_add_test(test_process_cleanup unit/test_process_cleanup.c nexora_service)
+nx_add_test(test_run_in_cgroup unit/test_run_in_cgroup.c nexora_service)
+nx_add_test(test_service_state unit/test_service_state.c nexora_service)
+nx_add_test(test_unit_config unit/test_unit_config.c nexora_service)
+nx_add_test(test_exec_context unit/test_exec_context.c nexora_service)
+nx_add_test(test_dependency unit/test_dependency.c nexora_service)
+nx_add_test(test_graph unit/test_graph.c nexora_service)
+nx_add_test(test_event unit/test_event.c nexora_service)
+nx_add_test(test_shared_dependency integration/test_shared_dependency.c nexora_service)
+nx_add_test(test_service_manager integration/test_service_manager.c nexora_service)
+nx_add_test(test_exec_stop integration/test_exec_stop.c nexora_service)
+nx_add_test(test_exec_stop_cleanup integration/test_exec_stop_cleanup.c nexora_service)
+nx_add_test(test_restart_stress integration/test_restart_stress.c nexora_service)
+nx_add_test(test_process_identity integration/test_process_identity.c nexora_service)
+nx_add_test(test_restart_dependencies integration/test_restart_dependencies.c nexora_service)
+
+# Socket activation: parser unit test + real TCP/UDP/Unix handoff test.
+add_executable(nx_test_echo_service helpers/echo_service.c)
+add_executable(nx_test_conn_service helpers/conn_service.c)
+add_executable(nx_test_template_service helpers/template_conn_service.c)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  set(NX_HELPER_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wvla)
+  if(NEXORA_WERROR)
+    list(APPEND NX_HELPER_WARNINGS -Werror)
+  endif()
+  target_compile_options(nx_test_echo_service PRIVATE ${NX_HELPER_WARNINGS})
+  target_compile_options(nx_test_conn_service PRIVATE ${NX_HELPER_WARNINGS})
+  target_compile_options(nx_test_template_service PRIVATE ${NX_HELPER_WARNINGS})
+endif()
+
+nx_add_test(test_socket_config unit/test_socket_config.c nexora_activation)
+nx_add_test(test_socket_activation integration/test_socket_activation.c nexora_activation)
+target_compile_definitions(test_socket_activation PRIVATE
+                           NX_ECHO_HELPER="$<TARGET_FILE:nx_test_echo_service>")
+add_dependencies(test_socket_activation nx_test_echo_service)
+
+nx_add_test(test_socket_template integration/test_socket_template.c nexora_activation)
+target_compile_definitions(test_socket_template PRIVATE
+                           NX_TEMPLATE_HELPER="$<TARGET_FILE:nx_test_template_service>")
+add_dependencies(test_socket_template nx_test_template_service)
+
+nx_add_test(test_connection_template integration/test_connection_template.c nexora_service)
+nx_add_test(test_handler_dependency integration/test_handler_dependency.c nexora_service)
+target_compile_definitions(test_handler_dependency PRIVATE
+                           NX_TEMPLATE_HELPER="$<TARGET_FILE:nx_test_template_service>")
+add_dependencies(test_handler_dependency nx_test_template_service)
+target_compile_definitions(test_connection_template PRIVATE
+                           NX_TEMPLATE_HELPER="$<TARGET_FILE:nx_test_template_service>")
+add_dependencies(test_connection_template nx_test_template_service)
+
+nx_add_test(test_fdholder integration/test_fdholder.c nexora_activation)
+target_compile_definitions(test_fdholder PRIVATE
+                           NX_FDHOLDER_CLI="$<TARGET_FILE:nx-fdholder>")
+add_dependencies(test_fdholder nx-fdholder)
+nx_add_test(test_fdholder_dump integration/test_fdholder_dump.c nexora_activation)
+nx_add_test(test_fdholder_access integration/test_fdholder_access.c nexora_activation)
+nx_add_test(test_fdholder_wire unit/test_fdholder_wire.c nexora_activation)
+target_include_directories(test_fdholder_wire PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}/../src/activation)
+target_compile_definitions(test_fdholder_access PRIVATE
+                           NX_FDHOLDER_CLI="$<TARGET_FILE:nx-fdholder>")
+add_dependencies(test_fdholder_access nx-fdholder)
+nx_add_test(test_socket_faults integration/test_socket_faults.c nexora_activation)
+nx_add_test(test_socket_accept integration/test_socket_accept.c nexora_activation)
+target_compile_definitions(test_socket_accept PRIVATE
+                           NX_ECHO_HELPER="$<TARGET_FILE:nx_test_echo_service>"
+                           NX_CONN_HELPER="$<TARGET_FILE:nx_test_conn_service>")
+add_dependencies(test_socket_accept nx_test_echo_service nx_test_conn_service)
+
+# Timer parser/calendar and real-process trigger tests.
+nx_add_test(test_cgroup_mount unit/test_cgroup_mount.c nexora_environment)
+nx_add_test(test_service_reload integration/test_service_reload.c nexora_service)
+add_dependencies(test_service_reload nx-manager)
+target_include_directories(test_service_reload PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}/../src/service)
+nx_add_test(test_timer_config unit/test_timer_config.c nexora_timer)
+nx_add_test(test_timer_runtime integration/test_timer_runtime.c nexora_timer)
+nx_add_test(test_runtime integration/test_runtime.c nexora_runtime)
+nx_add_test(test_ipc_credentials integration/test_ipc_credentials.c nexora_runtime)
+nx_add_test(test_runtime_faults integration/test_runtime_faults.c nexora_runtime)
+nx_add_test(test_cleanup_retry integration/test_cleanup_retry.c nexora_runtime)
+nx_add_test(test_ipc_protocol integration/test_ipc_protocol.c nexora_runtime)
+
+# Architecture guard: the core must not reach into the detection layer.
+add_test(NAME core_boundary
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check-core-boundary.sh)
+set_tests_properties(core_boundary PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/..)
