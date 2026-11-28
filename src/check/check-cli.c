@@ -5,17 +5,55 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
 /* System unit directories scanned by --all. The list is explicit so the
  * checker never guesses: a directory that does not exist is skipped and
- * reported as a note, never as a configuration error. */
-static const char *const nx_check_all_dirs[] = {
+ * reported as a note, never as a configuration error.
+ *
+ * `NX_VERIFY_ALL_DIRS` (colon separated) overrides the list for tests and for
+ * deployments that install units elsewhere; it never widens the check beyond
+ * what the caller asked for. */
+static const char *const nx_check_default_all_dirs[] = {
     "/etc/nexora/system",
     "/usr/lib/nexora/system",
     "/run/nexora/system",
 };
+
+#define NX_CHECK_ALL_DIRS_MAX 8
+
+static const char *const *nx_check_system_dirs(size_t *count)
+{
+    static const char *list[NX_CHECK_ALL_DIRS_MAX];
+    static char store[512];
+    const char *env = getenv("NX_VERIFY_ALL_DIRS");
+    size_t n = 0;
+    size_t at = 0;
+
+    if (env == NULL || env[0] == '\0') {
+        *count = sizeof(nx_check_default_all_dirs) / sizeof(nx_check_default_all_dirs[0]);
+        return nx_check_default_all_dirs;
+    }
+    while (env[at] != '\0' && n < NX_CHECK_ALL_DIRS_MAX && at < sizeof(store) - 1u) {
+        size_t start = at;
+
+        while (env[at] != '\0' && env[at] != ':' && at < sizeof(store) - 1u) {
+            store[at] = env[at];
+            at++;
+        }
+        store[at] = '\0';
+        if (at > start) {
+            list[n++] = &store[start];
+        }
+        if (env[at] == ':') {
+            at++;
+        }
+    }
+    *count = n;
+    return list;
+}
 
 static void verify_usage(const char *argv0, FILE *out)
 {
@@ -28,7 +66,8 @@ static void verify_usage(const char *argv0, FILE *out)
                   "PATH may be a directory (all *.service, *.socket and *.timer files\n"
                   "are checked together, including dependencies) or a single unit file.\n"
                   "      --all      also scan /etc/nexora/system, /usr/lib/nexora/system\n"
-                  "                 and /run/nexora/system (absent directories are skipped)\n"
+                  "                 and /run/nexora/system (absent directories are skipped;\n"
+                  "                 NX_VERIFY_ALL_DIRS overrides the list, colon separated)\n"
                   "\n"
                   "layers:\n"
                   "  syntax    section/key/value structure from the shared unit parser\n"
@@ -90,19 +129,22 @@ int nx_check_cli(int argc, char **argv)
     if (all) {
         size_t k;
         size_t found = 0;
+        size_t dir_count = 0;
+        const char *const *dirs = nx_check_system_dirs(&dir_count);
 
-        for (k = 0; k < sizeof(nx_check_all_dirs) / sizeof(nx_check_all_dirs[0]); k++) {
+        for (k = 0; k < dir_count; k++) {
             struct stat st;
 
-            if (stat(nx_check_all_dirs[k], &st) != 0 || !S_ISDIR(st.st_mode)) {
+            if (stat(dirs[k], &st) != 0 || !S_ISDIR(st.st_mode)) {
                 skipped_dirs++;
                 continue;
             }
-            nx_check_dir(&report, nx_check_all_dirs[k]);
+            nx_check_dir(&report, dirs[k]);
             found++;
         }
         if (found == 0) {
-            (void)nx_check_add(&report, NX_CHECK_ERROR, nx_check_all_dirs[0], 0, "", "", "",
+            (void)nx_check_add(&report, NX_CHECK_ERROR,
+                               dir_count > 0 ? dirs[0] : "NX_VERIFY_ALL_DIRS", 0, "", "", "",
                                "no system unit directory exists (--all found nothing to check)",
                                "确认安装位置，或显式传入目录");
         }
