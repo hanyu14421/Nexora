@@ -75,10 +75,28 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 ### 编译与测试
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+# 配置（严格警告和测试默认开启，仍显式写出便于核对）
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DNEXORA_WERROR=ON \
+  -DNEXORA_BUILD_TESTS=ON
+
+# 构建
 cmake --build build --parallel
 
-ctest --test-dir build --output-on-failure
+# 测试：必须在 build 目录内执行 ctest
+(cd build && ctest --output-on-failure -j"$(nproc)")
+```
+
+> 本项目最低要求 CMake 3.16，因此这里不使用 `ctest --test-dir`（该参数从 CMake 3.20 才提供）。
+> 已验证的 CI 组合还包括 Clang 和 Ubuntu 22.04/24.04；需要与 CI 一致时可安装 Ninja 并加
+> `-G Ninja`。
+
+可选的静态规则检查：
+
+```bash
+bash tools/check-file-size.sh
+bash tools/check-core-boundary.sh
 ```
 
 ### 常用程序
