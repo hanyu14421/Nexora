@@ -1,0 +1,5 @@
+268 254 0:26 /docker /cg0 rw - cgroup cgroup rw,cpu
+269 254 0:27 /docker /cg1 rw - cgroup cgroup rw,cpu
+270 254 0:28 /user.slice /cgname rw - cgroup cgroup rw,name=systemd
+271 254 0:29 /docker /cgempty rw - cgroup cgroup rw
+272 254 0:30 /docker /cgfull rw - cgroup cgroup rw,cpu,cpuacct
