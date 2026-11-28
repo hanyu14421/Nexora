@@ -1,0 +1,1 @@
+40 20 0:40 /delegated /run/cg rw - cgroup2 cgroup2 rw,nsdelegate
