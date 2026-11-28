@@ -41,7 +41,12 @@ bool nx_mgr_required_dep_unavailable(const nx_manager *mgr, const nx_unit *unit,
                                      char *dep_name, size_t cap);
 nx_error nx_mgr_run_plan(nx_manager *mgr, const nx_start_plan *plan, size_t service_count,
                          const char *target, bool require_target, unsigned *failed);
-nx_error nx_mgr_start_dependency_closure_for(nx_manager *mgr, const nx_unit *overlay);
+nx_error nx_mgr_start_dependency_closure_for(nx_manager *mgr, const nx_unit *overlay,
+                                             nx_instance *lease_owner);
+void nx_mgr_acquire_instance_leases(nx_manager *mgr, nx_instance *inst,
+                                    const nx_start_plan *plan, size_t service_count);
+void nx_mgr_release_instance_leases(nx_manager *mgr, nx_instance *inst);
+bool nx_mgr_dependency_needed(const nx_manager *mgr, const nx_service *dep);
 nx_error nx_mgr_stop_conflicts_units(nx_manager *mgr, const nx_unit *units, size_t count,
                                      const nx_start_plan *plan);
 bool nx_mgr_restart_policy_matches(const nx_unit *unit, int exit_code, int signal);

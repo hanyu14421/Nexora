@@ -179,7 +179,8 @@ nx_error nx_mgr_run_plan(nx_manager *mgr, const nx_start_plan *plan, size_t serv
     return *failed == 0 ? NX_OK : NX_ERR_IO;
 }
 
-nx_error nx_mgr_start_dependency_closure_for(nx_manager *mgr, const nx_unit *overlay)
+nx_error nx_mgr_start_dependency_closure_for(nx_manager *mgr, const nx_unit *overlay,
+                                             nx_instance *lease_owner)
 {
     nx_unit units[NX_UNIT_MAX];
     nx_start_plan plan;
@@ -211,14 +212,18 @@ nx_error nx_mgr_start_dependency_closure_for(nx_manager *mgr, const nx_unit *ove
     if (err != NX_OK) {
         return err;
     }
+    nx_mgr_acquire_instance_leases(mgr, lease_owner, &plan, mgr->count);
     err = nx_mgr_run_plan(mgr, &plan, mgr->count, NULL, false, &failed);
-    if (err != NX_OK) {
-        return err;
-    }
-    if (nx_mgr_required_dep_unavailable(mgr, overlay, dep_name, sizeof(dep_name))) {
+    if (err == NX_OK &&
+        nx_mgr_required_dep_unavailable(mgr, overlay, dep_name, sizeof(dep_name))) {
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
                        "instance dependency '%s' is not running", dep_name);
-        return NX_ERR_IO;
+        err = NX_ERR_IO;
+    }
+    if (err != NX_OK) {
+        /* A partial closure must not leave dependencies without an owner. */
+        nx_mgr_release_instance_leases(mgr, lease_owner);
+        return err;
     }
     return NX_OK;
 }

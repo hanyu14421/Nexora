@@ -10,10 +10,7 @@
  * the caller, never by a dependent. */
 static bool still_needed(const nx_manager *mgr, const nx_service *dep)
 {
-    if (dep->explicit_active) {
-        return true;
-    }
-    return nx_manager_active_requires(mgr, dep->unit.name) > 0;
+    return nx_mgr_dependency_needed(mgr, dep);
 }
 
 static void release_from(nx_manager *mgr, const char *name, bool *visited,

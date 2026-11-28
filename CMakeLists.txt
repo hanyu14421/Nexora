@@ -152,7 +152,8 @@ set(NEXORA_SERVICE_SOURCES
     src/service/manager-stop.c
     src/service/manager-reload.c
     src/service/manager-activation.c
-    src/service/manager-instance.c)
+    src/service/manager-instance.c
+    src/service/manager-lease.c)
 
 add_library(nexora_service STATIC ${NEXORA_SERVICE_SOURCES})
 add_library(Nexora::service ALIAS nexora_service)

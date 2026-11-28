@@ -189,10 +189,11 @@ static nx_error spawn_instance(nx_manager *mgr, nx_instance *inst)
     return NX_OK;
 }
 
-static void close_instance(nx_instance *inst)
+static void close_instance(nx_manager *mgr, nx_instance *inst)
 {
-    nx_activation_packet_close(&inst->connection);
     inst->active = false;
+    nx_mgr_release_instance_leases(mgr, inst);
+    nx_activation_packet_close(&inst->connection);
     inst->has_proc = false;
     inst->group_kill_sent = false;
     inst->restart_pending = false;
@@ -246,7 +247,7 @@ static nx_error restart_instance(nx_manager *mgr, nx_instance *inst, uint64_t no
         instance_set_error(mgr, "connection required service '%s' is failed", waiting);
         return NX_ERR_IO;
     }
-    err = nx_mgr_start_dependency_closure_for(mgr, &inst->unit);
+    err = nx_mgr_start_dependency_closure_for(mgr, &inst->unit, inst);
     if (err != NX_OK) {
         instance_set_error(mgr, "connection dependency plan failed for '%s'", inst->name);
         return err;
@@ -333,7 +334,7 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_pac
     } else {
         (void)snprintf(instance_name, sizeof(instance_name), "%s", base->unit.name);
     }
-    err = nx_mgr_start_dependency_closure_for(mgr, &template_unit);
+    err = nx_mgr_start_dependency_closure_for(mgr, &template_unit, slot);
     if (err != NX_OK) {
         nx_activation_packet_close((nx_activation_packet *)packet);
         memset(slot, 0, sizeof(*slot));
@@ -355,7 +356,7 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_pac
     }
     err = spawn_instance(mgr, slot);
     if (err != NX_OK) {
-        close_instance(slot);
+        close_instance(mgr, slot);
         memset(slot, 0, sizeof(*slot));
         slot->connection.fd_count = 0;
         return err;
@@ -390,7 +391,7 @@ static void finish_instance_exit(nx_manager *mgr, nx_instance *inst, uint64_t no
             quiescence == NX_PROC_GROUP_EMPTY_BEST_EFFORT
                 ? "connection stopped (best-effort group quiescence; no cgroup)"
                 : "connection stopped");
-        close_instance(inst);
+        close_instance(mgr, inst);
         return;
     }
     {
@@ -421,7 +422,7 @@ static void finish_instance_exit(nx_manager *mgr, nx_instance *inst, uint64_t no
                                              ? "connection failed" : "connection exited");
         }
     }
-    close_instance(inst);
+    close_instance(mgr, inst);
 }
 
 unsigned nx_mgr_poll_instances(nx_manager *mgr)
@@ -489,7 +490,7 @@ unsigned nx_mgr_poll_instances(nx_manager *mgr)
         if (inst->restart_pending && now >= inst->restart_at_ms) {
             inst->restart_pending = false;
             if (restart_instance(mgr, inst, now) != NX_OK) {
-                close_instance(inst);
+                close_instance(mgr, inst);
                 changed++;
             } else if (inst->restart_pending) {
                 changed++;
@@ -515,13 +516,13 @@ nx_error nx_mgr_stop_instances(nx_manager *mgr)
         }
         inst->restart_pending = false;
         if (nx_lifecycle_state(&inst->life) == NX_SERVICE_STOPPED) {
-            close_instance(inst);
+            close_instance(mgr, inst);
             continue;
         }
         if (nx_lifecycle_state(&inst->life) != NX_SERVICE_STOPPING &&
             !nx_mgr_set_instance_state(mgr, inst, NX_SERVICE_STOPPING,
                                        "connection stopping")) {
-            close_instance(inst);
+            close_instance(mgr, inst);
             continue;
         }
         deadline = nx_mgr_now_ms() + (uint64_t)inst->unit.timeout_stop_sec * 1000ULL;
@@ -548,7 +549,7 @@ nx_error nx_mgr_stop_instances(nx_manager *mgr)
         }
         (void)nx_mgr_set_instance_state(mgr, inst, NX_SERVICE_STOPPED,
                                         "connection stopped");
-        close_instance(inst);
+        close_instance(mgr, inst);
     }
     mgr->instance_count = nx_manager_instance_count(mgr);
     return err;

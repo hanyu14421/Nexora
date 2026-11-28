@@ -314,12 +314,32 @@ bool nx_mgr_exec_stop_step(nx_service *svc)
     return false;
 }
 
-static void stop_dependents(nx_manager *mgr, const char *name, bool *visited)
+static bool service_resources_released(const nx_service *svc)
+{
+    nx_service_state state = nx_lifecycle_state(&svc->life);
+
+    if (state == NX_SERVICE_STARTING || state == NX_SERVICE_RUNNING ||
+        state == NX_SERVICE_STOPPING) {
+        return false;
+    }
+    return !svc->has_proc && !svc->exec_stop_active && svc->exec_stop.containment == NULL &&
+           !svc->restart_pending;
+}
+
+/* Stop every loaded unit that hard-Requires `name`, deepest dependents first.
+ * A dependent that cannot release its resources blocks its own Requires
+ * target: the caller must not stop the target while a strong dependent still
+ * owns a process or cleanup state. */
+static nx_error stop_dependents(nx_manager *mgr, const char *name, bool *visited)
 {
     size_t i;
+    nx_error result = NX_OK;
 
     for (i = 0; i < mgr->count; i++) {
         nx_service *svc = &mgr->services[i];
+        nx_error child_err;
+        nx_error stop_err;
+
         if (visited[i] || nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPED) {
             continue;
         }
@@ -329,9 +349,24 @@ static void stop_dependents(nx_manager *mgr, const char *name, bool *visited)
         visited[i] = true;
         svc->explicit_active = false;
         svc->release_pending = true;
-        stop_dependents(mgr, svc->unit.name, visited);
-        (void)stop_one(mgr, svc);
+        child_err = stop_dependents(mgr, svc->unit.name, visited);
+        if (child_err != NX_OK) {
+            if (result == NX_OK) {
+                result = child_err;
+            }
+            continue; /* its own Requires holder did not stop first */
+        }
+        stop_err = stop_one(mgr, svc);
+        if (stop_err != NX_OK || !service_resources_released(svc)) {
+            if (result == NX_OK) {
+                result = stop_err != NX_OK ? stop_err : NX_ERR_IO;
+                (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                               "dependent '%s' did not release its resources; refusing to "
+                               "stop '%s'", svc->unit.name, name);
+            }
+        }
     }
+    return result;
 }
 
 nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool release)
@@ -340,6 +375,7 @@ nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool releas
     bool visited[NX_UNIT_MAX] = {false};
     size_t idx;
     nx_error err;
+    nx_error dep_err;
 
     if (mgr == NULL || name == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
@@ -354,7 +390,13 @@ nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool releas
     visited[idx] = true;
     svc->explicit_active = false;
     svc->release_pending = release;
-    stop_dependents(mgr, name, visited);
+    dep_err = stop_dependents(mgr, name, visited);
+    if (dep_err != NX_OK) {
+        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, dep_err,
+                              mgr->last_error[0] != '\0' ? mgr->last_error
+                                                         : "dependent stop failed");
+        return dep_err;
+    }
     err = stop_one(mgr, svc);
     nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err,
                           err == NX_OK ? "stopped" : mgr->last_error);

@@ -216,6 +216,24 @@ size_t nx_manager_active_requires(const nx_manager *mgr, const char *name)
             count++;
         }
     }
+    /* Accept=yes instances are transient but still active owners. Their
+     * leases already block release; this count keeps the public query and any
+     * future scheduler path from under-reporting them. */
+    for (i = 0; i < NX_INSTANCE_MAX; i++) {
+        const nx_instance *inst = &mgr->instances[i];
+        nx_service_state state;
+        if (!inst->active) {
+            continue;
+        }
+        state = nx_lifecycle_state(&inst->life);
+        if (state != NX_SERVICE_STARTING && state != NX_SERVICE_RUNNING) {
+            continue;
+        }
+        if (nx_mgr_list_contains((const char *)inst->unit.requires,
+                                 inst->unit.requires_count, name)) {
+            count++;
+        }
+    }
     return count;
 }
 

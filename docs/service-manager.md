@@ -189,14 +189,18 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
 - 直接通过 CLI、IPC、Socket 或 Timer 启动的 Unit 标记 `explicit_active=true`，这是调用方持有的
   lease；只有自动依赖闭包带进来的 Unit 才是 `explicit_active=false`。
 - 停止一个 Unit 后，调度器只释放它自己的 `Requires/Wants` 依赖。一个依赖仍被任一
-  `STARTING/RUNNING` Unit 强依赖，或仍有显式 lease 时不会被停止。
+  `STARTING/RUNNING` Unit 强依赖、仍被任一活动 `Accept=yes` 实例租用，或仍有显式 lease 时
+  不会被停止。
 - 两个服务 A、B 都 `Requires=shared` 时，停止 A 不会停止 `shared`；停止 B 后
   `shared` 没有活跃强依赖且没有显式 lease，才会被释放。显式启动过 `shared` 时，它是调用方的
   lease，A/B 都停止后 `shared` 仍保持运行。
 - 释放沿 `Requires/Wants` 递归进行，但使用 visited 集防止环；仍在活跃强依赖中的中间节点会截断
   该条释放链。`Wants=` 是弱激活提示，不阻止释放，也不参与失败传播。
 - 释放失败不会伪报成功：被释放依赖进入 `STOPPING` 但未确认退出时保持监督，`release_pending`
-  保留，后续 poll 再尝试；不会覆盖或删除旧 PID/PGID/containment。
+  保留；不会覆盖或删除旧 PID/PGID/containment。
+- 反向停止强依赖时同样 fail closed：任一 `Requires` 依赖方未达到 `STOPPED` 且释放全部资源，
+  `nx_manager_stop()` 返回错误并保持被依赖目标运行；不允许出现“依赖服务已停、依赖方仍受监督”
+  的顺序。嵌套链按 C→A→B 从最深依赖方开始，失败即截断后续停止。
 
 ## 6. API
 
@@ -390,8 +394,15 @@ systemd 与 s6 对“每连接程序”的 fd 约定不同，但两者只是同�
   `nx_manager_instance_state()` / `nx_manager_instance_name()` 查询；实例重启等待期同样保持
   `FAILED` 并置 `restart_pending`，与长驻服务使用同一套迁移规则。
 - 实例启动前，把实例单元作为计划目标，与已加载服务一起构建**同一个依赖闭包和拓扑层级**，
-  再由统一计划执行器启动各层依赖；`Requires` 失败即拒绝连接，`Wants` 尽力而为。依赖本身仍由
-  全局 manager 管理，不会复制出每实例独立的依赖状态。
+  再由统一计划执行器启动各层依赖；`Requires` 失败即拒绝连接，`Wants` 尽力而为。依赖进程仍由
+  全局 manager 管理，不复制每实例独立的进程状态；但每个实例持有本次闭包的 **transient lease**
+  记录，按依赖表索引计数，不靠重新扫描 `Requires=` 名称猜引用。
+- 多个并发 handler 共享同一依赖时按实例 lease 计数：第一个退出只释放自己的引用，依赖继续
+  运行；最后一个释放且没有显式/其它强依赖时才停止。实例显式启动过的依赖由调用方 lease
+  保护，handler 全部退出也不会停。
+- 依赖闭包部分失败、handler 日志打开或 spawn 失败、正常退出、`Restart=` 等待与
+  `nx_manager_shutdown()` 都走同一 release 路径：实例槽关闭时恰好释放一次；重启等待期间
+  租约持续持有，不会出现依赖无主。
 - 停止 handler 与停止长驻服务共用同一个进程组终止器，实例只保留连接 fd 与日志资源的所有权差异。
 - 实例计划同样执行 `Conflicts=` 的“先停已运行冲突服务”；实例自身不进入长驻服务表。
 - 模板的 `Restart=no|on-failure|always`、`RestartSec=` 与

@@ -74,6 +74,10 @@ typedef struct {
     /* Set by an explicit stop; when the unit actually reaches STOPPED the
      * scheduler releases dependencies that no active unit still requires. */
     bool release_pending;
+    /* Count of live Accept=yes instances that pulled this unit in through
+     * their dependency closure. A transient lease keeps the unit alive even
+     * when no loaded service currently Requires it. */
+    unsigned transient_leases;
 } nx_service;
 
 /* One managed connection handler for Accept=yes socket activation. It is a
@@ -103,6 +107,12 @@ typedef struct {
     uint64_t restart_at_ms;
     unsigned restart_count;
     uint64_t restart_window_start_ms;
+
+    /* Service-table indices acquired by this instance's dependency closure.
+     * The leases survive a handler restart and are released exactly once when
+     * the instance slot is closed. */
+    size_t lease_deps[NX_UNIT_MAX];
+    size_t lease_count;
 } nx_instance;
 
 struct nx_manager {

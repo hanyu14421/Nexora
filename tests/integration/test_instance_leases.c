@@ -1,0 +1,275 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "harness.h"
+#include "tempdir.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "nexora/service/manager.h"
+#include "../../src/service/manager_internal.h"
+
+static bool wait_instance_count(nx_manager *mgr, size_t want)
+{
+    size_t i;
+
+    for (i = 0; i < 300; i++) {
+        (void)nx_manager_poll(mgr, 0);
+        if (nx_manager_instance_count(mgr) == want) {
+            return true;
+        }
+        {
+            struct timespec ts = {0, 10 * 1000 * 1000};
+            (void)nanosleep(&ts, NULL);
+        }
+    }
+    return nx_manager_instance_count(mgr) == want;
+}
+
+static bool touch_file(const char *path)
+{
+    FILE *f = fopen(path, "w");
+
+    if (f == NULL) {
+        return false;
+    }
+    (void)fclose(f);
+    return true;
+}
+
+static nx_error start_packet_with_log(nx_manager *mgr, const char *service, const char *log_dir,
+                                      int *peer)
+{
+    nx_activation_packet pkt;
+    int sv[2];
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+        return NX_ERR_IO;
+    }
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.kind = NX_ACTIVATION_CONNECTION;
+    pkt.layout = NX_FD_LAYOUT_SYSTEMD;
+    pkt.max_handlers = 2;
+    pkt.fds[0] = sv[0];
+    pkt.fd_count = 1;
+    (void)snprintf(pkt.service, sizeof(pkt.service), "%s", service);
+    (void)snprintf(pkt.names[0], sizeof(pkt.names[0]), "conn");
+    if (log_dir != NULL) {
+        (void)snprintf(pkt.log_dir, sizeof(pkt.log_dir), "%s", log_dir);
+    }
+    *peer = sv[1];
+    return nx_manager_start_activation(mgr, &pkt);
+}
+
+static nx_error start_packet(nx_manager *mgr, const char *service, int *peer)
+{
+    return start_packet_with_log(mgr, service, NULL, peer);
+}
+
+static void write_handler(nx_manager *mgr, const char *root)
+{
+    char text[1024];
+    nx_unit_diag diag;
+
+    NX_CHECK(nx_tmp_write(root, "helper.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    (void)snprintf(text, sizeof(text),
+                   "[Unit]\nRequires=helper\n[Service]\nType=simple\n"
+                   "ExecStart=/bin/sh -c 'while [ ! -e %s/release-%%i ]; do sleep 0.05; done'\n"
+                   "TimeoutStopSec=2\n", root);
+    NX_CHECK(nx_tmp_write(root, "handler@.service", text));
+    NX_CHECK_INT(nx_manager_load_dir(mgr, root, &diag), NX_OK);
+}
+
+/* Two concurrent Accept=yes handlers share one implicit helper. The first
+ * handler exiting must release only its own lease; the second release is what
+ * allows the helper to stop. */
+static void nx_test_shared_instance_lease(void)
+{
+    char root[256];
+    char release[300];
+    nx_manager mgr;
+    int peer1 = -1;
+    int peer2 = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "instancelease")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_manager_init(&mgr);
+    write_handler(&mgr, root);
+    NX_CHECK_INT(start_packet(&mgr, "handler@", &peer1), NX_OK);
+    NX_CHECK_INT(start_packet(&mgr, "handler@", &peer2), NX_OK);
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 2);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_active_requires(&mgr, "helper"), 2);
+
+    (void)snprintf(release, sizeof(release), "%s/release-1", root);
+    NX_CHECK(touch_file(release));
+    NX_CHECK(wait_instance_count(&mgr, 1));
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_active_requires(&mgr, "helper"), 1);
+
+    (void)snprintf(release, sizeof(release), "%s/release-2", root);
+    NX_CHECK(touch_file(release));
+    NX_CHECK(wait_instance_count(&mgr, 0));
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_active_requires(&mgr, "helper"), 0);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    close(peer1);
+    close(peer2);
+}
+
+/* An explicit start is a caller lease and must survive every transient
+ * handler exit. */
+static void nx_test_explicit_helper_survives(void)
+{
+    char root[256];
+    char release[300];
+    nx_manager mgr;
+    int peer = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "instanceexplicit")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_manager_init(&mgr);
+    write_handler(&mgr, root);
+    NX_CHECK_INT(nx_manager_start(&mgr, "helper"), NX_OK);
+    NX_CHECK_INT(start_packet(&mgr, "handler@", &peer), NX_OK);
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 1);
+
+    (void)snprintf(release, sizeof(release), "%s/release-1", root);
+    NX_CHECK(touch_file(release));
+    NX_CHECK(wait_instance_count(&mgr, 0));
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_active_requires(&mgr, "helper"), 0);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    close(peer);
+}
+
+/* The closure starts the helper, then handler log open fails. The unowned
+ * dependency must be rolled back, not left running. */
+static void nx_test_spawn_failure_releases_dependency(void)
+{
+    char root[256];
+    nx_manager mgr;
+    int peer = -1;
+    nx_error err;
+
+    if (!nx_tmp_make(root, sizeof(root), "instancefail")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_manager_init(&mgr);
+    write_handler(&mgr, root);
+    err = start_packet_with_log(&mgr, "handler@", "/nonexistent/nx-handler-logs", &peer);
+    NX_CHECK_INT(err != NX_OK, true);
+    if (peer >= 0) {
+        close(peer);
+    }
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 0);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_active_requires(&mgr, "helper"), 0);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+/* Restart= keeps the instance slot and its dependency lease alive while the
+ * handler waits to respawn. Only closing the slot releases the helper. */
+static void nx_test_restart_keeps_lease(void)
+{
+    char root[256];
+    char release[300];
+    char text[1024];
+    nx_manager mgr;
+    nx_unit_diag diag;
+    int peer = -1;
+    size_t i;
+
+    if (!nx_tmp_make(root, sizeof(root), "instancerestart")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_manager_init(&mgr);
+    NX_CHECK(nx_tmp_write(root, "helper.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    (void)snprintf(text, sizeof(text),
+                   "[Unit]\nRequires=helper\n[Service]\nType=simple\n"
+                   "ExecStart=/bin/sh -c 'while [ ! -e %s/release-%%i ]; do sleep 0.05; done'\n"
+                   "Restart=always\nRestartSec=1\nTimeoutStopSec=2\n", root);
+    NX_CHECK(nx_tmp_write(root, "handler@.service", text));
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(start_packet(&mgr, "handler@", &peer), NX_OK);
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 1);
+
+    (void)snprintf(release, sizeof(release), "%s/release-1", root);
+    NX_CHECK(touch_file(release));
+    for (i = 0; i < 300; i++) {
+        struct timespec ts = {0, 10 * 1000 * 1000};
+        (void)nx_manager_poll(&mgr, 0);
+        if (mgr.instances[0].restart_pending) {
+            break;
+        }
+        (void)nanosleep(&ts, NULL);
+    }
+    NX_CHECK(mgr.instances[0].restart_pending);
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 1);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_RUNNING);
+
+    NX_CHECK_INT(nx_mgr_stop_instances(&mgr), NX_OK);
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 0);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    close(peer);
+}
+
+/* Another service releasing its own dependency claim must not stop a helper
+ * that a live transient instance still leases. */
+static void nx_test_live_instance_blocks_release(void)
+{
+    char root[256];
+    char release[300];
+    nx_manager mgr;
+    nx_unit_diag diag;
+    int peer = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "instanceblock")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_manager_init(&mgr);
+    write_handler(&mgr, root);
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Unit]\nRequires=helper\n[Service]\nType=simple\n"
+                          "ExecStart=/bin/sleep 30\nTimeoutStopSec=2\n"));
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&mgr, "app"), NX_OK);
+    NX_CHECK_INT(start_packet(&mgr, "handler@", &peer), NX_OK);
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 1);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_RUNNING);
+
+    /* app's own claim goes away; the handler's lease must keep helper up. */
+    NX_CHECK_INT(nx_manager_stop(&mgr, "app"), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_RUNNING);
+
+    (void)snprintf(release, sizeof(release), "%s/release-1", root);
+    NX_CHECK(touch_file(release));
+    NX_CHECK(wait_instance_count(&mgr, 0));
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    close(peer);
+}
+
+int main(void)
+{
+    NX_TEST_BEGIN();
+    NX_RUN(nx_test_shared_instance_lease);
+    NX_RUN(nx_test_explicit_helper_survives);
+    NX_RUN(nx_test_spawn_failure_releases_dependency);
+    NX_RUN(nx_test_live_instance_blocks_release);
+    NX_RUN(nx_test_restart_keeps_lease);
+    NX_TEST_END();
+}
