@@ -1,0 +1,2 @@
+40 20 0:40 / /cg0 rw - cgroup2 cgroup2 rw
+41 20 0:41 /delegated /cg1 rw - cgroup2 cgroup2 rw
