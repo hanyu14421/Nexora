@@ -32,6 +32,7 @@ typedef struct {
     unsigned color[NX_CHECK_UNIT_MAX];                /* 0 white, 1 gray, 2 black */
     int path[NX_CHECK_UNIT_MAX];
     bool cycle_reported;
+    bool settled[NX_CHECK_UNIT_MAX]; /* nodes of an already reported cycle */
     nx_check_report *report;
 } nx_check_catalog;
 
@@ -75,6 +76,29 @@ static void normalize_name(const char *in, char *out, size_t cap)
     }
     memcpy(out, in, n);
     out[n] = '\0';
+}
+
+static const char *kind_suffix(int kind)
+{
+    switch (kind) {
+    case NX_ENTRY_SERVICE:
+        return ".service";
+    case NX_ENTRY_SOCKET:
+        return ".socket";
+    default:
+        return ".timer";
+    }
+}
+
+/* A dependency without a type suffix means .service, as in systemd; an explicit
+ * suffix must match the target's real type. Without this check `Requires=db`
+ * and `Requires=db.timer` would both resolve to the same stem and a type error
+ * would pass silently. */
+static int wanted_kind(const char *raw)
+{
+    int kind = kind_of(raw);
+
+    return kind == NX_ENTRY_NONE ? NX_ENTRY_SERVICE : kind;
 }
 
 static long find_entry(const nx_check_catalog *catalog, const char *name, int kind)
@@ -176,15 +200,31 @@ static void check_dep_names(nx_check_catalog *catalog, size_t index, const char 
 
     for (i = 0; i < count; i++) {
         char dep[NX_CHECK_NAME_MAX];
+        int want;
 
         normalize_name(names[i], dep, sizeof(dep));
-        if (strcmp(dep, entry->name) == 0) {
+        if (strcmp(dep, entry->name) == 0 && wanted_kind(names[i]) == entry->kind) {
             continue; /* self reference reported per unit */
         }
-        if (find_entry(catalog, dep, NX_ENTRY_NONE) < 0) {
-            (void)nx_check_add(report, NX_CHECK_ERROR, entry->file, 0, entry->name, "Unit", key,
-                               "dependency target has no unit file in this directory",
-                               "补齐目标 Unit，或改用运行时确实提供的名称");
+        want = wanted_kind(names[i]);
+        if (find_entry(catalog, dep, want) < 0) {
+            long other = find_entry(catalog, dep, NX_ENTRY_NONE);
+
+            if (other >= 0) {
+                char msg[NX_CHECK_MSG_MAX];
+
+                (void)snprintf(msg, sizeof(msg),
+                               "dependency type mismatch: %s names a %s target but this "
+                               "directory only has a %s unit with that name",
+                               key, kind_suffix(want),
+                               kind_suffix(catalog->entries[other].kind));
+                (void)nx_check_add(report, NX_CHECK_ERROR, entry->file, 0, entry->name, "Unit",
+                                   key, msg, "改用目标真实的类型后缀，或补上对应类型的 Unit");
+            } else {
+                (void)nx_check_add(report, NX_CHECK_ERROR, entry->file, 0, entry->name, "Unit",
+                                   key, "dependency target has no unit file in this directory",
+                                   "补齐目标 Unit，或改用运行时确实提供的名称");
+            }
         } else if (strchr(dep, '@') != NULL) {
             (void)nx_check_add(report, NX_CHECK_WARNING, entry->file, 0, entry->name, "Unit",
                                key, "template unit reference is only matched literally",
@@ -214,7 +254,14 @@ static void check_dep_targets(nx_check_catalog *catalog, size_t index)
     for (i = 0; i < unit.requires_count; i++) {
         size_t k;
         for (k = 0; k < unit.conflicts_count; k++) {
-            if (strcmp(unit.requires[i], unit.conflicts[k]) == 0) {
+            char required[NX_CHECK_NAME_MAX];
+            char conflicted[NX_CHECK_NAME_MAX];
+
+            /* Compare normalised names: `foo` and `foo.service` are the same
+             * target, so they must not escape the contradiction check. */
+            normalize_name(unit.requires[i], required, sizeof(required));
+            normalize_name(unit.conflicts[k], conflicted, sizeof(conflicted));
+            if (strcmp(required, conflicted) == 0) {
                 (void)nx_check_add(report, NX_CHECK_ERROR, entry->file, 0, entry->name, "Unit",
                                    "Conflicts", "same unit is both Required and Conflicted",
                                    "依赖与冲突互斥，删除其中一个");
@@ -268,6 +315,14 @@ static void report_cycle(nx_check_catalog *catalog, size_t depth, const char *cl
         return;
     }
     catalog->cycle_reported = true;
+    for (i = 0; i < depth && i < NX_CHECK_UNIT_MAX; i++) {
+        catalog->settled[catalog->path[i]] = true;
+    }
+    for (i = 0; i < catalog->count; i++) {
+        if (strcmp(catalog->entries[i].name, closing) == 0) {
+            catalog->settled[i] = true;
+        }
+    }
     used = (size_t)snprintf(text, sizeof(text), "ordering cycle:");
     for (i = 0; i < depth && used + 4u < sizeof(text); i++) {
         used += (size_t)snprintf(text + used, sizeof(text) - used, " %s ->",
@@ -349,6 +404,7 @@ void nx_check_dir(nx_check_report *report, const char *dir)
     struct dirent *ent;
     nx_check_catalog *catalog;
     size_t i;
+    size_t pass;
     static nx_check_catalog scratch;
 
     if (report == NULL || dir == NULL) {
@@ -400,9 +456,23 @@ void nx_check_dir(nx_check_report *report, const char *dir)
             build_edges(catalog, i);
         }
     }
-    for (i = 0; i < catalog->count; i++) {
-        if (catalog->color[i] == 0) {
-            dfs(catalog, i, 0);
+    /* Report one cycle per set of nodes, then search again among the remaining
+     * units: independent cycles are all reported, while cycles that share a
+     * node are represented by the first report (docs/verify.md). */
+    for (pass = 0; pass < NX_CHECK_UNIT_MAX; pass++) {
+        catalog->cycle_reported = false;
+        for (i = 0; i < catalog->count; i++) {
+            if (!catalog->settled[i]) {
+                catalog->color[i] = 0;
+            }
+        }
+        for (i = 0; i < catalog->count; i++) {
+            if (!catalog->settled[i] && catalog->color[i] == 0) {
+                dfs(catalog, i, 0);
+            }
+        }
+        if (!catalog->cycle_reported) {
+            break;
         }
     }
     for (i = 0; i < catalog->count; i++) {
