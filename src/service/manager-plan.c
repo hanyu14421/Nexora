@@ -97,12 +97,49 @@ bool nx_mgr_required_dep_unavailable(const nx_manager *mgr, const nx_unit *unit,
     return false;
 }
 
+/* Conflicts= units can never be brought up in one plan: the per-unit spawn
+ * guard would catch the second one only after the first already started, so
+ * reject the whole plan before any state change. */
+static nx_error plan_check_conflicts(nx_manager *mgr, const nx_start_plan *plan,
+                                     size_t service_count)
+{
+    size_t a;
+    size_t b;
+
+    for (a = 0; a < plan->count; a++) {
+        if (plan->entries[a].index >= service_count) {
+            continue;
+        }
+        for (b = a + 1; b < plan->count; b++) {
+            nx_service *x;
+            nx_service *y;
+            if (plan->entries[b].index >= service_count) {
+                continue;
+            }
+            x = &mgr->services[plan->entries[a].index];
+            y = &mgr->services[plan->entries[b].index];
+            if (nx_mgr_unit_conflicts(&x->unit, &y->unit)) {
+                (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                               "start plan contains conflicting units '%s' and '%s'",
+                               x->unit.name, y->unit.name);
+                return NX_ERR_CONFLICT;
+            }
+        }
+    }
+    return NX_OK;
+}
+
 nx_error nx_mgr_run_plan(nx_manager *mgr, const nx_start_plan *plan, size_t service_count,
                          const char *target, bool require_target, unsigned *failed)
 {
     size_t lv;
     size_t i;
+    nx_error plan_err;
 
+    plan_err = plan_check_conflicts(mgr, plan, service_count);
+    if (plan_err != NX_OK) {
+        return plan_err;
+    }
     for (lv = 0; lv < plan->level_count; lv++) {
         for (i = 0; i < plan->count; i++) {
             nx_service *svc;

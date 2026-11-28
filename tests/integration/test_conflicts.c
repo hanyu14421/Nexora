@@ -63,6 +63,12 @@ static void nx_test_conflicts_stop_failure_blocks_start(void)
     NX_CHECK(a->has_proc);
     NX_CHECK(strstr(nx_manager_error_message(&mgr), "conflicting unit") != NULL);
 
+    /* A is now STOPPING with a live process group; a second attempt must not
+     * treat "not RUNNING" as released and skip it. */
+    NX_CHECK_INT(nx_manager_start(&mgr, "b") != NX_OK, true);
+    NX_CHECK_INT(nx_lifecycle_state(&a->life) != NX_SERVICE_STOPPED, true);
+    NX_CHECK(a->has_proc);
+
     /* Once the conflicting stop can complete again, the start must work. */
     nx_mgr_set_reload_reap_hook(NULL);
     a->reload_active = false;
@@ -74,9 +80,48 @@ static void nx_test_conflicts_stop_failure_blocks_start(void)
 }
 
 
+
+/* start_all builds one plan containing both ends of a Conflicts= pair. That
+ * plan can never be valid: reject it before any unit is spawned, instead of
+ * starting the first and failing on the second. */
+static void nx_test_conflicts_reject_plan_with_both_units(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_unit_diag diag;
+    nx_service *a;
+    nx_service *b;
+    nx_error err;
+
+    if (!nx_tmp_make(root, sizeof(root), "conflictplan")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "a.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    NX_CHECK(nx_tmp_write(root, "b.service",
+                          "[Unit]\nConflicts=a\n[Service]\nType=simple\n"
+                          "ExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    if (nx_manager_count(&mgr) < 2) {
+        return;
+    }
+    err = nx_manager_start_all(&mgr);
+    NX_CHECK_INT(err != NX_OK, true);
+    a = nx_manager_find(&mgr, "a");
+    b = nx_manager_find(&mgr, "b");
+    NX_CHECK(a != NULL && b != NULL);
+    NX_CHECK_INT(nx_lifecycle_state(&a->life), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_lifecycle_state(&b->life), NX_SERVICE_STOPPED);
+    NX_CHECK(!a->has_proc && !b->has_proc);
+    NX_CHECK(strstr(nx_manager_error_message(&mgr), "conflicting units") != NULL);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_conflicts_stop_failure_blocks_start);
+    NX_RUN(nx_test_conflicts_reject_plan_with_both_units);
     NX_TEST_END();
 }
