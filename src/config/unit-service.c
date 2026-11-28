@@ -157,13 +157,19 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
             diag_set(diag, line, "duplicate Type");
             return NX_ERR_PARSE;
         }
+        if (seen->kind) {
+            diag_set(diag, line, "Type= conflicts with [Lifecycle] Kind=; use only Kind=");
+            return NX_ERR_PARSE;
+        }
         if (strcmp(value, "simple") != 0) {
             diag_set(diag, line,
-                     "unsupported Type=; only Type=simple is implemented (exec/forking/oneshot "
-                     "are rejected, not ignored)");
+                     "unsupported Type=; use [Lifecycle] Kind=process|scripted|internal|group "
+                     "(systemd exec/forking/oneshot/notify are not implemented)");
             return NX_ERR_PARSE;
         }
         seen->type = true;
+        unit->kind = NX_UNIT_KIND_PROCESS;
+        unit->ready = NX_UNIT_READY_EXEC;
         return NX_OK;
     }
     if (strcmp(key, "ExecStart") == 0) {
@@ -316,6 +322,65 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
     {
         char msg[160];
         (void)snprintf(msg, sizeof(msg), "unsupported [Service] directive '%s'", key);
+        diag_set(diag, line, msg);
+    }
+    return NX_ERR_PARSE;
+}
+
+/* Nexora-native lifecycle section. Kind determines readiness and post-start
+ * ownership; Ready is accepted only when it agrees with Kind. */
+nx_error nx_unit_handle_lifecycle_key(const char *key, const char *value, int line, nx_unit *unit,
+                                      seen_flags *seen, nx_unit_diag *diag)
+{
+    if (strcmp(key, "Kind") == 0) {
+        if (seen->kind) {
+            diag_set(diag, line, "duplicate [Lifecycle] Kind");
+            return NX_ERR_PARSE;
+        }
+        if (seen->type) {
+            diag_set(diag, line, "[Lifecycle] Kind= conflicts with [Service] Type=");
+            return NX_ERR_PARSE;
+        }
+        seen->kind = true;
+        if (strcmp(value, "process") == 0) {
+            unit->kind = NX_UNIT_KIND_PROCESS;
+            unit->ready = NX_UNIT_READY_EXEC;
+        } else if (strcmp(value, "scripted") == 0) {
+            unit->kind = NX_UNIT_KIND_SCRIPTED;
+            unit->ready = NX_UNIT_READY_EXIT;
+        } else if (strcmp(value, "internal") == 0) {
+            unit->kind = NX_UNIT_KIND_INTERNAL;
+            unit->ready = NX_UNIT_READY_IMMEDIATE;
+        } else if (strcmp(value, "group") == 0) {
+            unit->kind = NX_UNIT_KIND_GROUP;
+            unit->ready = NX_UNIT_READY_IMMEDIATE;
+        } else {
+            diag_set(diag, line, "Kind= must be process, scripted, internal or group");
+            return NX_ERR_PARSE;
+        }
+        return NX_OK;
+    }
+    if (strcmp(key, "Ready") == 0) {
+        if (seen->ready) {
+            diag_set(diag, line, "duplicate [Lifecycle] Ready");
+            return NX_ERR_PARSE;
+        }
+        seen->ready = true;
+        if (strcmp(value, "exec") == 0) {
+            unit->ready = NX_UNIT_READY_EXEC;
+        } else if (strcmp(value, "exit") == 0) {
+            unit->ready = NX_UNIT_READY_EXIT;
+        } else if (strcmp(value, "immediate") == 0) {
+            unit->ready = NX_UNIT_READY_IMMEDIATE;
+        } else {
+            diag_set(diag, line, "Ready= must be exec, exit or immediate");
+            return NX_ERR_PARSE;
+        }
+        return NX_OK;
+    }
+    {
+        char msg[160];
+        (void)snprintf(msg, sizeof(msg), "unsupported [Lifecycle] directive '%s'", key);
         diag_set(diag, line, msg);
     }
     return NX_ERR_PARSE;

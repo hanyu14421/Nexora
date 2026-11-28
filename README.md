@@ -19,7 +19,7 @@
 |---|---|
 | 环境检测 | Host / Container / Unknown 分类，以及容器、namespace、cgroup、发行版、架构、libc、内核和 init 等信息采集 |
 | 核心环境 API | 自包含环境快照、provider 适配、运行模式与能力策略 |
-| Service Manager | Dinit 式当前/目标状态、进程监督、依赖关系与并行启动 |
+| Service Manager | Dinit 式当前/目标状态、原生 process/scripted/internal/group、进程监督、依赖关系与并行启动 |
 | Unit 配置 | systemd Unit 风格配置子集；不支持的指令应明确报错 |
 | 配置检查 | `nx verify` 只读检查语法与语义（依赖目标、顺序环、Socket/Timer 引用）、批量汇总、稳定退出码；详情见 [配置检查](docs/verify.md) |
 | Socket Activation | TCP/UDP、Unix socket、多个 socket 关联服务、连接 handler 和 fd handoff 子集 |

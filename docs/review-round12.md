@@ -72,3 +72,19 @@ Dinit 参考模型。五值状态集合不变。
   `Type=notify` 等就绪类型不在本轮范围。
 - shutdown 的安全上限是 8 MiB/输出；持续产生输出的后代会在上限后收到明确的
   `service-output-truncated` 记录，而不是无限阻塞关机。
+
+## 6. Nexora 原生生命周期声明
+
+新增 `[Lifecycle]` section，不把 systemd `Type=` 继续扩张成兼容层：
+
+- `Kind=process`：一个受监督长驻进程，`Ready=exec`。
+- `Kind=scripted`：ExecStart 是启动事务，退出 0 后 ready，之后无进程但保持 active；停止执行可选 ExecStop。
+- `Kind=internal`：无进程锚点，立即 ready。
+- `Kind=group`：无进程聚合单元，启动依赖闭包并保持 active。
+- `Ready=exec|exit|immediate` 必须与 Kind 一致，否则解析失败。
+- `internal/group` 拒绝任何 `Exec*`、`Restart=`、`RunInCgroup=`；非 process 拒绝 Restart/RunInCgroup；`@` 实例模板必须是 process。
+- `Type=simple` 只保留为 `Kind=process` 的历史等价写法，不能与 Kind 同时出现。
+- `nx status/list` 增加 `kind=`、`ready=` 输出。
+
+新增 `test_lifecycle_kinds`：scripted 成功/失败、internal、group 聚合与释放、process 对 scripted 的就绪顺序。
+`test_unit_config` 增加 Kind/Ready 组合、冲突和非法指令解析测试。

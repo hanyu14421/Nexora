@@ -206,7 +206,8 @@ static nx_error stop_one(nx_manager *mgr, nx_service *svc)
     }
     deadline = nx_mgr_now_ms() + (uint64_t)svc->unit.timeout_stop_sec * 1000u;
     svc->stop_deadline_ms = deadline;
-    if (svc->unit.has_exec_stop && svc->has_proc &&
+    if (svc->unit.has_exec_stop &&
+        (svc->has_proc || svc->unit.kind == NX_UNIT_KIND_SCRIPTED) &&
         (!svc->exec_stop_ran || svc->exec_stop_active)) {
         nx_error exec_err = run_exec_stop(svc, deadline);
         if (exec_err != NX_OK) {

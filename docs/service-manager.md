@@ -15,7 +15,9 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 
 ## 2. 配置子集
 
-支持 `[Unit]` 与 `[Service]` 两个 section。**未支持的一律解析失败**，不会静默忽略。
+支持 `[Unit]`、`[Service]` 与 `[Lifecycle]` 三个 section。**未支持的一律解析失败**，不会静默忽略。
+
+`[Lifecycle]` 是 Nexora 自己的生命周期语义，不是 systemd `Type=` 的别名；`Type=simple` 只作为历史写法保留为 `Kind=process` 的等价形式。
 
 | Section | 指令 | 说明 |
 | --- | --- | --- |
@@ -24,7 +26,12 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 | | `Wants` | 弱依赖，缺失忽略，失败不传播 |
 | | `After` / `Before` | 仅排序，不隐含启动或失败传播 |
 | | `Conflicts` | 同一启动计划内互斥；冲突服务必须先停止并释放全部资源，否则整个启动计划失败 |
-| `[Service]` | `Type=simple` | 唯一支持的类型；其它类型明确拒绝 |
+| `[Lifecycle]` | `Kind=process` | 一个受监督的长驻进程；exec 握手成功即 ready |
+| | `Kind=scripted` | ExecStart 是有限启动事务；退出 0 即 ready，之后无进程但保持 active，停止时执行 ExecStop（可选） |
+| | `Kind=internal` | 无进程；start 立即 ready，active 到 stop；不接受 ExecStart/ExecStop/ExecReload |
+| | `Kind=group` | 无进程的聚合单元；启动其依赖闭包，自身 active 到 stop；停止后按 owner 规则释放依赖 |
+| | `Ready=exec\|exit\|immediate` | 可选；必须与 Kind 匹配，错误组合直接解析失败 |
+| `[Service]` | `Type=simple` | 历史等价写法，等价于 `Kind=process`；不能与 `[Lifecycle] Kind=` 同时出现 |
 | | `ExecStart` | 必填，仅一条；经 `/bin/sh -c` 执行 |
 | | `ExecStop` | 可选，停止前执行；与默认信号共享 `TimeoutStopSec` 预算 |
 | | `ExecReload` | 可选，由 manager 异步监督；不改变生命周期状态，仅进入 `reloading` 相位 |
@@ -43,13 +50,19 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 - 只识别整行注释（`#`、`;`），不支持行内注释；不支持反斜杠续行。
 - 命令原样交给 `/bin/sh -c`，因此 shell 的引号、管道、分号可用；不支持 systemd 的多 `ExecStart` 与 `;` 命令列表语义。
 - 每个依赖列表最多 8 项，重复项报错；同名 Unit 文件报错。
-- 文件必须是 `*.service`，名字限定为字母、数字、`_ - . @`。
+- 文件必须是 `*.service`，名字限定为字母、数字、`_ - . @`；`Kind=group` 目前也放在 `*.service` 文件中，作为聚合单元。
+- `Kind=scripted/internal/group` 不允许 `Restart=` 或 `RunInCgroup=`；`internal/group` 不允许任何 `Exec*`。
+- `Accept=yes` 的 `@` 模板必须是 `Kind=process`，否则解析失败。
 
-### Type=simple 的启动语义
+### 生命周期 Kind 与就绪语义
 
-`nx_proc_spawn` 使用 CLOEXEC 管道确认 `exec` 成功：子进程 exec 失败会把 `errno` 写回管道，父进程据此判定启动失败；`TimeoutStartSec` 约束这段握手。
+`Kind=process` 使用 `nx_proc_spawn` 的 CLOEXEC 管道确认 `exec` 成功：子进程 exec 失败会把 `errno` 写回管道，父进程据此判定启动失败；`TimeoutStartSec` 约束这段握手。这只证明“进程已成功 exec”，不证明应用已经可服务。它没有外部就绪协议，因此 exec 成功即进入 `running`。
 
-这只证明“进程已成功 exec”，**不证明应用已经可服务**。Type=simple 没有就绪协议（没有 `sd_notify`、没有 socket 激活），因此启动完成即进入 `running`；依赖顺序也只保证启动动作的先后，不保证后者开始监听。
+`Kind=scripted` 的 `ExecStart` 是一个**启动事务**：manager 在 `STARTING` 中等待命令退出，退出 0 后进入 `RUNNING` 且不再持有进程。启动事务期间 `STARTING` 和 `nx_lifecycle_target` 是真实可查询的；失败或 `TimeoutStartSec` 到期会 SIGKILL 进程组并进入 `FAILED`。启动事务当前是单线程 manager 内的有界同步等待，因此等待期间不会处理其它服务的 stop；这是当前实现的明确边界，不是 systemd job queue。
+
+`Kind=internal` / `Kind=group` 不运行命令，`STARTING -> RUNNING` 在同一个调用内完成；`group` 的依赖闭包由统一依赖计划启动，停止 group 后依赖按“仍有显式 lease / 实例租约 / 活跃 Requires”规则决定是否保留。
+
+`Ready=` 只接受与 Kind 一致的组合：`process -> exec`、`scripted -> exit`、`internal/group -> immediate`。不接受 `notify`、`dbus`、`forking` 等外部/派生就绪协议；未实现的语义不会伪装成支持。
 
 ### 执行上下文
 
@@ -814,8 +827,8 @@ IPC 读写/事件下推 → 日志 drain → 有界睡眠。Socket 和 Timer 最
 
 | Unit 类型 | 支持级别 | 实际支持 |
 | --- | --- | --- |
-| Service | SUPPORTED | `Type=simple`、ExecStart/Stop/Reload、Restart、超时、RunInCgroup、启动限额、Environment/WorkingDirectory/Umask |
-| Service | UNSUPPORTED | `Type=notify/forking/oneshot/exec/dbus`、`PIDFile`、`RemainAfterExit` |
+| Service | SUPPORTED | `[Lifecycle] Kind=process/scripted/internal/group`、Ready 匹配校验、ExecStart/Stop/Reload、Restart、超时、RunInCgroup、启动限额、Environment/WorkingDirectory/Umask |
+| Service | UNSUPPORTED | `Type=notify/forking/oneshot/exec/dbus`、`PIDFile`、`RemainAfterExit`、外部 readiness 协议 |
 | Socket | SUPPORTED | Stream/Datagram、TCP IPv4/IPv6、Unix、多 socket 共享 service、Accept=no/yes、systemd/s6 fd 布局、FdHolder |
 | Socket | UNSUPPORTED | `SocketUser/SocketGroup`、`MaxConnectionsPerSource`、SELinux 标签、原生大 dump |
 | Timer | SUPPORTED | monotonic/realtime 子集、OnBoot/Startup/Active/UnitActive/UnitInactive、Calendar 子集、Persistent、Accuracy、RandomizedDelay、时钟/时区变化 |

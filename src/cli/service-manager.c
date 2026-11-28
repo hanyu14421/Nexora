@@ -68,9 +68,10 @@ static void print_service(const nx_service *svc)
     if (sources[0] == '\0') {
         (void)snprintf(sources, sizeof(sources), "none");
     }
-    (void)printf("%-16s %-8s target=%-8s phase=%-12s pid=%-7ld restarts=%u "
-                 "last_exit=%d active=%s reason=%s\n",
+    (void)printf("%-16s %-8s kind=%-8s ready=%-9s target=%-8s phase=%-12s pid=%-7ld "
+                 "restarts=%u last_exit=%d active=%s reason=%s\n",
                  svc->unit.name, nx_service_state_name(nx_lifecycle_state(&svc->life)),
+                 nx_unit_kind_name(svc->unit.kind), nx_unit_ready_name(svc->unit.ready),
                  nx_service_target_name(nx_lifecycle_target(&svc->life)),
                  nx_service_phase_name(nx_service_phase_of(svc)),
                  svc->has_proc ? (long)svc->proc.pid : -1L, svc->restart_count,

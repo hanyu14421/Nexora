@@ -248,6 +248,20 @@ void nx_mgr_handle_exit(nx_manager *mgr, nx_service *svc)
     svc->group_kill_sent = false;
     svc->last_exit_code = svc->proc.signaled ? -1 : svc->proc.code;
     svc->last_signal = svc->proc.signaled ? svc->proc.signal : 0;
+    if (svc->unit.kind == NX_UNIT_KIND_SCRIPTED &&
+        nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
+        if (!svc->proc.signaled && svc->proc.code == 0) {
+            (void)nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "startup command completed");
+        } else {
+            (void)snprintf(why, sizeof(why), "startup command %s",
+                           svc->proc.signaled ? "was killed" : "exited nonzero");
+            if (!nx_mgr_set_state(svc, NX_SERVICE_FAILED, why)) {
+                nx_mgr_set_reason(svc, why);
+            }
+            nx_mgr_propagate_failure(mgr, svc);
+        }
+        return;
+    }
     if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING) {
         if (svc->fail_after_stop) {
             (void)nx_mgr_set_state(svc, NX_SERVICE_FAILED, "required service failed");

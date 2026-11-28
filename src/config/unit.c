@@ -12,7 +12,7 @@
 
 #define NX_UNIT_TEXT_MAX 32768
 
-typedef enum { SECTION_NONE = 0, SECTION_UNIT, SECTION_SERVICE } section_kind;
+typedef enum { SECTION_NONE = 0, SECTION_UNIT, SECTION_SERVICE, SECTION_LIFECYCLE } section_kind;
 
 #include "unit-internal.h"
 
@@ -42,12 +42,44 @@ void nx_unit_init(nx_unit *unit)
         return;
     }
     memset(unit, 0, sizeof(*unit));
+    unit->kind = NX_UNIT_KIND_PROCESS;
+    unit->ready = NX_UNIT_READY_EXEC;
     unit->restart = NX_RESTART_NO;
     unit->restart_sec = 1;
     unit->timeout_start_sec = 10;
     unit->timeout_stop_sec = 5;
     unit->start_limit_burst = 5;
     unit->start_limit_interval_sec = 10;
+}
+
+const char *nx_unit_kind_name(nx_unit_kind kind)
+{
+    switch (kind) {
+    case NX_UNIT_KIND_PROCESS:
+        return "process";
+    case NX_UNIT_KIND_SCRIPTED:
+        return "scripted";
+    case NX_UNIT_KIND_INTERNAL:
+        return "internal";
+    case NX_UNIT_KIND_GROUP:
+        return "group";
+    default:
+        return "unknown";
+    }
+}
+
+const char *nx_unit_ready_name(nx_unit_ready ready)
+{
+    switch (ready) {
+    case NX_UNIT_READY_EXEC:
+        return "exec";
+    case NX_UNIT_READY_EXIT:
+        return "exit";
+    case NX_UNIT_READY_IMMEDIATE:
+        return "immediate";
+    default:
+        return "unknown";
+    }
 }
 
 const char *nx_restart_policy_name(nx_restart_policy policy)
@@ -204,8 +236,11 @@ static nx_error parse_text(char *text, const char *source, nx_unit *unit, nx_uni
                 section = SECTION_UNIT;
             } else if (strcmp(s + 1, "Service") == 0) {
                 section = SECTION_SERVICE;
+            } else if (strcmp(s + 1, "Lifecycle") == 0) {
+                section = SECTION_LIFECYCLE;
             } else {
-                diag_set(diag, lineno, "unsupported section (supported: [Unit], [Service])");
+                diag_set(diag, lineno,
+                         "unsupported section (supported: [Unit], [Service], [Lifecycle])");
                 return NX_ERR_PARSE;
             }
             continue;
@@ -230,13 +265,50 @@ static nx_error parse_text(char *text, const char *source, nx_unit *unit, nx_uni
             if (nx_unit_handle_service_key(key, value, lineno, unit, &seen, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
+        } else if (section == SECTION_LIFECYCLE) {
+            if (nx_unit_handle_lifecycle_key(key, value, lineno, unit, &seen, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
         } else {
             diag_set(diag, lineno, "directive outside a section");
             return NX_ERR_PARSE;
         }
     }
-    if (unit->exec_start[0] == '\0') {
+    if (unit->kind == NX_UNIT_KIND_INTERNAL || unit->kind == NX_UNIT_KIND_GROUP) {
+        if (unit->exec_start[0] != '\0' || unit->has_exec_stop || unit->has_exec_reload) {
+            diag_set(diag, 0, "internal/group units cannot declare ExecStart/ExecStop/ExecReload");
+            return NX_ERR_PARSE;
+        }
+        if (unit->restart != NX_RESTART_NO) {
+            diag_set(diag, 0, "internal/group units cannot use Restart=");
+            return NX_ERR_PARSE;
+        }
+    } else if (unit->exec_start[0] == '\0') {
         diag_set(diag, 0, "missing required ExecStart");
+        return NX_ERR_PARSE;
+    }
+    if (unit->kind != NX_UNIT_KIND_PROCESS) {
+        if (unit->run_in_cgroup[0] != '\0') {
+            diag_set(diag, 0, "RunInCgroup is only valid for Kind=process");
+            return NX_ERR_PARSE;
+        }
+        if (unit->restart != NX_RESTART_NO) {
+            diag_set(diag, 0, "Restart= is only valid for Kind=process");
+            return NX_ERR_PARSE;
+        }
+    }
+    if ((unit->ready == NX_UNIT_READY_EXEC) != (unit->kind == NX_UNIT_KIND_PROCESS) ||
+        (unit->ready == NX_UNIT_READY_EXIT) != (unit->kind == NX_UNIT_KIND_SCRIPTED) ||
+        (unit->ready == NX_UNIT_READY_IMMEDIATE) !=
+            (unit->kind == NX_UNIT_KIND_INTERNAL || unit->kind == NX_UNIT_KIND_GROUP)) {
+        char msg[160];
+        (void)snprintf(msg, sizeof(msg), "Ready=%s is not valid for Kind=%s",
+                       nx_unit_ready_name(unit->ready), nx_unit_kind_name(unit->kind));
+        diag_set(diag, 0, msg);
+        return NX_ERR_PARSE;
+    }
+    if (strchr(unit->name, '@') != NULL && unit->kind != NX_UNIT_KIND_PROCESS) {
+        diag_set(diag, 0, "Accept=yes handler templates must use Kind=process");
         return NX_ERR_PARSE;
     }
     (void)source;

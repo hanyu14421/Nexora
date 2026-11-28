@@ -149,7 +149,9 @@ static void check_service(nx_check_report *report, const char *file, const nx_un
         check_dep_list(report, file, unit->name, "Conflicts", &unit->conflicts[0][0],
                        unit->conflicts_count);
     }
-    check_exec_program(report, file, unit->name, "ExecStart", unit->exec_start);
+    if (unit->kind == NX_UNIT_KIND_PROCESS || unit->kind == NX_UNIT_KIND_SCRIPTED) {
+        check_exec_program(report, file, unit->name, "ExecStart", unit->exec_start);
+    }
     if (unit->has_exec_stop) {
         check_exec_program(report, file, unit->name, "ExecStop", unit->exec_stop);
     }

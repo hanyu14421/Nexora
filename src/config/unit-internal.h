@@ -8,6 +8,8 @@
 typedef struct {
     bool description;
     bool type;
+    bool kind;
+    bool ready;
     bool exec_start;
     bool exec_stop;
     bool exec_reload;
@@ -24,5 +26,7 @@ typedef struct {
 
 nx_error nx_unit_handle_service_key(const char *key, const char *value, int line, nx_unit *unit,
                                     seen_flags *seen, nx_unit_diag *diag);
+nx_error nx_unit_handle_lifecycle_key(const char *key, const char *value, int line, nx_unit *unit,
+                                      seen_flags *seen, nx_unit_diag *diag);
 
 #endif

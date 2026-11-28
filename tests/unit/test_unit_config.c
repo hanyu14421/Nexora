@@ -180,7 +180,7 @@ static void nx_test_unsupported_types_and_syntax(void)
 
     NX_CHECK(!parse_text_as("forking", "[Service]\nType=forking\nExecStart=/bin/true\n", &unit,
                             &diag));
-    NX_CHECK(strstr(nx_unit_diag_message(&diag), "only Type=simple") != NULL);
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "Kind=process") != NULL);
 
     NX_CHECK(!parse_text_as("badcmd", "[Service]\nExecStart=\n", &unit, &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "empty command") != NULL);
@@ -188,6 +188,40 @@ static void nx_test_unsupported_types_and_syntax(void)
     NX_CHECK(!parse_text_as("install", "[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n",
                             &unit, &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "unsupported section") != NULL);
+}
+
+static void nx_test_lifecycle_section(void)
+{
+    nx_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_text_as("scripted",
+                           "[Lifecycle]\nKind=scripted\n[Service]\nExecStart=/bin/true\n",
+                           &unit, &diag));
+    NX_CHECK_INT(unit.kind, NX_UNIT_KIND_SCRIPTED);
+    NX_CHECK_INT(unit.ready, NX_UNIT_READY_EXIT);
+
+    NX_CHECK(parse_text_as("internal", "[Lifecycle]\nKind=internal\n", &unit, &diag));
+    NX_CHECK_INT(unit.kind, NX_UNIT_KIND_INTERNAL);
+    NX_CHECK_INT(unit.ready, NX_UNIT_READY_IMMEDIATE);
+
+    NX_CHECK(!parse_text_as("badready",
+                            "[Lifecycle]\nKind=process\nReady=exit\n[Service]\n"
+                            "ExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "not valid for Kind") != NULL);
+
+    NX_CHECK(!parse_text_as("badkind", "[Lifecycle]\nKind=daemon\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "Kind= must be") != NULL);
+
+    NX_CHECK(!parse_text_as("kindtype",
+                            "[Lifecycle]\nKind=scripted\n[Service]\nType=simple\n"
+                            "ExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "conflicts with") != NULL);
+
+    NX_CHECK(!parse_text_as("internalexec",
+                            "[Lifecycle]\nKind=internal\n[Service]\nExecStart=/bin/true\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "cannot declare ExecStart") != NULL);
 }
 
 static void nx_test_load_dir_reports_filename(void)
@@ -216,6 +250,7 @@ int main(void)
     NX_RUN(nx_test_duplicate_and_missing_keys);
     NX_RUN(nx_test_run_in_cgroup_paths_are_validated);
     NX_RUN(nx_test_unsupported_types_and_syntax);
+    NX_RUN(nx_test_lifecycle_section);
     NX_RUN(nx_test_load_dir_reports_filename);
     NX_TEST_END();
 }

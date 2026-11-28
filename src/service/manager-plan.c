@@ -5,7 +5,52 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+
+/* A scripted start command is a readiness transaction, not a daemon. Wait
+ * for its exit inside the start request so dependents never start against
+ * a merely STARTING script. STOPPING remains observable, but a stop cannot
+ * interleave with this bounded transaction because the manager is single-
+ * threaded; the target queue still records an opposite request for later. */
+static nx_error wait_scripted_start(nx_manager *mgr, nx_service *svc)
+{
+    uint64_t deadline = nx_mgr_now_ms() + (uint64_t)svc->unit.timeout_start_sec * 1000u;
+
+    while (nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING && svc->has_proc) {
+        struct timespec pause = {0, 5 * 1000 * 1000};
+        uint64_t now = nx_mgr_now_ms();
+
+        if (nx_proc_poll(&svc->proc) || svc->proc.exited) {
+            uint64_t kill_deadline = now + 2000u;
+            while (nx_proc_group_alive(&svc->proc) && nx_mgr_now_ms() < kill_deadline) {
+                (void)nx_mgr_kill_process_group(&svc->proc);
+                (void)nanosleep(&pause, NULL);
+            }
+            nx_mgr_handle_exit(mgr, svc);
+            break;
+        }
+        if (now >= deadline) {
+            (void)nx_mgr_kill_process_group(&svc->proc);
+            while (nx_proc_group_alive(&svc->proc) && nx_mgr_now_ms() < now + 2000u) {
+                (void)nanosleep(&pause, NULL);
+            }
+            nx_mgr_handle_exit(mgr, svc);
+            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                           "startup command of '%s' timed out", svc->unit.name);
+            return NX_ERR_TIMEOUT;
+        }
+        (void)nanosleep(&pause, NULL);
+    }
+    if (nx_lifecycle_state(&svc->life) != NX_SERVICE_RUNNING) {
+        if (mgr->last_error[0] == '\0') {
+            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                           "startup command of '%s' failed", svc->unit.name);
+        }
+        return NX_ERR_IO;
+    }
+    return NX_OK;
+}
 
 nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
 {
@@ -55,6 +100,15 @@ nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
     svc->stop_timeout_hit = false;
     svc->fail_after_stop = false;
     svc->group_kill_sent = false;
+    if (svc->unit.kind == NX_UNIT_KIND_INTERNAL || svc->unit.kind == NX_UNIT_KIND_GROUP) {
+        nx_mgr_clear_activation(svc);
+        (void)nx_output_drain(mgr, &svc->output, "service", svc->unit.name, 0);
+        nx_output_close(&svc->output);
+        (void)nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "ready (no process)");
+        svc->last_exit_code = -1;
+        svc->last_signal = 0;
+        return NX_OK;
+    }
     {
         nx_fd_plan plan = nx_fd_plan_from_packet(&svc->activation);
         nx_proc_spawn_options options;
@@ -93,9 +147,13 @@ nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
     svc->has_proc = true;
     svc->exec_stop_ran = false;
     svc->exec_stop_active = false;
-    (void)nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "running");
     svc->last_exit_code = -1;
     svc->last_signal = 0;
+    if (svc->unit.kind == NX_UNIT_KIND_SCRIPTED) {
+        nx_mgr_set_reason(svc, "waiting for startup command to exit");
+        return wait_scripted_start(mgr, svc);
+    }
+    (void)nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "running");
     return NX_OK;
 }
 
@@ -192,7 +250,10 @@ nx_error nx_mgr_run_plan(nx_manager *mgr, const nx_start_plan *plan, size_t serv
     }
     if (target != NULL) {
         nx_service *svc = nx_mgr_find_service(mgr, target);
-        if (svc == NULL || (require_target && nx_lifecycle_state(&svc->life) != NX_SERVICE_RUNNING)) {
+        if (svc == NULL ||
+            (require_target && nx_lifecycle_state(&svc->life) != NX_SERVICE_RUNNING &&
+             !(svc->unit.kind == NX_UNIT_KIND_SCRIPTED &&
+               nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING))) {
             (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "unit '%s' is not running",
                            target);
             return NX_ERR_IO;

@@ -39,6 +39,22 @@ typedef enum {
     NX_RESTART_ALWAYS
 } nx_restart_policy;
 
+/* Nexora-native lifecycle semantics, declared in [Lifecycle]. This is not a
+ * systemd Type= alias: the kind fixes both readiness and what the manager
+ * owns after the start transition completes. */
+typedef enum {
+    NX_UNIT_KIND_PROCESS = 0,  /* one supervised long-lived process */
+    NX_UNIT_KIND_SCRIPTED,     /* start command exits 0; unit remains active */
+    NX_UNIT_KIND_INTERNAL,     /* no process; active until stopped */
+    NX_UNIT_KIND_GROUP         /* no process; active aggregate of dependencies */
+} nx_unit_kind;
+
+typedef enum {
+    NX_UNIT_READY_EXEC = 0,    /* ready when exec handshake succeeds */
+    NX_UNIT_READY_EXIT,        /* ready when the start command exits 0 */
+    NX_UNIT_READY_IMMEDIATE    /* ready without running a command */
+} nx_unit_ready;
+
 typedef struct {
     char name[NX_UNIT_NAME_MAX];
     char description[NX_UNIT_DESC_MAX];
@@ -60,6 +76,9 @@ typedef struct {
     unsigned umask;
     bool has_exec_stop;
     bool has_exec_reload;
+
+    nx_unit_kind kind;
+    nx_unit_ready ready;
 
     nx_restart_policy restart;
     unsigned restart_sec;
@@ -88,6 +107,8 @@ typedef struct {
 
 void nx_unit_init(nx_unit *unit);
 const char *nx_restart_policy_name(nx_restart_policy policy);
+const char *nx_unit_kind_name(nx_unit_kind kind);
+const char *nx_unit_ready_name(nx_unit_ready ready);
 
 /* Parse one unit file. Name defaults to the file stem; [Unit] Description is
  * optional. Diagnostics carry the failing line. */
