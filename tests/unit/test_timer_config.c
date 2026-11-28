@@ -412,6 +412,29 @@ static void nx_test_timezone_dst_and_identity(void)
     tzset();
 }
 
+static void nx_test_shared_syntax_and_link(void)
+{
+    nx_timer_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_timer_text("bom",
+                              "\xEF\xBB\xBF[Timer]\r\nOnBootSec=5\r\n"
+                              "Unit=backup.service\r\n", &unit, &diag));
+    NX_CHECK_STR(unit.service, "backup");
+
+    NX_CHECK(!parse_timer_text("badkey", "[Timer]\nOnBootSec=5\nBad Key=1\n",
+                               &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "invalid directive name") != NULL);
+    NX_CHECK_INT(diag.line, 3);
+
+    NX_CHECK(!parse_timer_text("socklink", "[Timer]\nOnBootSec=5\nUnit=mail.socket\n",
+                               &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "must name a .service unit") != NULL);
+
+    NX_CHECK(!parse_timer_text("outsection", "OnBootSec=5\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "outside a section") != NULL);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -424,5 +447,6 @@ int main(void)
     NX_RUN(nx_test_load_dir);
     NX_RUN(nx_test_calendar_midnight_anchor);
     NX_RUN(nx_test_timezone_dst_and_identity);
+    NX_RUN(nx_test_shared_syntax_and_link);
     NX_TEST_END();
 }

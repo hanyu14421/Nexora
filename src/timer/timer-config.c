@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/timer/timer.h"
+#include "nexora/config/unit_syntax.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -36,34 +37,25 @@ static void diag_set(nx_unit_diag *diag, int line, const char *message)
     (void)snprintf(diag->message, sizeof(diag->message), "%.255s", message);
 }
 
-static char *trim(char *s)
+static bool normalize_service_ref(const char *in, char *out, size_t cap)
 {
-    char *end;
+    size_t n = strlen(in);
+    size_t cut = 0;
 
-    while (*s != '\0' && isspace((unsigned char)*s)) {
-        s++;
-    }
-    end = s + strlen(s);
-    while (end > s && isspace((unsigned char)end[-1])) {
-        end--;
-    }
-    *end = '\0';
-    return s;
-}
-
-static bool valid_name(const char *s)
-{
-    const char *p;
-
-    if (s == NULL || s[0] == '\0' || s[0] == '.') {
+    if (n > 8 && strcmp(in + n - 8, ".service") == 0) {
+        cut = 8;
+    } else if (n > 7 && strcmp(in + n - 7, ".socket") == 0) {
+        return false;
+    } else if (n > 6 && strcmp(in + n - 6, ".timer") == 0) {
         return false;
     }
-    for (p = s; *p != '\0'; p++) {
-        if (!isalnum((unsigned char)*p) && *p != '_' && *p != '-' && *p != '.') {
-            return false;
-        }
+    n -= cut;
+    if (n == 0 || n >= cap) {
+        return false;
     }
-    return true;
+    memcpy(out, in, n);
+    out[n] = '\0';
+    return nx_unit_stem_valid(out);
 }
 
 static bool parse_duration(const char *s, uint64_t *out)
@@ -143,9 +135,9 @@ static bool add_trigger(nx_timer_unit *unit, nx_timer_trigger_kind kind, uint64_
 static nx_error parse_text(char *text, const char *source, nx_timer_unit *unit,
                            nx_unit_diag *diag)
 {
-    char *save = NULL;
-    char *line;
-    int lineno = 0;
+    nx_syntax_reader reader;
+    nx_syntax_entry entry;
+    bool has_entry = false;
     timer_section section = TIMER_SECTION_NONE;
     timer_seen seen;
     nx_unit_diag cal_diag;
@@ -158,30 +150,16 @@ static nx_error parse_text(char *text, const char *source, nx_timer_unit *unit,
 
     (void)source;
     memset(&seen, 0, sizeof(seen));
-    for (line = strtok_r(text, "\n", &save); line != NULL; line = strtok_r(NULL, "\n", &save)) {
-        char *s;
-        char *eq;
-        char *key;
-        char *value;
+    nx_syntax_reader_init(&reader, text, strlen(text));
+    while (nx_syntax_next(&reader, &entry, &has_entry, diag) == NX_OK && has_entry) {
+        char *key = entry.key;
+        char *value = entry.value;
+        int lineno = entry.line;
 
-        lineno++;
-        if (strchr(line, '\r') != NULL) {
-            *strchr(line, '\r') = '\0';
-        }
-        s = trim(line);
-        if (s[0] == '\0' || s[0] == '#' || s[0] == ';') {
-            continue;
-        }
-        if (s[0] == '[') {
-            size_t n = strlen(s);
-            if (n < 3 || s[n - 1] != ']') {
-                diag_set(diag, lineno, "malformed section header");
-                return NX_ERR_PARSE;
-            }
-            s[n - 1] = '\0';
-            if (strcmp(s + 1, "Timer") == 0) {
+        if (entry.kind == NX_SYNTAX_SECTION) {
+            if (strcmp(entry.section, "Timer") == 0) {
                 section = TIMER_SECTION_TIMER;
-            } else if (strcmp(s + 1, "Unit") == 0) {
+            } else if (strcmp(entry.section, "Unit") == 0) {
                 section = TIMER_SECTION_UNIT;
             } else {
                 diag_set(diag, lineno, "unsupported section (supported: [Unit], [Timer])");
@@ -189,14 +167,6 @@ static nx_error parse_text(char *text, const char *source, nx_timer_unit *unit,
             }
             continue;
         }
-        eq = strchr(s, '=');
-        if (eq == NULL) {
-            diag_set(diag, lineno, "expected Key=Value");
-            return NX_ERR_PARSE;
-        }
-        *eq = '\0';
-        key = trim(s);
-        value = trim(eq + 1);
         if (section == TIMER_SECTION_UNIT) {
             if (strcmp(key, "Description") == 0) {
                 if (seen.description || value[0] == '\0' ||
@@ -373,15 +343,10 @@ static nx_error parse_text(char *text, const char *source, nx_timer_unit *unit,
         }
         if (strcmp(key, "Unit") == 0) {
             char tmp[NX_TIMER_NAME_MAX];
-            size_t n;
-            if (seen.service || !valid_name(value) || strlen(value) >= sizeof(tmp)) {
-                diag_set(diag, lineno, "invalid or duplicate Unit");
+            if (seen.service ||
+                !normalize_service_ref(value, tmp, sizeof(tmp))) {
+                diag_set(diag, lineno, "invalid or duplicate Unit (must name a .service unit)");
                 return NX_ERR_PARSE;
-            }
-            (void)snprintf(tmp, sizeof(tmp), "%s", value);
-            n = strlen(tmp);
-            if (n > 8 && strcmp(tmp + n - 8, ".service") == 0) {
-                tmp[n - 8] = '\0';
             }
             (void)snprintf(unit->service, sizeof(unit->service), "%s", tmp);
             seen.service = true;
@@ -393,6 +358,9 @@ static nx_error parse_text(char *text, const char *source, nx_timer_unit *unit,
             diag_set(diag, lineno, msg);
             return NX_ERR_PARSE;
         }
+    }
+    if (diag != NULL && diag->message[0] != '\0') {
+        return NX_ERR_PARSE;
     }
     if (unit->trigger_count == 0) {
         diag_set(diag, 0, "missing OnBootSec/OnStartupSec/OnActiveSec/OnUnitActiveSec/"
@@ -450,7 +418,7 @@ nx_error nx_timer_unit_parse_file(const char *path, nx_timer_unit *unit, nx_unit
         return NX_ERR_INVALID_ARGUMENT;
     }
     name_from_path(path, name, sizeof(name));
-    if (!valid_name(name)) {
+    if (!nx_unit_stem_valid(name)) {
         diag_set(diag, 0, "invalid timer file name");
         return NX_ERR_PARSE;
     }

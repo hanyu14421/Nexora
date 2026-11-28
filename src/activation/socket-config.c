@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/activation/socket.h"
+#include "nexora/config/unit_syntax.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -43,34 +44,32 @@ static void diag_set(nx_unit_diag *diag, int line, const char *message)
     (void)snprintf(diag->message, sizeof(diag->message), "%.255s", message);
 }
 
-static char *trim(char *s)
-{
-    char *end;
-
-    while (*s != '\0' && isspace((unsigned char)*s)) {
-        s++;
-    }
-    end = s + strlen(s);
-    while (end > s && isspace((unsigned char)end[-1])) {
-        end--;
-    }
-    *end = '\0';
-    return s;
-}
-
 static bool valid_name(const char *s)
 {
-    const char *p;
+    return nx_unit_stem_valid(s);
+}
 
-    if (s == NULL || s[0] == '\0' || s[0] == '.') {
+/* Service= names a .service unit. Drop the optional suffix here so the
+ * activation packet and runtime lookup use one canonical stem. */
+static bool normalize_service_ref(const char *in, char *out, size_t cap)
+{
+    size_t n = strlen(in);
+    size_t cut = 0;
+
+    if (n > 8 && strcmp(in + n - 8, ".service") == 0) {
+        cut = 8;
+    } else if (n > 7 && strcmp(in + n - 7, ".socket") == 0) {
+        return false;
+    } else if (n > 6 && strcmp(in + n - 6, ".timer") == 0) {
         return false;
     }
-    for (p = s; *p != '\0'; p++) {
-        if (!(isalnum((unsigned char)*p) || *p == '_' || *p == '-' || *p == '.' || *p == '@')) {
-            return false;
-        }
+    n -= cut;
+    if (n == 0 || n >= cap) {
+        return false;
     }
-    return true;
+    memcpy(out, in, n);
+    out[n] = '\0';
+    return nx_unit_stem_valid(out);
 }
 
 static bool parse_unsigned(const char *s, unsigned max, unsigned *out)
@@ -172,54 +171,33 @@ static size_t count_kind(const nx_socket_unit *unit, nx_socket_kind kind)
 static nx_error parse_text(char *text, const char *source, nx_socket_unit *unit,
                            nx_unit_diag *diag)
 {
-    char *save = NULL;
-    char *line;
-    int lineno = 0;
+    nx_syntax_reader reader;
+    nx_syntax_entry entry;
+    bool has_entry = false;
     section_kind section = SECTION_NONE;
     socket_seen seen;
     char fdholder_provider[NX_SOCKET_ADDR_MAX] = "";
     char fdholder_id[NX_SOCKET_NAME_MAX] = "";
 
     memset(&seen, 0, sizeof(seen));
-    for (line = strtok_r(text, "\n", &save); line != NULL; line = strtok_r(NULL, "\n", &save)) {
-        char *s;
-        char *eq;
-        char *key;
-        char *value;
+    nx_syntax_reader_init(&reader, text, strlen(text));
+    while (nx_syntax_next(&reader, &entry, &has_entry, diag) == NX_OK && has_entry) {
+        char *key = entry.key;
+        char *value = entry.value;
+        int lineno = entry.line;
 
-        lineno++;
-        if (strchr(line, '\r') != NULL) {
-            *strchr(line, '\r') = '\0';
-        }
-        s = trim(line);
-        if (s[0] == '\0' || s[0] == '#' || s[0] == ';') {
-            continue;
-        }
-        if (s[0] == '[') {
-            size_t n = strlen(s);
-            if (n < 3 || s[n - 1] != ']') {
-                diag_set(diag, lineno, "malformed section header");
-                return NX_ERR_PARSE;
-            }
-            s[n - 1] = '\0';
-            if (strcmp(s + 1, "Socket") == 0) {
+        if (entry.kind == NX_SYNTAX_SECTION) {
+            if (strcmp(entry.section, "Socket") == 0) {
                 section = SECTION_SOCKET;
-            } else if (strcmp(s + 1, "Unit") == 0) {
+            } else if (strcmp(entry.section, "Unit") == 0) {
                 section = SECTION_UNIT;
             } else {
-                diag_set(diag, lineno, "unsupported section (supported: [Unit], [Socket])");
+                diag_set(diag, lineno,
+                         "unsupported section (supported: [Unit], [Socket])");
                 return NX_ERR_PARSE;
             }
             continue;
         }
-        eq = strchr(s, '=');
-        if (eq == NULL) {
-            diag_set(diag, lineno, "expected Key=Value");
-            return NX_ERR_PARSE;
-        }
-        *eq = '\0';
-        key = trim(s);
-        value = trim(eq + 1);
         if (section == SECTION_UNIT) {
             if (strcmp(key, "Description") == 0) {
                 if (seen.description || value[0] == '\0' || strlen(value) >= sizeof(unit->description)) {
@@ -268,12 +246,14 @@ static nx_error parse_text(char *text, const char *source, nx_socket_unit *unit,
             unit->mode = v;
             unit->mode_set = true;
         } else if (strcmp(key, "Service") == 0) {
-            if (seen.service || !valid_name(value) || strlen(value) >= NX_UNIT_NAME_MAX) {
-                diag_set(diag, lineno, "invalid or duplicate Service");
+            char normalized[NX_UNIT_NAME_MAX];
+            if (seen.service ||
+                !normalize_service_ref(value, normalized, sizeof(normalized))) {
+                diag_set(diag, lineno, "invalid or duplicate Service (must name a .service unit)");
                 return NX_ERR_PARSE;
             }
             seen.service = true;
-            (void)snprintf(unit->service, sizeof(unit->service), "%s", value);
+            (void)snprintf(unit->service, sizeof(unit->service), "%s", normalized);
         } else if (strcmp(key, "FdHolder") == 0) {
             if (seen.fdholder || value[0] == '\0' || strlen(value) >= sizeof(fdholder_provider)) {
                 diag_set(diag, lineno, "invalid or duplicate FdHolder");
@@ -379,6 +359,9 @@ static nx_error parse_text(char *text, const char *source, nx_socket_unit *unit,
             return NX_ERR_PARSE;
         }
     }
+    if (diag != NULL && diag->message[0] != '\0') {
+        return NX_ERR_PARSE;
+    }
     if ((fdholder_provider[0] == '\0') != (fdholder_id[0] == '\0')) {
         diag_set(diag, 0, "FdHolder and FdHolderId must be set together");
         return NX_ERR_PARSE;
@@ -457,7 +440,7 @@ nx_error nx_socket_unit_parse_file(const char *path, nx_socket_unit *unit, nx_un
         return NX_ERR_INVALID_ARGUMENT;
     }
     name_from_path(path, name, sizeof(name));
-    if (!valid_name(name)) {
+    if (!nx_unit_stem_valid(name)) {
         diag_set(diag, 0, "invalid socket file name");
         return NX_ERR_PARSE;
     }

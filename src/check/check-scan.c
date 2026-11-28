@@ -218,6 +218,14 @@ static void check_dep_names(nx_check_catalog *catalog, size_t index, const char 
             continue; /* self reference reported per unit */
         }
         want = wanted_kind(names[i]);
+        if (entry->kind == NX_ENTRY_SERVICE && want != NX_ENTRY_SERVICE) {
+            (void)nx_check_add(report, NX_CHECK_ERROR, entry->file, 0, entry->name, "Unit",
+                               key,
+                               "service dependencies must name .service units; socket/timer "
+                               "units are linked from the socket/timer side",
+                               "用 Socket 的 Service= 或 Timer 的 Unit= 指向该服务");
+            continue;
+        }
         if (find_entry(catalog, dep, want) < 0) {
             long other = find_entry(catalog, dep, NX_ENTRY_NONE);
 

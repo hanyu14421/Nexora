@@ -118,3 +118,25 @@ Dinit 参考模型。五值状态集合不变。
 - 新增 `test_job_queue` 七场景 62 checks；`test_conflicts`、timer 运行时、lifecycle 测试全部回归。
   `test_instance_leases` 并行释放两场景增加确定性断言：失败目标必须停在 `STOPPING` 并最终被
   retry 回收，显式激活的 tail 保持 `RUNNING`。
+
+## 8. Unit 语法统一与跨类型引用
+
+Service、Socket、Timer 现在共用 `src/config/unit-syntax.c` 的词法层：BOM 只在文件头被接受，
+CRLF 归一，整行注释规则一致，section/key 名称、控制字符、行号与错误文案统一。三种解析器只保留
+各自的 section / key / value 语义，不再各写一套 `strtok` 循环。正式文法写入 `docs/unit-syntax.md`。
+
+跨类型引用按实际能力收敛：
+
+- Service 的 `Requires/Wants/After/Before/Conflicts` 只接受 Service；`db.service` 归一为 `db`，
+  `web.socket` / `job.timer` 直接解析失败。此前 `nx verify` 会接受目录里存在的 Socket/Timer
+  目标，但 Manager 的依赖图按精确名字找不到它们，形成“检查通过、运行时失败”的漂移。
+- Socket 的 `Service=web.service`、Timer 的 `Unit=backup.service` 同样归一为无后缀名字；
+  指向 `.socket` / `.timer` 的值被拒绝。跨类型方向固定为 Socket/Timer → Service，与统一运行时
+  的实际能力一致。
+- 文件 stem 规则统一为 `nx_unit_stem_valid()`：非空、不以 `.` 开头、`[A-Za-z0-9_.@-]`；
+  Service 以前接受 `.hidden.service`，现在与 Socket/Timer 一样拒绝。
+
+验证：`test_unit_config` 114 checks（新增 BOM/CRLF/bad key/control char/outside section/
+依赖后缀），`test_socket_config` 88 checks，`test_timer_config` 162 checks，
+`test_check_unit` 54 checks（新增 Service→Socket 依赖拒绝与 `.service` 后缀通过）。
+全量 74 项通过，1 项既有 skip；ASan/UBSan 跑三组解析测试通过；文件大小、核心边界通过。

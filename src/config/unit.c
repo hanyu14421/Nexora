@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/config/unit.h"
+#include "nexora/config/unit_syntax.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -96,33 +97,42 @@ const char *nx_restart_policy_name(nx_restart_policy policy)
     }
 }
 
-static char *trim(char *s)
-{
-    char *end;
-
-    while (*s != '\0' && isspace((unsigned char)*s)) {
-        s++;
-    }
-    end = s + strlen(s);
-    while (end > s && isspace((unsigned char)end[-1])) {
-        end--;
-    }
-    *end = '\0';
-    return s;
-}
-
 static bool valid_name(const char *s)
 {
-    const char *p;
+    return nx_unit_stem_valid(s);
+}
 
-    if (s == NULL || s[0] == '\0') {
+/* A service dependency must name a .service unit. An omitted suffix means
+ * .service (the systemd convention), and an explicit .service suffix is
+ * normalized away so the graph has one spelling. Socket and Timer units are
+ * not services: requiring one cannot start it through this manager and would
+ * make `nx verify` accept a configuration the runtime rejects. */
+static bool normalize_dependency(const char *token, char *out, size_t cap, int line,
+                                 nx_unit_diag *diag)
+{
+    size_t n = strlen(token);
+    size_t cut = 0;
+
+    if (n > 8 && strcmp(token + n - 8, ".service") == 0) {
+        cut = 8;
+    } else if (n > 7 && strcmp(token + n - 7, ".socket") == 0) {
+        diag_set(diag, line,
+                 "service dependencies cannot name socket units; link the socket to its "
+                 "service with Service=");
+        return false;
+    } else if (n > 6 && strcmp(token + n - 6, ".timer") == 0) {
+        diag_set(diag, line,
+                 "service dependencies cannot name timer units; link the timer to its "
+                 "service with Unit=");
         return false;
     }
-    for (p = s; *p != '\0'; p++) {
-        if (!(isalnum((unsigned char)*p) || *p == '_' || *p == '-' || *p == '.' || *p == '@')) {
-            return false;
-        }
+    n -= cut;
+    if (n >= cap || n == 0) {
+        diag_set(diag, line, "invalid unit name in dependency list");
+        return false;
     }
+    memcpy(out, token, n);
+    out[n] = '\0';
     return true;
 }
 
@@ -139,10 +149,11 @@ static nx_error append_dep(char (*list)[NX_UNIT_NAME_MAX], size_t *count, const 
     }
     (void)snprintf(work, sizeof(work), "%s", value);
     for (tok = strtok_r(work, " \t", &save); tok != NULL; tok = strtok_r(NULL, " \t", &save)) {
+        char normalized[NX_UNIT_NAME_MAX];
         size_t i;
 
-        if (!valid_name(tok)) {
-            diag_set(diag, line, "invalid unit name in dependency list");
+        if (!valid_name(tok) ||
+            !normalize_dependency(tok, normalized, sizeof(normalized), line, diag)) {
             return NX_ERR_PARSE;
         }
         if (*count >= NX_UNIT_DEPS_MAX) {
@@ -150,12 +161,12 @@ static nx_error append_dep(char (*list)[NX_UNIT_NAME_MAX], size_t *count, const 
             return NX_ERR_PARSE;
         }
         for (i = 0; i < *count; i++) {
-            if (strcmp(list[i], tok) == 0) {
+            if (strcmp(list[i], normalized) == 0) {
                 diag_set(diag, line, "duplicate dependency entry");
                 return NX_ERR_PARSE;
             }
         }
-        (void)snprintf(list[*count], NX_UNIT_NAME_MAX, "%s", tok);
+        (void)snprintf(list[*count], NX_UNIT_NAME_MAX, "%s", normalized);
         (*count)++;
     }
     (void)key;
@@ -203,76 +214,48 @@ static nx_error handle_unit_key(const char *key, const char *value, int line, nx
 
 static nx_error parse_text(char *text, const char *source, nx_unit *unit, nx_unit_diag *diag)
 {
-    char *save = NULL;
-    char *line;
-    int lineno = 0;
+    nx_syntax_reader reader;
+    nx_syntax_entry entry;
     section_kind section = SECTION_NONE;
     seen_flags seen;
+    bool has_entry = false;
 
+    (void)source;
     memset(&seen, 0, sizeof(seen));
-    for (line = strtok_r(text, "\n", &save); line != NULL; line = strtok_r(NULL, "\n", &save)) {
-        char *s;
-        char *eq;
-        char *value;
-        char *key;
-
-        lineno++;
-        if (strchr(line, '\r') != NULL) {
-            char *cr = strchr(line, '\r');
-            *cr = '\0';
-        }
-        s = trim(line);
-        if (s[0] == '\0' || s[0] == '#' || s[0] == ';') {
-            continue;
-        }
-        if (s[0] == '[') {
-            size_t n = strlen(s);
-            if (n < 3 || s[n - 1] != ']') {
-                diag_set(diag, lineno, "malformed section header");
-                return NX_ERR_PARSE;
-            }
-            s[n - 1] = '\0';
-            if (strcmp(s + 1, "Unit") == 0) {
+    nx_syntax_reader_init(&reader, text, strlen(text));
+    while (nx_syntax_next(&reader, &entry, &has_entry, diag) == NX_OK && has_entry) {
+        if (entry.kind == NX_SYNTAX_SECTION) {
+            if (strcmp(entry.section, "Unit") == 0) {
                 section = SECTION_UNIT;
-            } else if (strcmp(s + 1, "Service") == 0) {
+            } else if (strcmp(entry.section, "Service") == 0) {
                 section = SECTION_SERVICE;
-            } else if (strcmp(s + 1, "Lifecycle") == 0) {
+            } else if (strcmp(entry.section, "Lifecycle") == 0) {
                 section = SECTION_LIFECYCLE;
             } else {
-                diag_set(diag, lineno,
+                diag_set(diag, entry.line,
                          "unsupported section (supported: [Unit], [Service], [Lifecycle])");
                 return NX_ERR_PARSE;
             }
             continue;
         }
-        eq = strchr(s, '=');
-        if (eq == NULL) {
-            diag_set(diag, lineno, "expected Key=Value");
-            return NX_ERR_PARSE;
-        }
-        *eq = '\0';
-        key = trim(s);
-        value = trim(eq + 1);
-        if (key[0] == '\0' || strchr(key, ' ') != NULL || strchr(key, '\t') != NULL) {
-            diag_set(diag, lineno, "invalid directive name");
-            return NX_ERR_PARSE;
-        }
         if (section == SECTION_UNIT) {
-            if (handle_unit_key(key, value, lineno, unit, &seen, diag) != NX_OK) {
+            if (handle_unit_key(entry.key, entry.value, entry.line, unit, &seen, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
         } else if (section == SECTION_SERVICE) {
-            if (nx_unit_handle_service_key(key, value, lineno, unit, &seen, diag) != NX_OK) {
+            if (nx_unit_handle_service_key(entry.key, entry.value, entry.line, unit, &seen,
+                                           diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
         } else if (section == SECTION_LIFECYCLE) {
-            if (nx_unit_handle_lifecycle_key(key, value, lineno, unit, &seen, diag) != NX_OK) {
+            if (nx_unit_handle_lifecycle_key(entry.key, entry.value, entry.line, unit, &seen,
+                                             diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
-        } else {
-            diag_set(diag, lineno, "directive outside a section");
-            return NX_ERR_PARSE;
         }
+    }
+    if (diag != NULL && diag->message[0] != '\0') {
+        return NX_ERR_PARSE;
     }
     if (unit->kind == NX_UNIT_KIND_INTERNAL || unit->kind == NX_UNIT_KIND_GROUP) {
         if (unit->exec_start[0] != '\0' || unit->has_exec_stop || unit->has_exec_reload) {

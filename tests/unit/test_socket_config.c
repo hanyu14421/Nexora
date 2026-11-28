@@ -215,6 +215,29 @@ static void nx_test_load_dir(void)
     }
 }
 
+static void nx_test_shared_syntax_and_link(void)
+{
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_socket_text("bom",
+                               "\xEF\xBB\xBF[Socket]\r\nListenStream=127.0.0.1:0\r\n"
+                               "Service=backend.service\r\n", &unit, &diag));
+    NX_CHECK_STR(unit.service, "backend");
+
+    NX_CHECK(!parse_socket_text("badkey", "[Socket]\nListenStream=127.0.0.1:0\n"
+                                           "Bad Key=1\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "invalid directive name") != NULL);
+    NX_CHECK_INT(diag.line, 3);
+
+    NX_CHECK(!parse_socket_text("socklink", "[Socket]\nListenStream=127.0.0.1:0\n"
+                                            "Service=other.socket\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "must name a .service unit") != NULL);
+
+    NX_CHECK(!parse_socket_text("outsection", "ListenStream=127.0.0.1:0\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "outside a section") != NULL);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -224,5 +247,6 @@ int main(void)
     NX_RUN(nx_test_fdholder_and_log_options);
     NX_RUN(nx_test_rejections);
     NX_RUN(nx_test_load_dir);
+    NX_RUN(nx_test_shared_syntax_and_link);
     NX_TEST_END();
 }

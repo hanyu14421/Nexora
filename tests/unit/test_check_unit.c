@@ -222,11 +222,39 @@ static void nx_test_semantic_rules(void)
 
     nx_check_report_init(&report);
     nx_check_dir(&report, dir);
-    NX_CHECK(report_has(&report, NX_CHECK_ERROR, "dependency type mismatch"));
+    NX_CHECK(report_has(&report, NX_CHECK_ERROR, "service dependencies cannot name timer units"));
     NX_CHECK(report_has(&report, NX_CHECK_ERROR, "Required and Conflicted"));
     NX_CHECK(report_has(&report, NX_CHECK_WARNING, "RestartSec is set"));
     /* The same file set is consistent for the restart warning only. */
     NX_CHECK(nx_check_count(&report, NX_CHECK_ERROR) >= 2);
+}
+
+static void nx_test_service_dependency_to_socket_is_rejected(void)
+{
+    static nx_check_report report;
+    char dir[256];
+
+    if (!nx_tmp_make(dir, sizeof(dir), "checklink")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(dir, "web.socket",
+                          "[Socket]\nListenStream=127.0.0.1:0\nService=web\n"));
+    NX_CHECK(nx_tmp_write(dir, "web.service",
+                          "[Service]\nExecStart=/bin/true\n"));
+    NX_CHECK(nx_tmp_write(dir, "app.service",
+                          "[Unit]\nRequires=web.socket\n[Service]\nExecStart=/bin/true\n"));
+    nx_check_report_init(&report);
+    nx_check_dir(&report, dir);
+    NX_CHECK(report_has(&report, NX_CHECK_ERROR,
+                        "service dependencies cannot name socket units"));
+
+    NX_CHECK(nx_tmp_write(dir, "app.service",
+                          "[Unit]\nRequires=web.service\n[Service]\nExecStart=/bin/true\n"));
+    nx_check_report_init(&report);
+    nx_check_dir(&report, dir);
+    NX_CHECK_INT(nx_check_count(&report, NX_CHECK_ERROR), 0);
+    NX_CHECK_INT(nx_check_exit_code(&report, false), 0);
 }
 
 int main(void)
@@ -239,5 +267,6 @@ int main(void)
     NX_RUN(nx_test_report_renderings);
     NX_RUN(nx_test_suppressed_errors_still_fail);
     NX_RUN(nx_test_semantic_rules);
+    NX_RUN(nx_test_service_dependency_to_socket_is_rejected);
     NX_TEST_END();
 }

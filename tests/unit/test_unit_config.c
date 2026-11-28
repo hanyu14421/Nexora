@@ -243,6 +243,59 @@ static void nx_test_lifecycle_section(void)
     NX_CHECK_INT(unit.kind, NX_UNIT_KIND_GROUP);
 }
 
+static void nx_test_shared_syntax_lexer(void)
+{
+    nx_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_text_as("bom",
+                           "\xEF\xBB\xBF[Service]\r\nExecStart=/bin/true\r\n",
+                           &unit, &diag));
+    NX_CHECK_STR(unit.exec_start, "/bin/true");
+
+    NX_CHECK(!parse_text_as("bomkey",
+                            "[Service]\n\xEF\xBB\xBF" "ExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "invalid directive name") != NULL);
+
+    NX_CHECK(!parse_text_as("badkey", "[Service]\nBad Key=1\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "invalid directive name") != NULL);
+    NX_CHECK_INT(diag.line, 2);
+
+    NX_CHECK(!parse_text_as("badsection", "[Service!]\nExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "invalid section name") != NULL);
+
+    NX_CHECK(!parse_text_as("outsection", "ExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "outside a section") != NULL);
+
+    NX_CHECK(!parse_text_as("ctrl",
+                            "[Unit]\nDescription=bad\001value\n[Service]\n"
+                            "ExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "control character") != NULL);
+}
+
+static void nx_test_dependency_suffix_normalization(void)
+{
+    nx_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_text_as("suffix",
+                           "[Unit]\nRequires=db.service cache\n[Service]\n"
+                           "ExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK_INT(unit.requires_count, 2);
+    NX_CHECK_STR(unit.requires[0], "db");
+    NX_CHECK_STR(unit.requires[1], "cache");
+
+    NX_CHECK(!parse_text_as("sockdep",
+                            "[Unit]\nRequires=web.socket\n[Service]\n"
+                            "ExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "cannot name socket units") != NULL);
+
+    NX_CHECK(!parse_text_as("timerdep",
+                            "[Unit]\nRequires=job.timer\n[Service]\n"
+                            "ExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "cannot name timer units") != NULL);
+}
+
 static void nx_test_load_dir_reports_filename(void)
 {
     char dir[256];
@@ -270,6 +323,8 @@ int main(void)
     NX_RUN(nx_test_run_in_cgroup_paths_are_validated);
     NX_RUN(nx_test_unsupported_types_and_syntax);
     NX_RUN(nx_test_lifecycle_section);
+    NX_RUN(nx_test_shared_syntax_lexer);
+    NX_RUN(nx_test_dependency_suffix_normalization);
     NX_RUN(nx_test_load_dir_reports_filename);
     NX_TEST_END();
 }

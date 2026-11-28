@@ -134,6 +134,7 @@ nx_apply_warnings(nexora_smcore_adapter)
 set(NEXORA_SERVICE_SOURCES
     src/config/unit.c
     src/config/unit-service.c
+    src/config/unit-syntax.c
     src/service/state.c
     src/service/process.c
     src/service/process-spawn.c
