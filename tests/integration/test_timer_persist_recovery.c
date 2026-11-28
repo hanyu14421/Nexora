@@ -111,6 +111,10 @@ static void nx_test_persistent_stamp_failure_recovers(void)
     nx_timer_event event;
     nx_unit_diag diag;
 
+    if (geteuid() == 0) {
+        NX_SKIP("permission-denied stamp path requires a non-root user");
+        return;
+    }
     if (!nx_tmp_make(root, sizeof(root), "timerdegraded") ||
         !nx_tmp_make(state, sizeof(state), "timerdegradedstate")) {
         NX_CHECK(false);

@@ -133,19 +133,28 @@ static void nx_test_rotate_rejects_non_file_sink(void)
     NX_CHECK_INT(nx_log_rotate(&log), NX_ERR_UNSUPPORTED);
 }
 
-static void nx_test_open_reports_permission_and_path_errors(void)
+static void nx_test_open_reports_permission_error(void)
 {
     char dir[256];
     char path[512];
-    char too_long[NX_LOG_PATH_MAX + 64];
     nx_log_sink log;
 
+    if (geteuid() == 0) {
+        NX_SKIP("permission-denied open requires a non-root user");
+        return;
+    }
     NX_CHECK(nx_tmp_make(dir, sizeof(dir), "logperm"));
     (void)snprintf(path, sizeof(path), "%s/readonly.log", dir);
     NX_CHECK_INT(chmod(dir, 0500), 0);
     nx_log_init(&log);
     NX_CHECK_INT(nx_log_open(&log, path, NX_LOG_INFO, NULL), NX_ERR_PERMISSION);
     NX_CHECK_INT(chmod(dir, 0700), 0);
+}
+
+static void nx_test_open_reports_path_errors(void)
+{
+    char too_long[NX_LOG_PATH_MAX + 64];
+    nx_log_sink log;
 
     memset(too_long, 'a', sizeof(too_long));
     too_long[sizeof(too_long) - 1] = '\0';
@@ -245,7 +254,8 @@ int main(void)
     NX_RUN(nx_test_keep_zero_truncates_in_place);
     NX_RUN(nx_test_boundary_does_not_rotate_on_first_line);
     NX_RUN(nx_test_rotate_rejects_non_file_sink);
-    NX_RUN(nx_test_open_reports_permission_and_path_errors);
+    NX_RUN(nx_test_open_reports_permission_error);
+    NX_RUN(nx_test_open_reports_path_errors);
     NX_RUN(nx_test_open_adopts_existing_size);
     NX_RUN(nx_test_restart_rotates_an_oversized_file);
     NX_RUN(nx_test_concurrent_writers_do_not_corrupt_framing);

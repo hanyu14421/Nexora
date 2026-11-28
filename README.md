@@ -91,6 +91,9 @@ cmake --build build --parallel
 > 本项目最低要求 CMake 3.16，因此这里不使用 `ctest --test-dir`（该参数从 CMake 3.20 才提供）。
 > 已验证的 CI 组合还包括 Clang 和 Ubuntu 22.04/24.04；需要与 CI 一致时可安装 Ninja 并加
 > `-G Ninja`。
+>
+> 完整测试建议使用普通用户执行。root 会绕过权限检查，`test_timer_persist_recovery`
+> 和 `test_log_rotate` 中的权限拒绝用例会自动 skip；这不是失败。
 
 可选的静态规则检查：
 

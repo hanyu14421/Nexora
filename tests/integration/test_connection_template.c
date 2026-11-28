@@ -251,7 +251,7 @@ static int check_handler_external_reap_identity_lost(void)
     CHECK(inst->active);
     CHECK(inst->has_proc);
     CHECK(inst->proc.identity_lost);
-    CHECK(!inst->group_kill_sent);
+    CHECK((inst->proc.containment != NULL) == inst->group_kill_sent); /* cgroup identity survives reap */
     CHECK(nx_lifecycle_state(&inst->life) == NX_SERVICE_FAILED);
     CHECK(fcntl(sv[0], F_GETFD) != -1);
     CHECK(nx_manager_shutdown(&mgr) == NX_ERR_IO);
