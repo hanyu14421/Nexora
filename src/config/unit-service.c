@@ -1,0 +1,318 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "unit-internal.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void diag_set(nx_unit_diag *diag, int line, const char *message)
+{
+    size_t n;
+    if (diag == NULL) {
+        return;
+    }
+    n = strlen(message);
+    diag->line = line;
+    if (n >= sizeof(diag->message)) {
+        n = sizeof(diag->message) - 1;
+    }
+    memcpy(diag->message, message, n);
+    diag->message[n] = '\0';
+}
+
+/* A RunInCgroup value is a cgroup path, never a shell expression. Reject
+ * empty components and dot-dot before the path reaches any filesystem walk. */
+static bool valid_cgroup_path(const char *s)
+{
+    const char *p;
+    bool at_start = true;
+
+    if (s == NULL || s[0] == '\0') {
+        return false;
+    }
+    p = s;
+    if (*p == '/') {
+        p++;
+        if (*p == '\0') {
+            return true;
+        }
+    }
+    for (; *p != '\0'; p++) {
+        if (*p == '/') {
+            if (at_start) {
+                return false;
+            }
+            at_start = true;
+            continue;
+        }
+        if ((unsigned char)*p < 0x20u || (unsigned char)*p == 0x7fu) {
+            return false;
+        }
+        if (at_start) {
+            const char *end = p;
+            size_t len;
+            while (end[0] != '\0' && end[0] != '/') {
+                end++;
+            }
+            len = (size_t)(end - p);
+            if ((len == 1u && p[0] == '.') || (len == 2u && p[0] == '.' && p[1] == '.')) {
+                return false;
+            }
+            at_start = false;
+        }
+    }
+    return !at_start;
+}
+
+static bool parse_unsigned(const char *s, unsigned max, unsigned *out)
+{
+    char *end = NULL;
+    unsigned long v;
+
+    if (s == NULL || s[0] == '\0' || s[0] == '-') {
+        return false;
+    }
+    v = strtoul(s, &end, 10);
+    if (end == NULL || *end != '\0' || v > max) {
+        return false;
+    }
+    *out = (unsigned)v;
+    return true;
+}
+
+static nx_error set_command(char *dst, size_t cap, const char *value, const char *key, int line,
+                            nx_unit_diag *diag)
+{
+    if (value[0] == '\0') {
+        diag_set(diag, line, "empty command");
+        return NX_ERR_PARSE;
+    }
+    if (strlen(value) >= cap) {
+        diag_set(diag, line, "command too long");
+        return NX_ERR_PARSE;
+    }
+    (void)snprintf(dst, cap, "%s", value);
+    (void)key;
+    return NX_OK;
+}
+
+static bool valid_env_key(const char *key, size_t len)
+{
+    size_t i;
+
+    if (len == 0 || (!(key[0] == '_' || isalpha((unsigned char)key[0])))) {
+        return false;
+    }
+    for (i = 1; i < len; i++) {
+        if (!(key[i] == '_' || isalnum((unsigned char)key[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static nx_error add_environment(nx_unit *unit, const char *value, int line, nx_unit_diag *diag)
+{
+    const char *eq = strchr(value, '=');
+    size_t len;
+
+    if (eq == NULL || eq == value) {
+        diag_set(diag, line, "Environment= expects KEY=VALUE");
+        return NX_ERR_PARSE;
+    }
+    if (!valid_env_key(value, (size_t)(eq - value))) {
+        diag_set(diag, line, "Environment= key must match [A-Za-z_][A-Za-z0-9_]*");
+        return NX_ERR_PARSE;
+    }
+    if (strstr(value, "LISTEN_FDS=") == value || strstr(value, "LISTEN_FDNAMES=") == value ||
+        strstr(value, "LISTEN_PID=") == value) {
+        diag_set(diag, line, "Environment= cannot override activation-owned LISTEN_* variables");
+        return NX_ERR_PARSE;
+    }
+    if (strchr(value, '"') != NULL || strchr(value, '\'') != NULL) {
+        diag_set(diag, line, "Environment= quoting is not supported; use a literal KEY=VALUE");
+        return NX_ERR_PARSE;
+    }
+    len = strlen(value);
+    if (len >= NX_UNIT_ENV_ITEM_MAX) {
+        diag_set(diag, line, "Environment= entry is too long");
+        return NX_ERR_PARSE;
+    }
+    if (unit->environment_count >= NX_UNIT_ENV_MAX) {
+        diag_set(diag, line, "too many Environment= entries");
+        return NX_ERR_PARSE;
+    }
+    memcpy(unit->environment[unit->environment_count], value, len + 1);
+    unit->environment_count++;
+    return NX_OK;
+}
+
+nx_error nx_unit_handle_service_key(const char *key, const char *value, int line, nx_unit *unit,
+                                   seen_flags *seen, nx_unit_diag *diag)
+{
+    if (strcmp(key, "Type") == 0) {
+        if (seen->type) {
+            diag_set(diag, line, "duplicate Type");
+            return NX_ERR_PARSE;
+        }
+        if (strcmp(value, "simple") != 0) {
+            diag_set(diag, line,
+                     "unsupported Type=; only Type=simple is implemented (exec/forking/oneshot "
+                     "are rejected, not ignored)");
+            return NX_ERR_PARSE;
+        }
+        seen->type = true;
+        return NX_OK;
+    }
+    if (strcmp(key, "ExecStart") == 0) {
+        if (seen->exec_start) {
+            diag_set(diag, line, "duplicate ExecStart; only one command is supported");
+            return NX_ERR_PARSE;
+        }
+        seen->exec_start = true;
+        return set_command(unit->exec_start, sizeof(unit->exec_start), value, key, line, diag);
+    }
+    if (strcmp(key, "ExecStop") == 0) {
+        if (seen->exec_stop) {
+            diag_set(diag, line, "duplicate ExecStop");
+            return NX_ERR_PARSE;
+        }
+        seen->exec_stop = true;
+        unit->has_exec_stop = true;
+        return set_command(unit->exec_stop, sizeof(unit->exec_stop), value, key, line, diag);
+    }
+    if (strcmp(key, "ExecReload") == 0) {
+        if (seen->exec_reload) {
+            diag_set(diag, line, "duplicate ExecReload");
+            return NX_ERR_PARSE;
+        }
+        seen->exec_reload = true;
+        unit->has_exec_reload = true;
+        return set_command(unit->exec_reload, sizeof(unit->exec_reload), value, key, line, diag);
+    }
+    if (strcmp(key, "Environment") == 0) {
+        return add_environment(unit, value, line, diag);
+    }
+    if (strcmp(key, "WorkingDirectory") == 0) {
+        if (seen->working_directory) {
+            diag_set(diag, line, "duplicate WorkingDirectory");
+            return NX_ERR_PARSE;
+        }
+        if (value[0] != '/' || strlen(value) >= NX_UNIT_CWD_MAX ||
+            strchr(value, '\n') != NULL || strchr(value, '\r') != NULL) {
+            diag_set(diag, line, "WorkingDirectory= must be an absolute path shorter than 256 bytes");
+            return NX_ERR_PARSE;
+        }
+        seen->working_directory = true;
+        unit->has_working_directory = true;
+        (void)snprintf(unit->working_directory, sizeof(unit->working_directory), "%s", value);
+        return NX_OK;
+    }
+    if (strcmp(key, "Umask") == 0) {
+        unsigned mask = 0;
+        const char *p;
+        if (seen->umask) {
+            diag_set(diag, line, "duplicate Umask");
+            return NX_ERR_PARSE;
+        }
+        if (value[0] == '\0') {
+            diag_set(diag, line, "Umask= expects an octal mask in 0000..0777");
+            return NX_ERR_PARSE;
+        }
+        for (p = value; *p != '\0'; p++) {
+            unsigned digit;
+            if (*p < '0' || *p > '7') {
+                diag_set(diag, line, "Umask= expects an octal mask in 0000..0777");
+                return NX_ERR_PARSE;
+            }
+            digit = (unsigned)(*p - '0');
+            /* Check before multiplying so an overlong value cannot wrap back
+             * into the accepted range. */
+            if (mask > (0777u - digit) / 8u) {
+                diag_set(diag, line, "Umask= expects an octal mask in 0000..0777");
+                return NX_ERR_PARSE;
+            }
+            mask = mask * 8u + digit;
+        }
+        seen->umask = true;
+        unit->has_umask = true;
+        unit->umask = mask;
+        return NX_OK;
+    }
+    if (strcmp(key, "RunInCgroup") == 0) {
+        if (seen->run_in_cgroup) {
+            diag_set(diag, line, "duplicate RunInCgroup");
+            return NX_ERR_PARSE;
+        }
+        if (value[0] == '\0' || strlen(value) >= NX_UNIT_CGROUP_MAX ||
+            !valid_cgroup_path(value)) {
+            diag_set(diag, line, "invalid RunInCgroup");
+            return NX_ERR_PARSE;
+        }
+        seen->run_in_cgroup = true;
+        (void)snprintf(unit->run_in_cgroup, sizeof(unit->run_in_cgroup), "%s", value);
+        return NX_OK;
+    }
+    if (strcmp(key, "Restart") == 0) {
+        if (seen->restart) {
+            diag_set(diag, line, "duplicate Restart");
+            return NX_ERR_PARSE;
+        }
+        seen->restart = true;
+        if (strcmp(value, "no") == 0) {
+            unit->restart = NX_RESTART_NO;
+        } else if (strcmp(value, "on-failure") == 0) {
+            unit->restart = NX_RESTART_ON_FAILURE;
+        } else if (strcmp(value, "always") == 0) {
+            unit->restart = NX_RESTART_ALWAYS;
+        } else {
+            diag_set(diag, line, "unsupported Restart= value (no|on-failure|always)");
+            return NX_ERR_PARSE;
+        }
+        return NX_OK;
+    }
+    if (strcmp(key, "RestartSec") == 0 || strcmp(key, "TimeoutStartSec") == 0 ||
+        strcmp(key, "TimeoutStopSec") == 0 || strcmp(key, "StartLimitBurst") == 0 ||
+        strcmp(key, "StartLimitIntervalSec") == 0) {
+        unsigned v = 0;
+        unsigned *slot = NULL;
+        bool *flag = NULL;
+
+        if (strcmp(key, "RestartSec") == 0) {
+            slot = &unit->restart_sec;
+            flag = &seen->restart_sec;
+        } else if (strcmp(key, "TimeoutStartSec") == 0) {
+            slot = &unit->timeout_start_sec;
+            flag = &seen->timeout_start_sec;
+        } else if (strcmp(key, "TimeoutStopSec") == 0) {
+            slot = &unit->timeout_stop_sec;
+            flag = &seen->timeout_stop_sec;
+        } else if (strcmp(key, "StartLimitBurst") == 0) {
+            slot = &unit->start_limit_burst;
+            flag = &seen->start_limit_burst;
+        } else {
+            slot = &unit->start_limit_interval_sec;
+            flag = &seen->start_limit_interval_sec;
+        }
+        if (*flag) {
+            diag_set(diag, line, "duplicate time/counter directive");
+            return NX_ERR_PARSE;
+        }
+        if (!parse_unsigned(value, 86400u, &v)) {
+            diag_set(diag, line, "expected non-negative integer (seconds/count)");
+            return NX_ERR_PARSE;
+        }
+        *flag = true;
+        *slot = v;
+        return NX_OK;
+    }
+    {
+        char msg[160];
+        (void)snprintf(msg, sizeof(msg), "unsupported [Service] directive '%s'", key);
+        diag_set(diag, line, msg);
+    }
+    return NX_ERR_PARSE;
+}
+
