@@ -5,7 +5,10 @@ function(nx_add_test name source lib)
   target_link_libraries(${name} PRIVATE ${lib})
   target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    set(NX_TEST_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wvla)
+    # Same strict set as the libraries, so a test cannot hide a warning the
+    # product build would fail on.
+    set(NX_TEST_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+        -Wmissing-prototypes -Wvla -Wpointer-arith -Wformat=2)
     if(NEXORA_WERROR)
       list(APPEND NX_TEST_WARNINGS -Werror)
     endif()
@@ -66,7 +69,8 @@ add_executable(nx_test_echo_service helpers/echo_service.c)
 add_executable(nx_test_conn_service helpers/conn_service.c)
 add_executable(nx_test_template_service helpers/template_conn_service.c)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  set(NX_HELPER_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wvla)
+  set(NX_HELPER_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
+      -Wmissing-prototypes -Wvla -Wpointer-arith -Wformat=2)
   if(NEXORA_WERROR)
     list(APPEND NX_HELPER_WARNINGS -Werror)
   endif()

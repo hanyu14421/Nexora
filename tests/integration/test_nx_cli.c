@@ -132,6 +132,56 @@ static void nx_test_delegation_keeps_exit_code(void)
     NX_CHECK_INT(run_quiet(command), 2);
 }
 
+static void nx_test_all_scans_system_dirs(void)
+{
+    char dir[512];
+    char missing[128];
+    char command[1024];
+    char log[128];
+    FILE *f;
+    bool saw_note = false;
+
+    /* --all is driven by NX_VERIFY_ALL_DIRS so the test does not depend on
+     * the host's real unit directories. */
+    fixtures("verify/ok", dir, sizeof(dir));
+    (void)snprintf(command, sizeof(command),
+                   "NX_VERIFY_ALL_DIRS=%s %s verify --all > /dev/null 2>&1", dir, NX_CLI);
+    NX_CHECK_INT(run_quiet(command), 0);
+
+    fixtures("verify/bad", dir, sizeof(dir));
+    (void)snprintf(command, sizeof(command),
+                   "NX_VERIFY_ALL_DIRS=%s %s verify --all > /dev/null 2>&1", dir, NX_CLI);
+    NX_CHECK_INT(run_quiet(command), 1);
+
+    /* An absent directory is skipped with a note; it is not a configuration
+     * error by itself. */
+    fixtures("verify/ok", dir, sizeof(dir));
+    (void)snprintf(missing, sizeof(missing), "/tmp/nx-cli-absent-%ld", (long)getpid());
+    (void)snprintf(log, sizeof(log), "/tmp/nx-cli-all-%ld.txt", (long)getpid());
+    (void)snprintf(command, sizeof(command),
+                   "NX_VERIFY_ALL_DIRS=%s:%s %s verify --all > %s 2>&1", dir, missing, NX_CLI,
+                   log);
+    NX_CHECK_INT(run_quiet(command), 0);
+    f = fopen(log, "r");
+    NX_CHECK(f != NULL);
+    if (f != NULL) {
+        char line[256];
+        while (fgets(line, sizeof(line), f) != NULL) {
+            if (strstr(line, "absent and skipped") != NULL) {
+                saw_note = true;
+            }
+        }
+        (void)fclose(f);
+    }
+    NX_CHECK(saw_note);
+    (void)remove(log);
+
+    /* A list that resolves to nothing is an error, never a silent pass. */
+    (void)snprintf(command, sizeof(command),
+                   "NX_VERIFY_ALL_DIRS=%s %s verify --all > /dev/null 2>&1", missing, NX_CLI);
+    NX_CHECK_INT(run_quiet(command), 1);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -139,5 +189,6 @@ int main(void)
     NX_RUN(nx_test_verify_exit_codes);
     NX_RUN(nx_test_verify_is_read_only);
     NX_RUN(nx_test_delegation_keeps_exit_code);
+    NX_RUN(nx_test_all_scans_system_dirs);
     NX_TEST_END();
 }
