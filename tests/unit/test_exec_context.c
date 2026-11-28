@@ -24,11 +24,16 @@ static int wait_proc(nx_proc *proc)
 {
     unsigned i;
 
-    for (i = 0; i < 400 && proc->active; i++) {
-        (void)nx_proc_poll(proc);
-        sleep_ms(5);
-    }
-    for (i = 0; i < 400 && nx_proc_group_alive(proc); i++) {
+    /* Keep polling while the leader is alive or its group still has members.
+     * A fixed two-stage wait could exhaust the first budget and then never
+     * poll again, reporting a live process even after it exited. */
+    for (i = 0; i < 2000; i++) {
+        if (proc->active) {
+            (void)nx_proc_poll(proc);
+        }
+        if (!proc->active && !nx_proc_group_alive(proc)) {
+            return 1;
+        }
         sleep_ms(5);
     }
     return !proc->active && !nx_proc_group_alive(proc);
