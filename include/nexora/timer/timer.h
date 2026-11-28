@@ -147,6 +147,15 @@ typedef struct {
     nx_service_state last_state;
     bool have_last_trigger;
     time_t last_trigger_wall;
+
+    /* Two-phase persistent commit: a calendar trigger is only written to the
+     * stamp file once the Manager accepted the start request. Until then the
+     * occurrence is kept as pending so a failed start is retried instead of
+     * being silently consumed. */
+    bool commit_pending;
+    bool persistence_degraded; /* last stamp write failed; on-disk cursor is stale */
+    uint64_t commit_retry_ms;  /* monotonic deadline for the next retry */
+    time_t commit_wall;        /* wall time to persist once the start is accepted */
 } nx_timer_runtime;
 
 typedef struct {

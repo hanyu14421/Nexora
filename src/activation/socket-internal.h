@@ -15,6 +15,12 @@ nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *u
 typedef bool (*nx_socket_flag_hook)(int fd, bool cloexec);
 void nx_socket_set_flag_hook(nx_socket_flag_hook hook);
 
+/* Pathname ownership by inode identity: the runtime records dev/ino of the
+ * node bind() created, so chmod/unlink never act on a replacement. */
+bool nx_socket_path_is_owned(const char *path, const nx_socket_runtime *rt);
+int nx_socket_chmod_owned(const char *path, mode_t mode, nx_socket_runtime *rt);
+int nx_socket_unlink_owned(const char *path, nx_socket_runtime *rt);
+
 nx_error nx_socket_attach(nx_activation *act, const nx_socket_unit *unit,
                           nx_socket_source source, int fd, bool owns_path,
                           const char *owned_unix_path, nx_socket_runtime *rt);

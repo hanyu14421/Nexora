@@ -165,6 +165,7 @@ set(NEXORA_ACTIVATION_SOURCES
     src/activation/socket-config.c
     src/activation/socket.c
     src/activation/socket-close.c
+    src/activation/socket-owner.c
     src/activation/socket-runtime.c
     src/activation/socket-import.c
     src/activation/fdholder.c
@@ -188,6 +189,7 @@ set(NEXORA_TIMER_SOURCES
     src/timer/timer-config.c
     src/timer/timezone.c
     src/timer/timer.c
+    src/timer/timer-stamp.c
     src/timer/timer-stop.c)
 
 add_library(nexora_timer STATIC ${NEXORA_TIMER_SOURCES})

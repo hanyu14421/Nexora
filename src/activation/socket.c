@@ -275,22 +275,33 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         close(fd);
         return NX_ERR_IO;
     }
-    if (chmod(addr, (mode_t)unit->mode) != 0) {
+    {
+        struct stat st;
+
+        if (lstat(addr, &st) != 0 || !S_ISSOCK(st.st_mode)) {
+            set_error(act, "cannot identify bound socket %s: %s", addr, strerror(errno));
+            close(fd);
+            return NX_ERR_IO;
+        }
+        out->path_dev = st.st_dev;
+        out->path_ino = st.st_ino;
+        out->path_identity_valid = true;
+    }
+    if (nx_socket_chmod_owned(addr, (mode_t)unit->mode, out) != 0) {
         set_error(act, "chmod failed for %s: %s", addr, strerror(errno));
         close(fd);
-        (void)unlink(addr);
         return NX_ERR_IO;
     }
     if (!datagram && listen(fd, (int)unit->backlog) != 0) {
         set_error(act, "listen failed for %s: %s", addr, strerror(errno));
         close(fd);
-        (void)unlink(addr);
+        (void)nx_socket_unlink_owned(addr, out);
         return NX_ERR_IO;
     }
     if (unit->accept && !datagram && !set_nonblock(fd)) {
         set_error(act, "cannot set nonblocking for %s: %s", addr, strerror(errno));
         close(fd);
-        (void)unlink(addr);
+        (void)nx_socket_unlink_owned(addr, out);
         return NX_ERR_IO;
     }
     out->source = NX_SOCKET_SOURCE_BIND;

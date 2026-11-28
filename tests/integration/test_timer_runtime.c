@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -548,6 +549,7 @@ static void nx_test_timezone_identity_failure_recovers(void)
     nx_timer_set_identity_hook(NULL);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
+
 
 int main(void)
 {

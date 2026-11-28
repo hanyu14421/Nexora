@@ -535,6 +535,46 @@ static void nx_test_cycle_and_conflict_via_manager(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+/* A failed start must reclaim the dependencies it already activated instead of
+ * waiting for an unrelated later stop/poll cycle. */
+static void nx_test_failed_start_releases_dependencies(void)
+{
+    char root[256];
+    char body[1024];
+    nx_manager mgr;
+    nx_unit_diag diag;
+    nx_service *app;
+
+    if (!nx_tmp_make(root, sizeof(root), "failrelease")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(body, sizeof(body),
+                   "[Service]\nType=simple\nExecStart=/bin/sleep 30\nTimeoutStopSec=2\n");
+    NX_CHECK(nx_tmp_write(root, "dep.service", body));
+    (void)snprintf(body, sizeof(body),
+                   "[Unit]\nWants=dep\n[Service]\nType=simple\n"
+                   "ExecStart=/bin/sleep 30\nTimeoutStopSec=2\n");
+    NX_CHECK(nx_tmp_write(root, "app.service", body));
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    if (nx_manager_count(&mgr) == 0) {
+        return;
+    }
+    NX_CHECK_INT(nx_manager_start(&mgr, "app"), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&mgr, "dep"), NX_SERVICE_RUNNING);
+
+    /* The failed-start path drops the explicit lease and releases the closure. */
+    app = nx_manager_find(&mgr, "app");
+    NX_CHECK(app != NULL);
+    if (app != NULL) {
+        app->explicit_active = false;
+        app->release_pending = true;
+    }
+    nx_mgr_release_after_failed_start(&mgr, "app");
+    NX_CHECK_INT(nx_manager_wait_state(&mgr, "dep", NX_SERVICE_STOPPED, 1000), NX_OK);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -550,5 +590,6 @@ int main(void)
     NX_RUN(nx_test_async_kill_failure_retries);
     NX_RUN(nx_test_execution_context_reaches_child);
     NX_RUN(nx_test_cycle_and_conflict_via_manager);
+    NX_RUN(nx_test_failed_start_releases_dependencies);
     NX_TEST_END();
 }

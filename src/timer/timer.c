@@ -2,8 +2,12 @@
 #include "nexora/timer/timer.h"
 #include "timer-internal.h"
 
+/* Retry throttle for persistent calendar commits and start attempts. */
+#define NX_TIMER_COMMIT_RETRY_US 1000000ULL
+
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -15,7 +19,6 @@
 #define CLOCK_BOOTTIME CLOCK_MONOTONIC
 #endif
 
-#define NX_TIMER_STAMP_MAX 640
 #define NX_CLOCK_JUMP_SEC 2
 
 static uint64_t clock_us(clockid_t id)
@@ -104,93 +107,6 @@ static uint64_t random_offset(const nx_timer_unit *unit, nx_timer_runtime *rt)
 static uint64_t trigger_due(uint64_t base, const nx_timer_unit *unit, nx_timer_runtime *rt)
 {
     return round_accuracy(add_delay(base, random_offset(unit, rt)), unit->accuracy_us);
-}
-
-static void stamp_path(const nx_timers *timers, const nx_timer_unit *unit, char *out, size_t cap)
-{
-    (void)snprintf(out, cap, "%s/%s.stamp", timers->state_dir, unit->name);
-}
-
-#define NX_STAMP_OK 0
-#define NX_STAMP_MISSING 1
-#define NX_STAMP_INVALID (-1)
-
-static int read_stamp(const nx_timers *timers, const nx_timer_unit *unit, time_t *stamp)
-{
-    char path[NX_TIMER_STAMP_MAX];
-    char line[160];
-    char *end = NULL;
-    FILE *f;
-    long long value;
-
-    stamp_path(timers, unit, path, sizeof(path));
-    f = fopen(path, "r");
-    if (f == NULL) {
-        return errno == ENOENT ? NX_STAMP_MISSING : NX_STAMP_INVALID;
-    }
-    if (fgets(line, sizeof(line), f) == NULL || ferror(f) != 0) {
-        fclose(f);
-        return NX_STAMP_INVALID;
-    }
-    errno = 0;
-    value = strtoll(line, &end, 10);
-    while (end != NULL && isspace((unsigned char)*end)) {
-        end++;
-    }
-    if (errno == ERANGE || end == line || end == NULL || *end != '\0' || value < 0) {
-        fclose(f);
-        return NX_STAMP_INVALID;
-    }
-    {
-        int ch;
-        while ((ch = fgetc(f)) != EOF) {
-            if (!isspace((unsigned char)ch)) {
-                fclose(f);
-                return NX_STAMP_INVALID;
-            }
-        }
-        if (ferror(f) != 0) {
-            fclose(f);
-            return NX_STAMP_INVALID;
-        }
-    }
-    {
-        time_t converted = (time_t)value;
-        if (converted < 0 || (long long)converted != value) {
-            fclose(f);
-            return NX_STAMP_INVALID;
-        }
-        *stamp = converted;
-    }
-    fclose(f);
-    return NX_STAMP_OK;
-}
-
-static bool write_stamp(const nx_timers *timers, const nx_timer_unit *unit, time_t stamp)
-{
-    char path[NX_TIMER_STAMP_MAX];
-    char tmp[NX_TIMER_STAMP_MAX + 8];
-    FILE *f;
-
-    stamp_path(timers, unit, path, sizeof(path));
-    (void)snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    f = fopen(tmp, "w");
-    if (f == NULL) {
-        return false;
-    }
-    {
-        int written = fprintf(f, "%lld\n", (long long)stamp);
-        int closed = fclose(f);
-        if (written < 0 || closed != 0) {
-            (void)unlink(tmp);
-            return false;
-        }
-    }
-    if (rename(tmp, path) != 0) {
-        (void)unlink(tmp);
-        return false;
-    }
-    return true;
 }
 
 static void schedule_calendar(const nx_timer_unit *unit, nx_timer_runtime *rt, size_t idx,
@@ -357,7 +273,7 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
         rt->last_state = state;
         rt->have_service_state = true;
         if (unit->persistent) {
-            int stamp_state = read_stamp(timers, unit, &rt->last_trigger_wall);
+            int stamp_state = nx_timer_stamp_read(timers, unit, &rt->last_trigger_wall);
             if (stamp_state == NX_STAMP_INVALID) {
                 (void)snprintf(timers->last_error, sizeof(timers->last_error),
                                "persistent stamp for '%s' is unreadable or malformed",
@@ -459,16 +375,17 @@ static void consume_trigger(nx_timers *timers, nx_timer_unit *unit, nx_timer_run
     nx_timer_trigger_runtime *slot = &rt->triggers[idx];
 
     slot->scheduled = false;
+    (void)timers;
     if (unit->persistent && unit->triggers[idx].kind == NX_TIMER_TRIGGER_CALENDAR) {
-        /* Advance the persistent cursor before scheduling the next occurrence.
+        /* Advance the in-memory cursor before scheduling the next occurrence.
          * Otherwise the just-consumed missed occurrence is still <= wall_now
-         * and is immediately queued again. */
+         * and is immediately queued again. The on-disk cursor is committed
+         * separately, only after the start request is accepted. */
         rt->last_trigger_wall = wall_now;
         rt->have_last_trigger = true;
-        if (!write_stamp(timers, unit, wall_now)) {
-            (void)snprintf(timers->last_error, sizeof(timers->last_error),
-                           "cannot write persistent stamp for '%s'", unit->name);
-        }
+        rt->commit_wall = wall_now;
+        rt->commit_pending = true;
+        rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
     }
     if (unit->triggers[idx].kind == NX_TIMER_TRIGGER_CALENDAR) {
         if (unit->persistent) {
@@ -483,6 +400,68 @@ static void consume_trigger(nx_timers *timers, nx_timer_unit *unit, nx_timer_run
             }
         } else {
             schedule_calendar(unit, rt, idx, now, wall_now);
+        }
+    }
+}
+
+/* Persistent commit decision, separated from the poll loop so the accepted /
+ * rejected start paths are directly testable. Returns 1 when the on-disk
+ * cursor now matches the fired occurrence, 0 when it stays pending. */
+int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer_runtime *rt,
+                                nx_error start_err, uint64_t now, time_t wall_now)
+{
+    rt->last_trigger_wall = wall_now;
+    rt->have_last_trigger = true;
+    if (start_err == NX_OK && nx_timer_stamp_write(timers, unit, wall_now)) {
+        rt->commit_pending = false;
+        rt->persistence_degraded = false;
+        return 1;
+    }
+    /* Keep the occurrence pending: the on-disk cursor stays behind so a
+     * restart (or the retry loop) can recover it. */
+    rt->commit_pending = true;
+    rt->commit_wall = wall_now;
+    rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+    if (start_err == NX_OK) {
+        rt->persistence_degraded = true;
+        (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                       "cannot write persistent stamp for '%s'", unit->name);
+    }
+    return 0;
+}
+
+/* Commit pending persistent triggers: re-submit the start and only then write
+ * the stamp. Retries are throttled to NX_TIMER_COMMIT_RETRY_US so a service
+ * that keeps failing cannot spin the poll loop. */
+static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now)
+{
+    size_t i;
+
+    for (i = 0; i < timers->unit_count; i++) {
+        nx_timer_unit *unit = &timers->units[i];
+        nx_timer_runtime *rt = &timers->runtimes[i];
+
+        if (!rt->commit_pending || now < rt->commit_retry_ms) {
+            continue;
+        }
+        {
+            nx_error err = nx_manager_start(mgr, unit->service);
+            if (err == NX_OK && nx_timer_stamp_write(timers, unit, rt->commit_wall)) {
+                rt->commit_pending = false;
+                rt->persistence_degraded = false;
+                continue;
+            }
+            rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+            if (err == NX_OK) {
+                rt->persistence_degraded = true;
+                (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                               "cannot write persistent stamp for '%s' (retrying)",
+                               unit->name);
+            } else {
+                (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                               "persistent timer '%s' could not start '%s': %s (retrying)",
+                               unit->name, unit->service, nx_error_name(err));
+            }
         }
     }
 }
@@ -505,6 +484,12 @@ unsigned nx_timers_next_delay_ms(const nx_timers *timers, unsigned cap_ms)
             if (rt->triggers[j].scheduled && rt->triggers[j].due < next) {
                 next = rt->triggers[j].due;
             }
+        }
+    }
+    for (i = 0; i < timers->unit_count; i++) {
+        const nx_timer_runtime *rt = &timers->runtimes[i];
+        if (rt->commit_pending && rt->commit_retry_ms < next) {
+            next = rt->commit_retry_ms;
         }
     }
     if (next == UINT64_MAX || next <= now) {
@@ -547,6 +532,7 @@ nx_error nx_timers_poll(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
         uint64_t due = 0;
         unsigned wait_ms;
         unsigned remaining_ms;
+        retry_commit(timers, mgr, now);
         for (i = 0; i < timers->unit_count; i++) {
             nx_timer_unit *unit = &timers->units[i];
             nx_timer_runtime *rt = &timers->runtimes[i];
@@ -579,8 +565,7 @@ nx_error nx_timers_poll(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
                                unit->service, nx_error_name(start_err));
             }
             if (kind == NX_TIMER_TRIGGER_CALENDAR && unit->persistent) {
-                rt->last_trigger_wall = wall_now;
-                rt->have_last_trigger = true;
+                (void)nx_timer_commit_after_start(timers, unit, rt, start_err, now, wall_now);
             }
             return NX_OK;
         }

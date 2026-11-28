@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <stdint.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -459,6 +461,117 @@ static void nx_test_write_deadline_backpressure(void)
     close(sv[1]);
 }
 
+static void pack_deadline(char out[12], uint64_t sec, uint32_t nano)
+{
+    int i;
+
+    for (i = 0; i < 8; i++) {
+        out[i] = (char)(sec >> (56 - 8 * i));
+    }
+    for (i = 0; i < 4; i++) {
+        out[8 + i] = (char)(nano >> (24 - 8 * i));
+    }
+}
+
+/* Wire deadlines come from an authorized but still untrusted client: invalid
+ * nanoseconds and values that would wrap on ms conversion must be rejected
+ * instead of silently decoding to a bogus instant. */
+static void nx_test_deadline_wire_bounds(void)
+{
+    char buf[12];
+    uint64_t expires = 0;
+    uint64_t now_sec = (uint64_t)time(NULL);
+
+    pack_deadline(buf, UINT64_MAX, 0);
+    NX_CHECK_INT(nx_fdh_decode_deadline(buf, &expires), 0);
+    NX_CHECK_INT(expires, 0);
+
+    pack_deadline(buf, now_sec + 60, 1000000000U);
+    NX_CHECK_INT(nx_fdh_decode_deadline(buf, &expires), -1);
+
+    pack_deadline(buf, now_sec + 60, 999999999U);
+    NX_CHECK_INT(nx_fdh_decode_deadline(buf, &expires), 1);
+    NX_CHECK(expires != 0);
+
+    pack_deadline(buf, UINT64_MAX - 1, 0);
+    NX_CHECK_INT(nx_fdh_decode_deadline(buf, &expires), -1);
+
+    pack_deadline(buf, now_sec - 1, 0);
+    NX_CHECK_INT(nx_fdh_decode_deadline(buf, &expires), -1);
+}
+
+/* A SETDUMP frame is validated as a whole before anything is committed: a
+ * corrupted tail must not leave earlier entries restored. */
+static void nx_test_setdump_frame_is_atomic(void)
+{
+    nx_fdholder holder;
+    char payload[64];
+    int fds[2];
+    unsigned remaining = 2;
+    int p1[2];
+    int p2[2];
+
+    memset(&holder, 0, sizeof(holder));
+    NX_CHECK(pipe(p1) == 0);
+    NX_CHECK(pipe(p2) == 0);
+    fds[0] = p1[0];
+    fds[1] = p2[0];
+
+    pack_deadline(payload, UINT64_MAX, 0);
+    payload[12] = 1;
+    payload[13] = 'a';
+    payload[14] = '\0';
+    /* second entry: id length 5 but the frame ends right there */
+    pack_deadline(payload + 15, UINT64_MAX, 0);
+    payload[15 + 12] = 5;
+    payload[15 + 13] = 'b';
+    payload[15 + 14] = '\0';
+    payload[15 + 15] = '\0';
+    payload[15 + 16] = '\0';
+
+    NX_CHECK_INT(nx_fdh_handle_setdump_data(&holder, -1, payload, 15 + 2, fds, 2, &remaining),
+                 EPROTO);
+    NX_CHECK(nx_fdh_find_entry(&holder, "a") == NULL);
+    NX_CHECK(nx_fdh_find_entry(&holder, "b") == NULL);
+    close(p1[0]);
+    close(p1[1]);
+    close(p2[0]);
+    close(p2[1]);
+}
+
+/* A consume RETRIEVE only removes the entry after the descriptor actually
+ * reached the client. If the frame cannot be sent, the holder keeps both the
+ * entry and its descriptor. */
+static void nx_test_consume_retrieve_failure_keeps_fd(void)
+{
+    nx_fdholder holder;
+    nx_fdh_auth auth;
+    char payload[4];
+    int sv[2];
+    int data[2];
+    int entry_fd;
+
+    memset(&holder, 0, sizeof(holder));
+    memset(&auth, 0, sizeof(auth));
+    auth.permissive = true;
+    NX_CHECK(pipe(data) == 0);
+    entry_fd = data[0];
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, "x", entry_fd, 0, false), 0);
+
+    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    close(sv[1]); /* peer is gone: sendmsg() will fail */
+    payload[0] = '1';
+    payload[1] = 1;
+    payload[2] = 'x';
+    payload[3] = '\0';
+
+    NX_CHECK_INT(nx_fdh_handle_retrieve(&holder, sv[0], payload, 4, &auth), EIO);
+    NX_CHECK(nx_fdh_find_entry(&holder, "x") != NULL);
+    NX_CHECK(fcntl(entry_fd, F_GETFD) >= 0); /* descriptor was not closed */
+    close(sv[0]);
+    close(data[1]);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -471,5 +584,8 @@ int main(void)
     NX_RUN(nx_test_fd_count_boundaries);
     NX_RUN(nx_test_entry_id_boundaries);
     NX_RUN(nx_test_write_deadline_backpressure);
+    NX_RUN(nx_test_deadline_wire_bounds);
+    NX_RUN(nx_test_setdump_frame_is_atomic);
+    NX_RUN(nx_test_consume_retrieve_failure_keeps_fd);
     NX_TEST_END();
 }

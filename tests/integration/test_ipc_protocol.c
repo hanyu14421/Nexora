@@ -234,11 +234,115 @@ static void nx_test_client_limit(void)
     nx_runtime_close(&runtime);
 }
 
+
+/* A second Manager must never unlink a live control socket: the first one
+ * keeps serving and the newcomer is refused. */
+static void nx_test_second_server_conflicts(void)
+{
+    char root_a[256];
+    char state_a[320];
+    char control_a[384];
+    char root_b[256];
+    char state_b[320];
+    char line[512];
+    nx_runtime a;
+    nx_runtime b;
+    int fd;
+
+    if (!prepare_runtime(&a, root_a, sizeof(root_a), state_a, sizeof(state_a), control_a,
+                         sizeof(control_a), "ipc-own-a")) {
+        NX_CHECK(false);
+        return;
+    }
+    if (!nx_tmp_make(root_b, sizeof(root_b), "ipc-own-b")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state_b, sizeof(state_b), "%s/state", root_b);
+    if (!nx_tmp_write(root_b, "app.service",
+                      "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
+                      "TimeoutStopSec=2\n")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_runtime_init(&b);
+    NX_CHECK_INT(nx_runtime_load(&b, root_b, state_b, "none", control_a), NX_OK);
+    NX_CHECK(nx_runtime_start(&b) != NX_OK);
+
+    fd = connect_control(control_a);
+    NX_CHECK(fd >= 0);
+    if (fd >= 0) {
+        NX_CHECK(read_line_wait(&a, fd, line, sizeof(line), 300));
+        NX_CHECK(strstr(line, "OK welcome") != NULL);
+        (void)close(fd);
+    }
+    nx_runtime_close(&b);
+    NX_CHECK_INT(nx_runtime_stop(&a), NX_OK);
+    nx_runtime_close(&a);
+}
+
+/* quit tears the connection down: commands sharing the same buffer must not
+ * be executed afterwards. */
+static void nx_test_quit_discards_trailing_commands(void)
+{
+    char root[256];
+    char state[320];
+    char control[384];
+    char line[512];
+    nx_runtime runtime;
+    int fd;
+    int lines = 0;
+    unsigned waited = 0;
+
+    if (!prepare_runtime(&runtime, root, sizeof(root), state, sizeof(state), control,
+                         sizeof(control), "ipc-quit")) {
+        NX_CHECK(false);
+        return;
+    }
+    fd = connect_control(control);
+    NX_CHECK(fd >= 0);
+    if (fd >= 0) {
+        NX_CHECK(read_line_wait(&runtime, fd, line, sizeof(line), 300));
+        NX_CHECK(strstr(line, "OK welcome") != NULL);
+        NX_CHECK(send(fd, "quit\nstart app\n", strlen("quit\nstart app\n"), 0) ==
+                 (ssize_t)strlen("quit\nstart app\n"));
+        while (waited < 300) {
+            ssize_t n = recv(fd, line, sizeof(line) - 1, MSG_DONTWAIT);
+            if (n > 0) {
+                ssize_t k;
+                line[n] = '\0';
+                for (k = 0; k < n; k++) {
+                    if (line[k] == '\n') {
+                        lines++;
+                    }
+                }
+                continue;
+            }
+            if (n == 0) {
+                break;
+            }
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                break;
+            }
+            (void)nx_runtime_poll(&runtime, 0);
+            sleep_ms(1);
+            waited++;
+        }
+        NX_CHECK_INT(lines, 1); /* the quit reply only */
+        NX_CHECK_INT(nx_manager_state(&runtime.manager, "app"), NX_SERVICE_STOPPED);
+        (void)close(fd);
+    }
+    NX_CHECK_INT(nx_runtime_stop(&runtime), NX_OK);
+    nx_runtime_close(&runtime);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_commands_and_request_ids);
     NX_RUN(nx_test_overlong_line_is_closed);
     NX_RUN(nx_test_client_limit);
+    NX_RUN(nx_test_second_server_conflicts);
+    NX_RUN(nx_test_quit_discards_trailing_commands);
     NX_TEST_END();
 }

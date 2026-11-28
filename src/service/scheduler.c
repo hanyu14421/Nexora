@@ -16,7 +16,8 @@ static bool still_needed(const nx_manager *mgr, const nx_service *dep)
     return nx_manager_active_requires(mgr, dep->unit.name) > 0;
 }
 
-void nx_mgr_release_unused_dependencies(nx_manager *mgr, const char *name, bool *visited)
+static void release_from(nx_manager *mgr, const char *name, bool *visited,
+                         bool allow_active_root)
 {
     nx_service *svc;
     size_t deps[NX_UNIT_MAX];
@@ -31,7 +32,10 @@ void nx_mgr_release_unused_dependencies(nx_manager *mgr, const char *name, bool 
         visited = local;
     }
     svc = nx_mgr_find_service(mgr, name);
-    if (svc == NULL || nx_lifecycle_state(&svc->life) != NX_SERVICE_STOPPED) {
+    if (svc == NULL) {
+        return;
+    }
+    if (!allow_active_root && nx_lifecycle_state(&svc->life) != NX_SERVICE_STOPPED) {
         return;
     }
     {
@@ -45,7 +49,7 @@ void nx_mgr_release_unused_dependencies(nx_manager *mgr, const char *name, bool 
     for (i = 0; i < dep_count; i++) {
         nx_service *dep = &mgr->services[deps[i]];
         if (nx_lifecycle_state(&dep->life) == NX_SERVICE_STOPPED) {
-            nx_mgr_release_unused_dependencies(mgr, dep->unit.name, visited);
+            release_from(mgr, dep->unit.name, visited, false);
             continue;
         }
         if (still_needed(mgr, dep)) {
@@ -58,7 +62,7 @@ void nx_mgr_release_unused_dependencies(nx_manager *mgr, const char *name, bool 
         }
         if (nx_mgr_stop_with_release(mgr, dep->unit.name, false) == NX_OK &&
             nx_lifecycle_state(&dep->life) == NX_SERVICE_STOPPED) {
-            nx_mgr_release_unused_dependencies(mgr, dep->unit.name, visited);
+            release_from(mgr, dep->unit.name, visited, false);
         }
     }
     /* Wants edges are weak activation hints. They do not keep a unit alive
@@ -68,7 +72,7 @@ void nx_mgr_release_unused_dependencies(nx_manager *mgr, const char *name, bool 
     for (i = 0; i < dep_count; i++) {
         nx_service *dep = &mgr->services[deps[i]];
         if (nx_lifecycle_state(&dep->life) == NX_SERVICE_STOPPED) {
-            nx_mgr_release_unused_dependencies(mgr, dep->unit.name, visited);
+            release_from(mgr, dep->unit.name, visited, false);
             continue;
         }
         if (still_needed(mgr, dep)) {
@@ -76,7 +80,21 @@ void nx_mgr_release_unused_dependencies(nx_manager *mgr, const char *name, bool 
         }
         if (nx_mgr_stop_with_release(mgr, dep->unit.name, false) == NX_OK &&
             nx_lifecycle_state(&dep->life) == NX_SERVICE_STOPPED) {
-            nx_mgr_release_unused_dependencies(mgr, dep->unit.name, visited);
+            release_from(mgr, dep->unit.name, visited, false);
         }
     }
+}
+
+void nx_mgr_release_unused_dependencies(nx_manager *mgr, const char *name, bool *visited)
+{
+    release_from(mgr, name, visited, false);
+}
+
+/* A failed start leaves the target inactive (FAILED/STOPPED) but it may already
+ * hold implicitly activated dependencies. Reclaim them by walking the same
+ * closure from the failed target; the root is exempt from the "must be
+ * STOPPED" check because it never reached RUNNING. */
+void nx_mgr_release_after_failed_start(nx_manager *mgr, const char *name)
+{
+    release_from(mgr, name, NULL, true);
 }

@@ -75,13 +75,31 @@ int nx_fdh_decode_deadline(const char *p, uint64_t *expires_ms)
         *expires_ms = 0;
         return 0;
     }
+    /* Wire fields come from an authorized but still untrusted client: reject
+     * values that would wrap on the millisecond conversion or that name an
+     * unrepresentable instant instead of silently rolling over. */
+    if (nano >= 1000000000U) {
+        return -1;
+    }
+    if (sec > (UINT64_MAX - 999ULL) / 1000ULL) {
+        return -1;
+    }
     wall = (uint64_t)time(NULL) * 1000ULL;
     {
         uint64_t deadline = sec * 1000ULL + (uint64_t)nano / 1000000ULL;
+        uint64_t delta;
+
         if (deadline <= wall) {
             return -1;
         }
-        *expires_ms = now_ms() + (deadline - wall);
+        delta = deadline - wall;
+        {
+            uint64_t now = now_ms();
+            if (delta > UINT64_MAX - now) {
+                return -1;
+            }
+            *expires_ms = now + delta;
+        }
     }
     return 1;
 }
@@ -189,7 +207,7 @@ static int handle_store(nx_fdholder *holder, const char *p, size_t len, int fds[
     return 0;
 }
 
-static int handle_retrieve(nx_fdholder *holder, int client, const char *p, size_t len,
+int nx_fdh_handle_retrieve(nx_fdholder *holder, int client, const char *p, size_t len,
                            const nx_fdh_auth *auth)
 {
     nx_fdholder_entry *e;
@@ -215,22 +233,22 @@ static int handle_retrieve(nx_fdholder *holder, int client, const char *p, size_
         return ENOENT;
     }
     fd = e->fd;
-    if (p[0] != 0) {
-        e->used = false;
-        e->fd = -1;
-        memset(e->id, 0, sizeof(e->id));
-    }
     {
         unsigned char ok = 0;
+
+        /* Send first, commit second: a consume request only removes the entry
+         * once the descriptor actually reached the client. If the frame never
+         * goes out, the holder keeps both the entry and its descriptor, so the
+         * FD cannot be lost on a broken connection. */
         if (nx_fdh_frame_send(client, &ok, 1, &fd, 1) != 0) {
-            if (p[0] != 0) {
-                close(fd);
-            }
             return EIO;
         }
     }
     if (p[0] != 0) {
-        close(fd);
+        close(fd); /* local copy; the client owns the transmitted duplicate */
+        e->used = false;
+        e->fd = -1;
+        memset(e->id, 0, sizeof(e->id));
     }
     return -1;
 }
@@ -327,7 +345,7 @@ static void serve_client_inner(nx_fdholder *holder, int client)
         break;
     case 'R':
         result = nfds != 0 ? EPROTO
-                           : handle_retrieve(holder, client, payload + 1, len - 1, &auth);
+                           : nx_fdh_handle_retrieve(holder, client, payload + 1, len - 1, &auth);
         break;
     case 'D':
         result = nfds != 0 ? EPROTO

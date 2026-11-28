@@ -41,6 +41,10 @@ int nx_fdh_put_entry_n(nx_fdholder *holder, const char *id, size_t id_len, int f
 
 /* Dump protocol handlers. Return -1 when a response was already sent,
  * otherwise an errno to reply with. */
+/* RETRIEVE handler, exported so the ownership/commit behaviour is testable
+ * without a live daemon. Returns -1 when a reply was already sent. */
+int nx_fdh_handle_retrieve(nx_fdholder *holder, int client, const char *p, size_t len,
+                           const nx_fdh_auth *auth);
 int nx_fdh_handle_getdump(nx_fdholder *holder, int client, const nx_fdh_auth *auth);
 int nx_fdh_handle_setdump_start(nx_fdholder *holder, int client, const nx_fdh_auth *auth,
                                 const char *p, size_t len, size_t nfds, unsigned *remaining);

@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/service/process.h"
@@ -141,14 +142,10 @@ nx_error nx_proc_spawn_internal(const char *command, nx_proc *proc, unsigned tim
     containment = (run_in_cgroup != NULL && run_in_cgroup[0] != '\0')
                       ? NULL
                       : nx_proc_containment_create();
-    if (pipe(pipe_fds) != 0) {
+    if (pipe2(pipe_fds, O_CLOEXEC) != 0) {
         nx_proc_destroy_or_retain(0, containment);
         return NX_ERR_IO;
     }
-    /* The handshake pipe closes on successful exec; a still-open descriptor
-     * after exec would leak into the service. */
-    (void)fcntl(pipe_fds[0], F_SETFD, FD_CLOEXEC);
-    (void)fcntl(pipe_fds[1], F_SETFD, FD_CLOEXEC);
     pid = fork();
     if (pid < 0) {
         close(pipe_fds[0]);

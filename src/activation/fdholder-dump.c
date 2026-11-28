@@ -104,21 +104,25 @@ int nx_fdh_handle_setdump_start(nx_fdholder *holder, int client, const nx_fdh_au
 int nx_fdh_handle_setdump_data(nx_fdholder *holder, int client, const char *p, size_t len,
                                int fds[], size_t nfds, unsigned *remaining)
 {
-    size_t i;
+    char ids[NX_FDHOLDER_WIRE_FDS_MAX][NX_FDHOLDER_ID_MAX];
+    uint64_t expires[NX_FDHOLDER_WIRE_FDS_MAX];
+    bool skip[NX_FDHOLDER_WIRE_FDS_MAX];
+    size_t count = 0;
     size_t used = 0;
+    size_t i;
 
-    if (nfds == 0 || nfds > *remaining || len < nfds * (12 + 2)) {
+    if (nfds == 0 || nfds > *remaining || nfds > NX_FDHOLDER_WIRE_FDS_MAX ||
+        len < nfds * (12 + 2)) {
         nx_fdh_close_fds(fds, nfds);
         return EPROTO;
     }
-    for (i = 0; i < nfds; i++) {
+    /* Pass 1: validate the whole frame without touching holder state. A bad
+     * tail must not leave a half-applied dump behind. */
+    while (used < len && count < nfds) {
         const char *s = p + used;
         size_t left = len - used;
         size_t idlen;
-        uint64_t expires_ms;
-        char id[NX_FDHOLDER_ID_MAX];
         int deadline_state;
-        int rc;
 
         if (left < 12 + 2) {
             nx_fdh_close_fds(fds, nfds);
@@ -126,31 +130,67 @@ int nx_fdh_handle_setdump_data(nx_fdholder *holder, int client, const char *p, s
         }
         idlen = (unsigned char)s[12];
         if (idlen == 0 || idlen >= NX_FDHOLDER_ID_MAX || left < 12 + 2 + idlen ||
-            s[12 + 1 + idlen] != '\0') {
+            s[12 + 1 + idlen] != '\0' || memchr(s + 13, '\0', idlen) != NULL) {
             nx_fdh_close_fds(fds, nfds);
             return EPROTO;
         }
-        memcpy(id, s + 13, idlen);
-        id[idlen] = '\0';
-        deadline_state = nx_fdh_decode_deadline(s, &expires_ms);
+        memcpy(ids[count], s + 13, idlen);
+        ids[count][idlen] = '\0';
+        for (i = 0; i < count; i++) {
+            if (strcmp(ids[i], ids[count]) == 0) {
+                nx_fdh_close_fds(fds, nfds);
+                return EBUSY;
+            }
+        }
+        deadline_state = nx_fdh_decode_deadline(s, &expires[count]);
+        /* An already expired entry is dropped, not restored (same as STORE). */
+        skip[count] = deadline_state < 0;
+        if (deadline_state == 0) {
+            expires[count] = 0;
+        }
         used += 12 + 2 + idlen;
-        if (deadline_state < 0) {
+        count++;
+    }
+    if (used != len || count != nfds) {
+        nx_fdh_close_fds(fds, nfds);
+        return EPROTO;
+    }
+    {
+        size_t free_slots = 0;
+        size_t need = 0;
+
+        for (i = 0; i < NX_FDHOLDER_MAX; i++) {
+            if (!holder->entries[i].used) {
+                free_slots++;
+            }
+        }
+        for (i = 0; i < count; i++) {
+            if (!skip[i] && nx_fdh_find_entry(holder, ids[i]) == NULL) {
+                need++;
+            }
+        }
+        if (need > free_slots) {
+            nx_fdh_close_fds(fds, nfds);
+            return ENFILE;
+        }
+    }
+    /* Pass 2: commit everything validated above. */
+    for (i = 0; i < count; i++) {
+        int rc;
+
+        if (skip[i]) {
             close(fds[i]);
             fds[i] = -1;
             (*remaining)--;
             continue;
         }
-        rc = nx_fdh_put_entry(holder, id, fds[i], deadline_state == 0 ? 0 : expires_ms, true);
+        rc = nx_fdh_put_entry(holder, ids[i], fds[i], expires[i], true);
         if (rc != 0) {
             nx_fdh_close_fds(fds, nfds);
             return rc;
         }
         fds[i] = -1;
         (*remaining)--;
-    }
-    if (used != len) {
-        nx_fdh_close_fds(fds, nfds);
-        return EPROTO;
     }
     if (*remaining > 0) {
         (void)nx_fdh_reply(client, EAGAIN);

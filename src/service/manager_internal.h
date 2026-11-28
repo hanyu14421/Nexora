@@ -20,6 +20,7 @@ void nx_mgr_emit_custom(nx_manager *mgr, nx_event_type type, const char *module,
                         const char *unit, nx_error result, const char *message, int pid);
 void nx_mgr_set_release(const nx_manager *mgr, const char *name);
 void nx_mgr_release_unused_dependencies(nx_manager *mgr, const char *name, bool *visited);
+void nx_mgr_release_after_failed_start(nx_manager *mgr, const char *name);
 nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool release);
 nx_service *nx_mgr_find_service(nx_manager *mgr, const char *name);
 bool nx_mgr_list_contains(const char *list, size_t count, const char *name);

@@ -17,6 +17,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 #include "nexora/common/activation.h"
 #include "nexora/common/error.h"
@@ -104,6 +105,9 @@ typedef struct {
     char log_dir[NX_SOCKET_ADDR_MAX];
     bool backpressure; /* Accept=yes handler limit reached: do not accept now */
     bool owns_path; /* BIND created the Unix path; unlink it on close */
+    bool path_identity_valid; /* dev/ino of the node created by bind() */
+    dev_t path_dev;
+    ino_t path_ino;
     char unix_path[NX_SOCKET_ADDR_MAX];
     unsigned port; /* TCP/UDP bound port, 0 for Unix */
 } nx_socket_runtime;

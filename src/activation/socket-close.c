@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/activation/socket.h"
+#include "socket-internal.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -27,15 +28,28 @@ nx_error nx_activation_close(nx_activation *act)
             act->sockets[i].fd = -1;
         }
         if (act->sockets[i].owns_path && act->sockets[i].unix_path[0] != '\0') {
+            nx_socket_runtime *rt = &act->sockets[i];
             /* Only the path this manager successfully bound is removed. Keep
              * the ownership record if unlink fails so a later close can retry. */
-            int rc = act->unlink_hook != NULL ? act->unlink_hook(act->sockets[i].unix_path)
-                                              : unlink(act->sockets[i].unix_path);
-            if (rc != 0 && errno != ENOENT) {
-                failed = true;
-            } else {
-                act->sockets[i].owns_path = false;
-                act->sockets[i].unix_path[0] = '\0';
+            if (rt->path_identity_valid &&
+                !nx_socket_path_is_owned(rt->unix_path, rt)) {
+                /* The pathname no longer names our socket node: somebody
+                 * replaced it, so never unlink the replacement. */
+                rt->owns_path = false;
+                rt->path_identity_valid = false;
+                rt->unix_path[0] = '\0';
+                continue;
+            }
+            {
+                int rc = act->unlink_hook != NULL ? act->unlink_hook(rt->unix_path)
+                                                  : unlink(rt->unix_path);
+                if (rc != 0 && errno != ENOENT) {
+                    failed = true;
+                } else {
+                    rt->owns_path = false;
+                    rt->path_identity_valid = false;
+                    rt->unix_path[0] = '\0';
+                }
             }
         }
     }

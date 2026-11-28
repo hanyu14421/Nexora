@@ -142,6 +142,16 @@ static void read_client(nx_ipc_server *ipc, nx_ipc_client *client)
             if (client->in[i] == '\n' || client->in[i] == '\r') {
                 client->in[i] = '\0';
                 nx_ipc_handle_command(ipc, client, client->in);
+                if (!client->active) {
+                    return;
+                }
+                if (client->overrun || client->close_after_flush) {
+                    /* Once the connection is being torn down, the rest of the
+                     * buffered input belongs to it: discard, never execute. */
+                    client->in_len = 0;
+                    flush_client(ipc, client);
+                    return;
+                }
                 keep = client->in_len - i - 1;
                 if (keep > 0) {
                     memcpy(client->in, client->in + i + 1, keep);
@@ -295,6 +305,68 @@ void nx_ipc_init(nx_ipc_server *ipc)
     }
 }
 
+static int socket_is_live(const char *path)
+{
+    struct sockaddr_un addr;
+    int fd;
+    int live;
+
+    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    (void)snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+        live = 1;
+    } else if (errno == ECONNREFUSED || errno == ENOENT) {
+        live = 0;
+    } else {
+        live = -1;
+    }
+    close(fd);
+    return live;
+}
+
+/* A pathname is only ours to unlink while it still names the inode we bound. */
+static bool path_is_ours(const nx_ipc_server *ipc)
+{
+    struct stat st;
+
+    if (!ipc->path_identity_valid) {
+        return false;
+    }
+    if (lstat(ipc->path, &st) != 0) {
+        return false;
+    }
+    return st.st_dev == ipc->path_dev && st.st_ino == ipc->path_ino;
+}
+
+static int unlink_owned_path(nx_ipc_server *ipc)
+{
+    int rc;
+
+    if (!ipc->path_owned || ipc->path[0] == '\0') {
+        return 0;
+    }
+    if (ipc->path_identity_valid && !path_is_ours(ipc)) {
+        /* Somebody replaced the pathname after bind(): it is not our socket
+         * node any more, so never unlink it. Just drop our ownership claim. */
+        ipc->path_owned = false;
+        ipc->path_identity_valid = false;
+        return 0;
+    }
+    rc = ipc->unlink_hook != NULL ? ipc->unlink_hook(ipc->path) : unlink(ipc->path);
+    if (rc != 0 && errno != ENOENT) {
+        return -1;
+    }
+    ipc->path_owned = false;
+    ipc->path_identity_valid = false;
+    ipc->path[0] = '\0';
+    return 0;
+}
+
 nx_error nx_ipc_start(nx_ipc_server *ipc, const char *path, nx_manager *manager,
                       nx_activation *activation, nx_timers *timers, nx_event_bus *events)
 {
@@ -317,11 +389,20 @@ nx_error nx_ipc_start(nx_ipc_server *ipc, const char *path, nx_manager *manager,
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (lstat(path, &st) == 0) {
+        int live;
         if (!S_ISSOCK(st.st_mode)) {
             set_error(ipc, "control path exists and is not a socket: %s", path);
             return NX_ERR_CONFLICT;
         }
-        if (unlink(path) != 0) {
+        /* Never remove a socket while a live listener still owns it: that
+         * would leave the old Manager running with a second listener. */
+        live = socket_is_live(path);
+        if (live != 0) {
+            set_error(ipc, live > 0 ? "control socket already has a live listener: %s"
+                                    : "cannot probe existing control socket: %s", path);
+            return live > 0 ? NX_ERR_CONFLICT : NX_ERR_IO;
+        }
+        if (unlink(path) != 0 && errno != ENOENT) {
             set_error(ipc, "cannot remove stale control socket: %s", strerror(errno));
             return NX_ERR_IO;
         }
@@ -349,9 +430,39 @@ nx_error nx_ipc_start(nx_ipc_server *ipc, const char *path, nx_manager *manager,
     (void)snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
     ipc->fd = fd;
     (void)snprintf(ipc->path, sizeof(ipc->path), "%s", path);
+    /* Ownership is claimed only after bind() succeeds, so a loser of a
+     * creation race can never unlink the winner's socket. */
+    ipc->path_owned = false;
+    ipc->path_identity_valid = false;
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        if (errno == EADDRINUSE) {
+            /* A concurrent creator won the path. Re-probe: only a dead
+             * listener may be replaced, and only once. */
+            int live = socket_is_live(path);
+            if (live == 0 && unlink(path) == 0 &&
+                bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+                /* fall through to the accepted-bind path below */
+            } else {
+                set_error(ipc, "control socket already in use: %s", path);
+                (void)close(fd);
+                ipc->fd = -1;
+                return NX_ERR_CONFLICT;
+            }
+        } else {
+            set_error(ipc, "bind failed: %s", strerror(errno));
+            (void)close(fd);
+            ipc->fd = -1;
+            return NX_ERR_IO;
+        }
+    }
     ipc->path_owned = true;
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 16) != 0) {
-        set_error(ipc, "bind/listen failed: %s", strerror(errno));
+    if (lstat(path, &st) == 0 && S_ISSOCK(st.st_mode)) {
+        ipc->path_dev = st.st_dev;
+        ipc->path_ino = st.st_ino;
+        ipc->path_identity_valid = true;
+    }
+    if (listen(fd, 16) != 0) {
+        set_error(ipc, "listen failed: %s", strerror(errno));
         (void)nx_ipc_close(ipc);
         return NX_ERR_IO;
     }
@@ -387,14 +498,8 @@ nx_error nx_ipc_close(nx_ipc_server *ipc)
         }
         ipc->fd = -1;
     }
-    if (ipc->path_owned && ipc->path[0] != '\0') {
-        int rc = ipc->unlink_hook != NULL ? ipc->unlink_hook(ipc->path) : unlink(ipc->path);
-        if (rc != 0 && errno != ENOENT) {
-            failed = true;
-        } else {
-            ipc->path_owned = false;
-            ipc->path[0] = '\0';
-        }
+    if (unlink_owned_path(ipc) != 0) {
+        failed = true;
     }
     ipc->started = false;
     if (failed) {

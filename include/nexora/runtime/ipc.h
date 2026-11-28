@@ -69,6 +69,9 @@ typedef struct {
     char path[NX_IPC_PATH_MAX];
     bool started;     /* listener is active; poll may use it */
     bool path_owned;  /* the pathname still needs to be unlinked */
+    bool path_identity_valid; /* bind() succeeded; dev/ino identify our node */
+    dev_t path_dev;
+    ino_t path_ino;
     nx_manager *manager;
     nx_activation *activation;
     nx_timers *timers;

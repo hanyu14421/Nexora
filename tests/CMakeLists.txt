@@ -112,6 +112,7 @@ target_compile_definitions(test_fdholder_access PRIVATE
                            NX_FDHOLDER_CLI="$<TARGET_FILE:nx-fdholder>")
 add_dependencies(test_fdholder_access nx-fdholder)
 nx_add_test(test_socket_faults integration/test_socket_faults.c nexora_activation)
+nx_add_test(test_path_ownership unit/test_path_ownership.c nexora_activation)
 nx_add_test(test_socket_accept integration/test_socket_accept.c nexora_activation)
 target_compile_definitions(test_socket_accept PRIVATE
                            NX_ECHO_HELPER="$<TARGET_FILE:nx_test_echo_service>"
@@ -126,6 +127,7 @@ target_include_directories(test_service_reload PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}/../src/service)
 nx_add_test(test_timer_config unit/test_timer_config.c nexora_timer)
 nx_add_test(test_timer_runtime integration/test_timer_runtime.c nexora_timer)
+nx_add_test(test_timer_persist_recovery integration/test_timer_persist_recovery.c nexora_timer)
 nx_add_test(test_runtime integration/test_runtime.c nexora_runtime)
 nx_add_test(test_ipc_credentials integration/test_ipc_credentials.c nexora_runtime)
 nx_add_test(test_runtime_faults integration/test_runtime_faults.c nexora_runtime)

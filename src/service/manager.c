@@ -303,6 +303,10 @@ nx_error nx_manager_start(nx_manager *mgr, const char *name)
         nx_service *target = nx_mgr_find_service(mgr, name);
         if (target != NULL) {
             target->explicit_active = false;
+            target->release_pending = true;
+            /* The failed target may have already brought dependencies up:
+             * releasing them must not wait for a later stop/poll cycle. */
+            nx_mgr_release_after_failed_start(mgr, name);
         }
     }
     nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err,
