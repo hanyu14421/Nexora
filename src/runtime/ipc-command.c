@@ -1,0 +1,231 @@
+#define _GNU_SOURCE
+#define _POSIX_C_SOURCE 200809L
+
+#include "ipc-internal.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static nx_socket_runtime *find_socket(nx_ipc_server *ipc, const char *name)
+{
+    size_t i;
+
+    if (ipc == NULL || ipc->activation == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < ipc->activation->socket_count; i++) {
+        if (strcmp(ipc->activation->sockets[i].name, name) == 0) {
+            return &ipc->activation->sockets[i];
+        }
+    }
+    return NULL;
+}
+
+static nx_timer_unit *find_timer(nx_ipc_server *ipc, const char *name)
+{
+    size_t i;
+
+    if (ipc == NULL || ipc->timers == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < ipc->timers->unit_count; i++) {
+        if (strcmp(ipc->timers->units[i].name, name) == 0) {
+            return &ipc->timers->units[i];
+        }
+    }
+    return NULL;
+}
+
+static uint64_t request_id(nx_ipc_server *ipc)
+{
+    uint64_t id;
+
+    if (ipc->manager == NULL) {
+        return 0;
+    }
+    id = nx_manager_next_request_id(ipc->manager);
+    nx_manager_set_request_id(ipc->manager, id);
+    return id;
+}
+
+static void cmd_list(nx_ipc_server *ipc, nx_ipc_client *client, uint64_t req)
+{
+    size_t i;
+
+    (void)nx_ipc_appendf(client, "OK list req=%llu services=%zu sockets=%zu timers=%zu\n",
+                  (unsigned long long)req, nx_manager_count(ipc->manager),
+                  ipc->activation == NULL ? 0 : ipc->activation->socket_count,
+                  ipc->timers == NULL ? 0 : ipc->timers->unit_count);
+    for (i = 0; i < nx_manager_count(ipc->manager); i++) {
+        const nx_service *svc = &ipc->manager->services[i];
+        (void)nx_ipc_appendf(client, "SVC name=%s state=%s phase=%s explicit=%d\n", svc->unit.name,
+                      nx_service_state_name(nx_lifecycle_state(&svc->life)),
+                      nx_service_phase_name(nx_service_phase_of(svc)),
+                      svc->explicit_active ? 1 : 0);
+    }
+    if (ipc->activation != NULL) {
+        for (i = 0; i < ipc->activation->socket_count; i++) {
+            const nx_socket_runtime *rt = &ipc->activation->sockets[i];
+            (void)nx_ipc_appendf(client, "SOCKET name=%s service=%s armed=%d fd=%d\n", rt->name,
+                          rt->service, rt->armed ? 1 : 0, rt->fd);
+        }
+    }
+    if (ipc->timers != NULL) {
+        for (i = 0; i < ipc->timers->unit_count; i++) {
+            (void)nx_ipc_appendf(client, "TIMER name=%s service=%s persistent=%d\n",
+                          ipc->timers->units[i].name, ipc->timers->units[i].service,
+                          ipc->timers->units[i].persistent ? 1 : 0);
+        }
+    }
+    (void)nx_ipc_appendf(client, "END req=%llu\n", (unsigned long long)req);
+}
+
+static void cmd_status(nx_ipc_server *ipc, nx_ipc_client *client, const char *name, uint64_t req)
+{
+    const nx_service *svc;
+    nx_socket_runtime *sock;
+    nx_timer_unit *timer;
+
+    svc = nx_manager_find_const(ipc->manager, name);
+    if (svc != NULL) {
+        char reason[NX_LIFECYCLE_REASON_MAX] = "";
+        (void)nx_lifecycle_reason(&svc->life, reason, sizeof(reason));
+        char clean[NX_EVENT_MESSAGE_MAX];
+        nx_ipc_sanitize(clean, sizeof(clean), reason);
+        (void)nx_ipc_appendf(client,
+                      "OK status req=%llu kind=service unit=%s state=%s phase=%s explicit=%d "
+                      "pid=%d reason=\"%s\"\n",
+                      (unsigned long long)req, svc->unit.name,
+                      nx_service_state_name(nx_lifecycle_state(&svc->life)),
+                      nx_service_phase_name(nx_service_phase_of(svc)),
+                      svc->explicit_active ? 1 : 0, svc->has_proc ? (int)svc->proc.pid : 0,
+                      clean);
+        return;
+    }
+    sock = find_socket(ipc, name);
+    if (sock != NULL) {
+        (void)nx_ipc_appendf(client,
+                      "OK status req=%llu kind=socket unit=%s service=%s armed=%d fd=%d "
+                      "unix=\"%s\" port=%u\n",
+                      (unsigned long long)req, sock->name, sock->service, sock->armed ? 1 : 0,
+                      sock->fd, sock->unix_path, sock->port);
+        return;
+    }
+    timer = find_timer(ipc, name);
+    if (timer != NULL) {
+        (void)nx_ipc_appendf(client,
+                      "OK status req=%llu kind=timer unit=%s service=%s persistent=%d "
+                      "triggers=%zu\n",
+                      (unsigned long long)req, timer->name, timer->service,
+                      timer->persistent ? 1 : 0, timer->trigger_count);
+        return;
+    }
+    (void)nx_ipc_appendf(client, "ERR not-found req=%llu unit=%s\n", (unsigned long long)req, name);
+}
+
+static void cmd_control(nx_ipc_server *ipc, nx_ipc_client *client, const char *cmd,
+                        const char *name, uint64_t req)
+{
+    nx_error err;
+    const char *verb = "unknown";
+
+    if (ipc->manager == NULL) {
+        (void)nx_ipc_appendf(client, "ERR unavailable req=%llu\n", (unsigned long long)req);
+        return;
+    }
+    if (strcmp(cmd, "start") == 0) {
+        verb = "start";
+        err = nx_manager_start(ipc->manager, name);
+    } else if (strcmp(cmd, "stop") == 0) {
+        verb = "stop";
+        err = nx_manager_stop(ipc->manager, name);
+    } else if (strcmp(cmd, "restart") == 0) {
+        verb = "restart";
+        err = nx_manager_restart(ipc->manager, name);
+    } else if (strcmp(cmd, "reload") == 0) {
+        verb = "reload";
+        err = nx_manager_reload(ipc->manager, name);
+    } else {
+        (void)nx_ipc_appendf(client, "ERR bad-command req=%llu\n", (unsigned long long)req);
+        return;
+    }
+    if (err == NX_OK) {
+        (void)nx_ipc_appendf(client, "OK %s req=%llu unit=%s state=%s phase=%s\n", verb,
+                      (unsigned long long)req, name,
+                      nx_service_state_name(nx_manager_state(ipc->manager, name)),
+                      nx_service_phase_name(nx_manager_phase(ipc->manager, name)));
+    } else {
+        char clean[NX_EVENT_MESSAGE_MAX];
+        nx_ipc_sanitize(clean, sizeof(clean), nx_manager_error_message(ipc->manager));
+        (void)nx_ipc_appendf(client, "ERR %s req=%llu unit=%s result=%s msg=\"%s\"\n", verb,
+                      (unsigned long long)req, name, nx_error_name(err), clean);
+    }
+}
+
+void nx_ipc_handle_command(nx_ipc_server *ipc, nx_ipc_client *client, char *line)
+{
+    char *cursor = line;
+    char *cmd;
+    char *arg = NULL;
+    uint64_t req = request_id(ipc);
+
+    while (*cursor != '\0' && isspace((unsigned char)*cursor)) {
+        cursor++;
+    }
+    if (*cursor == '\0') {
+        (void)nx_ipc_appendf(client, "ERR empty req=%llu\n", (unsigned long long)req);
+        return;
+    }
+    cmd = cursor;
+    while (*cursor != '\0' && !isspace((unsigned char)*cursor)) {
+        cursor++;
+    }
+    if (*cursor != '\0') {
+        *cursor++ = '\0';
+        while (*cursor != '\0' && isspace((unsigned char)*cursor)) {
+            cursor++;
+        }
+        arg = cursor;
+    }
+    if (strcmp(cmd, "hello") == 0) {
+        (void)nx_ipc_appendf(client, "OK hello req=%llu proto=%d version=%d\n",
+                      (unsigned long long)req, NX_IPC_VERSION, NX_IPC_VERSION);
+    } else if (strcmp(cmd, "ping") == 0) {
+        (void)nx_ipc_appendf(client, "OK pong req=%llu\n", (unsigned long long)req);
+    } else if (strcmp(cmd, "list") == 0) {
+        cmd_list(ipc, client, req);
+    } else if (strcmp(cmd, "status") == 0) {
+        if (arg == NULL || arg[0] == '\0') {
+            (void)nx_ipc_appendf(client, "ERR missing-unit req=%llu\n", (unsigned long long)req);
+        } else {
+            cmd_status(ipc, client, arg, req);
+        }
+    } else if (strcmp(cmd, "start") == 0 || strcmp(cmd, "stop") == 0 ||
+               strcmp(cmd, "restart") == 0 || strcmp(cmd, "reload") == 0) {
+        if (arg == NULL || arg[0] == '\0') {
+            (void)nx_ipc_appendf(client, "ERR missing-unit req=%llu\n", (unsigned long long)req);
+        } else {
+            cmd_control(ipc, client, cmd, arg, req);
+        }
+    } else if (strcmp(cmd, "subscribe") == 0) {
+        uint64_t since = nx_event_bus_latest(ipc->events);
+        client->subscribed = true;
+        if (arg != NULL && strncmp(arg, "since=", 6) == 0) {
+            since = (uint64_t)strtoull(arg + 6, NULL, 10);
+        }
+        client->last_seq = since;
+        (void)nx_ipc_appendf(client, "OK subscribe req=%llu since=%llu\n",
+                      (unsigned long long)req, (unsigned long long)since);
+    } else if (strcmp(cmd, "unsubscribe") == 0) {
+        client->subscribed = false;
+        (void)nx_ipc_appendf(client, "OK unsubscribe req=%llu\n", (unsigned long long)req);
+    } else if (strcmp(cmd, "quit") == 0) {
+        (void)nx_ipc_appendf(client, "OK quit req=%llu\n", (unsigned long long)req);
+        client->close_after_flush = true;
+    } else {
+        (void)nx_ipc_appendf(client, "ERR bad-command req=%llu cmd=%s\n",
+                      (unsigned long long)req, cmd);
+    }
+}
