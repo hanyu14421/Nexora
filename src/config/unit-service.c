@@ -169,7 +169,9 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
         }
         seen->type = true;
         unit->kind = NX_UNIT_KIND_PROCESS;
-        unit->ready = NX_UNIT_READY_EXEC;
+        if (!seen->ready) {
+            unit->ready = NX_UNIT_READY_EXEC;
+        }
         return NX_OK;
     }
     if (strcmp(key, "ExecStart") == 0) {
@@ -344,16 +346,24 @@ nx_error nx_unit_handle_lifecycle_key(const char *key, const char *value, int li
         seen->kind = true;
         if (strcmp(value, "process") == 0) {
             unit->kind = NX_UNIT_KIND_PROCESS;
-            unit->ready = NX_UNIT_READY_EXEC;
+            if (!seen->ready) {
+                unit->ready = NX_UNIT_READY_EXEC;
+            }
         } else if (strcmp(value, "scripted") == 0) {
             unit->kind = NX_UNIT_KIND_SCRIPTED;
-            unit->ready = NX_UNIT_READY_EXIT;
+            if (!seen->ready) {
+                unit->ready = NX_UNIT_READY_EXIT;
+            }
         } else if (strcmp(value, "internal") == 0) {
             unit->kind = NX_UNIT_KIND_INTERNAL;
-            unit->ready = NX_UNIT_READY_IMMEDIATE;
+            if (!seen->ready) {
+                unit->ready = NX_UNIT_READY_IMMEDIATE;
+            }
         } else if (strcmp(value, "group") == 0) {
             unit->kind = NX_UNIT_KIND_GROUP;
-            unit->ready = NX_UNIT_READY_IMMEDIATE;
+            if (!seen->ready) {
+                unit->ready = NX_UNIT_READY_IMMEDIATE;
+            }
         } else {
             diag_set(diag, line, "Kind= must be process, scripted, internal or group");
             return NX_ERR_PARSE;

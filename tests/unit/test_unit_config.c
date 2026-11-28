@@ -222,6 +222,25 @@ static void nx_test_lifecycle_section(void)
                             "[Lifecycle]\nKind=internal\n[Service]\nExecStart=/bin/true\n",
                             &unit, &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "cannot declare ExecStart") != NULL);
+
+    NX_CHECK(!parse_text_as("grouprestart",
+                            "[Lifecycle]\nKind=group\n[Service]\nRestart=always\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "Restart") != NULL);
+
+    NX_CHECK(!parse_text_as("scriptedrestart",
+                            "[Lifecycle]\nKind=scripted\n[Service]\n"
+                            "ExecStart=/bin/true\nRestart=always\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "Restart") != NULL);
+
+    NX_CHECK(!parse_text_as("readyfirst",
+                            "[Lifecycle]\nReady=immediate\nKind=process\n[Service]\n"
+                            "ExecStart=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "not valid for Kind") != NULL);
+
+    NX_CHECK(parse_text_as("group", "[Lifecycle]\nKind=group\n[Unit]\nRequires=a\n",
+                           &unit, &diag));
+    NX_CHECK_INT(unit.kind, NX_UNIT_KIND_GROUP);
 }
 
 static void nx_test_load_dir_reports_filename(void)
