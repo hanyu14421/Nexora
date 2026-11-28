@@ -1,0 +1,181 @@
+/* Socket activation: systemd-style .socket subset with explicit limits.
+ *
+ * Supported: [Unit] Description, ListenStream (TCP IPv4/IPv6 or Unix stream),
+ * ListenDatagram (UDP IPv4/IPv6 or Unix datagram), Backlog, SocketMode,
+ * Service=, Accept=no|yes, MaxConnections, Handoff=systemd|s6,
+ * FileDescriptorName, ReusePort, KeepAlive, NoDelay, FreeBind, Broadcast,
+ * BindIPv6Only.
+ * A socket unit may be associated with exactly one service; several socket
+ * units or listen addresses may share the same service.
+ *
+ * The activation module only owns listeners and produces activation
+ * requests. It never spawns services: the Service Manager remains the only
+ * owner of process lifecycle.
+ */
+#ifndef NEXORA_ACTIVATION_SOCKET_H
+#define NEXORA_ACTIVATION_SOCKET_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "nexora/common/activation.h"
+#include "nexora/common/error.h"
+#include "nexora/config/unit.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define NX_SOCKET_UNIT_MAX 8
+#define NX_SOCKET_LISTEN_MAX 4
+#define NX_SOCKET_ENDPOINT_MAX 8
+#define NX_SOCKET_MAX 16
+#define NX_SOCKET_NAME_MAX 48
+#define NX_SOCKET_CONNECTION_MAX 8
+#define NX_SOCKET_ADDR_MAX 256
+
+/* One socket unit owns a set of endpoints. Every endpoint is the same
+ * model regardless of where the bound descriptor comes from:
+ *   BIND      - this process creates and binds the socket;
+ *   FDHOLDER  - another process bound it; retrieve it by provider/id;
+ *   IMPORTED  - a host injects an already-listening fd at runtime.
+ * Source changes where the fd is acquired, never how readiness, handoff,
+ * connection accounting or cleanup work. */
+typedef enum {
+    NX_SOCKET_SOURCE_BIND = 0,
+    NX_SOCKET_SOURCE_FDHOLDER,
+    NX_SOCKET_SOURCE_IMPORTED
+} nx_socket_source;
+
+typedef enum {
+    NX_SOCKET_KIND_STREAM = 0,
+    NX_SOCKET_KIND_DATAGRAM,
+    NX_SOCKET_KIND_ANY /* resolved from the descriptor */
+} nx_socket_kind;
+
+typedef struct {
+    nx_socket_source source;
+    nx_socket_kind kind;
+    char address[NX_SOCKET_ADDR_MAX];   /* BIND: host:port or Unix path */
+    char provider[NX_SOCKET_ADDR_MAX];  /* FDHOLDER: Unix socket path */
+    char provider_id[NX_SOCKET_NAME_MAX]; /* FDHOLDER: stored id */
+} nx_socket_endpoint;
+
+typedef struct {
+    char name[NX_SOCKET_NAME_MAX];
+    char description[128];
+    char service[NX_UNIT_NAME_MAX];
+    nx_socket_endpoint endpoints[NX_SOCKET_ENDPOINT_MAX];
+    size_t endpoint_count;
+    /* Accept=yes per-connection stdout/stderr directory. Empty inherits the
+     * manager's stdio. */
+    char log_dir[NX_SOCKET_ADDR_MAX];
+    unsigned backlog;
+    unsigned mode; /* Unix socket mode, octal value */
+    bool mode_set;
+
+    /* Accept=yes (systemd / s6 super-server style): accept one connection
+     * per event and start a managed transient handler for it. */
+    bool accept;
+    nx_fd_layout layout; /* descriptor layout for Accept=yes */
+    unsigned max_connections;
+    char fd_name[NX_SOCKET_NAME_MAX];
+    bool reuse_port;
+    bool keep_alive;
+    bool no_delay;
+    bool free_bind;
+    bool broadcast;
+    int ipv6_only; /* 0 = dual stack, 1 = IPv6 only */
+} nx_socket_unit;
+
+typedef struct {
+    char name[NX_SOCKET_NAME_MAX];
+    char description[128];
+    char service[NX_UNIT_NAME_MAX];
+    nx_socket_source source;
+    nx_socket_kind kind;
+    int fd;
+    bool datagram;
+    bool armed; /* a readiness event may produce the next request */
+    bool accept;
+    nx_fd_layout layout;
+    unsigned max_connections;
+    char fd_name[NX_SOCKET_NAME_MAX];
+    char log_dir[NX_SOCKET_ADDR_MAX];
+    bool backpressure; /* Accept=yes handler limit reached: do not accept now */
+    bool owns_path; /* BIND created the Unix path; unlink it on close */
+    char unix_path[NX_SOCKET_ADDR_MAX];
+    unsigned port; /* TCP/UDP bound port, 0 for Unix */
+} nx_socket_runtime;
+
+typedef int (*nx_activation_unlink_hook)(const char *path);
+
+typedef struct {
+    nx_socket_unit units[NX_SOCKET_UNIT_MAX];
+    size_t unit_count;
+    nx_socket_runtime sockets[NX_SOCKET_MAX];
+    size_t socket_count;
+    bool prepared;
+    bool cleanup_pending; /* a previous close retained owned resources */
+    char last_error[256];
+    nx_activation_unlink_hook unlink_hook; /* NULL uses unlink() */
+} nx_activation;
+
+/* The activation module emits the same packet the manager and process layer
+ * consume. Accept=yes sets kind=CONNECTION with exactly one fd; Accept=no
+ * sets kind=SERVICE with the listener set. */
+typedef nx_activation_packet nx_activation_request;
+
+void nx_activation_init(nx_activation *act);
+const char *nx_activation_error(const nx_activation *act);
+
+nx_error nx_activation_load_dir(nx_activation *act, const char *dir, nx_unit_diag *diag);
+nx_error nx_socket_unit_parse_file(const char *path, nx_socket_unit *unit, nx_unit_diag *diag);
+
+/* Bind all configured addresses and start listening. On any failure every
+ * listener created by this call is closed: no partially active set is left
+ * behind. */
+nx_error nx_activation_prepare(nx_activation *act);
+
+/* Import an already-listening Unix/TCP/UDP socket fd. The activation module
+ * takes ownership and closes it on nx_activation_close(). The fd must be a
+ * bound listening socket; this is the arbitrary-fd entry point used by
+ * fdholder retrieval and early-bind setups. */
+nx_error nx_activation_import_fd(nx_activation *act, const nx_socket_unit *unit, int fd);
+
+/* Retrieve and import an early-bound listener from an s6 fdholder. The holder
+ * keeps its copy; this process receives an independent fd. */
+nx_error nx_activation_import_from_fdholder(nx_activation *act, const nx_socket_unit *unit,
+                                            const char *holder_path, const char *id);
+
+/* Wait for a readiness event. On success `ready` is true and `req` contains
+ * duplicated listener fds (ownership passes to the caller). A timeout reports
+ * NX_OK with ready=false. */
+nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activation_request *req,
+                            bool *ready);
+
+/* Close all listener fds but keep parsed configuration for a later prepare.
+ * Returns NX_ERR_IO if a close/unlink failed; the error text stays in
+ * nx_activation_error(). */
+nx_error nx_activation_close(nx_activation *act);
+
+/* Allow the named service's listeners to produce a new activation request.
+ * nx_activation_wait() disarms a service when it emits one request, so a
+ * listener whose queued connection has not been consumed yet cannot spin the
+ * caller. Call this when the service has exited (or after any state where a
+ * fresh activation is meaningful), or pass NULL to rearm every service.
+ * nx-activate does this automatically for stopped/failed units. */
+void nx_activation_rearm(nx_activation *act, const char *service);
+
+/* Accept=yes backpressure: while full is true the named listener is left in
+ * the kernel queue and nx_activation_wait() will not accept from it. Clear it
+ * when a managed handler exits. */
+void nx_activation_set_backpressure(nx_activation *act, const char *socket_name, bool full);
+
+unsigned nx_activation_bound_port(const nx_activation *act, const char *socket_name);
+const nx_socket_runtime *nx_activation_find(const nx_activation *act, const char *socket_name);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* NEXORA_ACTIVATION_SOCKET_H */
