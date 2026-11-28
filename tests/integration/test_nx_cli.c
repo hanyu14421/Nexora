@@ -1,0 +1,143 @@
+/* Behaviour test for the unified nx entry point: exit codes, help text,
+ * verify routing and delegation to a module front end. */
+#define _POSIX_C_SOURCE 200809L
+
+#include "harness.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#ifndef NX_CLI
+#define NX_CLI "nx"
+#endif
+
+static int run_quiet(const char *command)
+{
+    int status = system(command);
+
+    if (status == -1) {
+        return -1;
+    }
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    return -2;
+}
+
+static void fixtures(const char *tail, char *out, size_t cap)
+{
+    const char *root = getenv("NX_FIXTURES");
+
+    if (root == NULL) {
+        root = "tests/fixtures";
+    }
+    (void)snprintf(out, cap, "%s/%s", root, tail);
+}
+
+static void nx_test_help_is_discoverable(void)
+{
+    char path[128];
+    char command[512];
+    FILE *f;
+    bool saw_verify = false;
+    bool saw_service = false;
+    bool saw_exit_codes = false;
+
+    (void)snprintf(path, sizeof(path), "/tmp/nx-cli-help-%ld.txt", (long)getpid());
+    (void)snprintf(command, sizeof(command), "%s help > %s 2>&1", NX_CLI, path);
+    NX_CHECK_INT(run_quiet(command), 0);
+    f = fopen(path, "r");
+    NX_CHECK(f != NULL);
+    if (f != NULL) {
+        char line[256];
+        while (fgets(line, sizeof(line), f) != NULL) {
+            if (strstr(line, "verify") != NULL) {
+                saw_verify = true;
+            }
+            if (strstr(line, "service") != NULL) {
+                saw_service = true;
+            }
+            if (strstr(line, "exit codes") != NULL) {
+                saw_exit_codes = true;
+            }
+        }
+        (void)fclose(f);
+    }
+    NX_CHECK(saw_verify);
+    NX_CHECK(saw_service);
+    NX_CHECK(saw_exit_codes);
+    (void)remove(path);
+
+    /* `nx` without a command is a usage error, not a silent success. */
+    (void)snprintf(command, sizeof(command), "%s > /dev/null 2>&1", NX_CLI);
+    NX_CHECK_INT(run_quiet(command), 2);
+    (void)snprintf(command, sizeof(command), "%s definitely-not-a-command > /dev/null 2>&1",
+                   NX_CLI);
+    NX_CHECK_INT(run_quiet(command), 2);
+}
+
+static void nx_test_verify_exit_codes(void)
+{
+    char dir[512];
+    char command[768];
+
+    fixtures("verify/ok", dir, sizeof(dir));
+    (void)snprintf(command, sizeof(command), "%s verify %s > /dev/null 2>&1", NX_CLI, dir);
+    NX_CHECK_INT(run_quiet(command), 0);
+
+    fixtures("verify/bad", dir, sizeof(dir));
+    (void)snprintf(command, sizeof(command), "%s verify %s > /dev/null 2>&1", NX_CLI, dir);
+    NX_CHECK_INT(run_quiet(command), 1);
+
+    /* Usage errors keep their own exit code so scripts can tell them apart. */
+    (void)snprintf(command, sizeof(command), "%s verify > /dev/null 2>&1", NX_CLI);
+    NX_CHECK_INT(run_quiet(command), 2);
+    (void)snprintf(command, sizeof(command), "%s verify --bogus /tmp > /dev/null 2>&1", NX_CLI);
+    NX_CHECK_INT(run_quiet(command), 2);
+}
+
+static void nx_test_verify_is_read_only(void)
+{
+    char dir[512];
+    char command[768];
+    char probe[640];
+    FILE *f;
+
+    fixtures("verify/ok", dir, sizeof(dir));
+    (void)snprintf(probe, sizeof(probe), "%s/web.socket", dir);
+    f = fopen(probe, "r");
+    NX_CHECK(f != NULL);
+    if (f != NULL) {
+        (void)fclose(f);
+    }
+    (void)snprintf(command, sizeof(command),
+                   "%s verify %s --json > /dev/null 2>&1", NX_CLI, dir);
+    NX_CHECK_INT(run_quiet(command), 0);
+    /* Nothing was created next to the units: the checker owns no runtime state. */
+    (void)snprintf(probe, sizeof(probe), "%s/..verify-state", dir);
+    NX_CHECK_INT(access(probe, F_OK), -1);
+}
+
+static void nx_test_delegation_keeps_exit_code(void)
+{
+    char command[512];
+
+    (void)snprintf(command, sizeof(command), "%s env > /dev/null 2>&1", NX_CLI);
+    NX_CHECK_INT(run_quiet(command), 0);
+    /* The delegated program owns its argument errors. */
+    (void)snprintf(command, sizeof(command), "%s service > /dev/null 2>&1", NX_CLI);
+    NX_CHECK_INT(run_quiet(command), 2);
+}
+
+int main(void)
+{
+    NX_TEST_BEGIN();
+    NX_RUN(nx_test_help_is_discoverable);
+    NX_RUN(nx_test_verify_exit_codes);
+    NX_RUN(nx_test_verify_is_read_only);
+    NX_RUN(nx_test_delegation_keeps_exit_code);
+    NX_TEST_END();
+}

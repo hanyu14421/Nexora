@@ -1,0 +1,8 @@
+[Unit]
+Description=web front end
+Requires=db.service
+After=db.service
+
+[Service]
+Type=simple
+ExecStart=/bin/true

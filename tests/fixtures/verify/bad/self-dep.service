@@ -1,0 +1,5 @@
+[Unit]
+Requires=self-dep.service
+
+[Service]
+ExecStart=/bin/true

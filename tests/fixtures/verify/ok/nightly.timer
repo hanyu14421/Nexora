@@ -1,0 +1,6 @@
+[Unit]
+Description=nightly backup
+
+[Timer]
+OnCalendar=daily
+Unit=db.service

@@ -1,0 +1,6 @@
+[Unit]
+Description=database stand-in
+
+[Service]
+Type=simple
+ExecStart=/bin/sleep 1

@@ -1,0 +1,6 @@
+[Unit]
+Requires=other.service
+Conflicts=other.service
+
+[Service]
+ExecStart=/bin/true

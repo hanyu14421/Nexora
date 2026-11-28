@@ -1,0 +1,6 @@
+[Unit]
+Description=cycle b
+After=cycle-a.service
+
+[Service]
+ExecStart=/bin/true
