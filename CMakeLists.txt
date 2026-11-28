@@ -48,6 +48,13 @@ function(nx_apply_warnings target)
   if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(${target} PRIVATE ${NEXORA_WARNINGS})
     if(NOT NEXORA_FORTIFY_PREDEFINED)
+      # glibc rejects _FORTIFY_SOURCE under -O0 ("requires compiling with
+      # optimization"). Keep the hardening, but use -Og for Debug/default
+      # builds so the compiler still defines __OPTIMIZE__ without switching
+      # to a release optimization level.
+      if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "")
+        target_compile_options(${target} PRIVATE -Og)
+      endif()
       target_compile_definitions(${target} PRIVATE _FORTIFY_SOURCE=2)
     endif()
   endif()
