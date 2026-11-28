@@ -1,0 +1,4 @@
+254 189 0:47 / / rw,relatime shared:1 - ext4 /dev/vda1 rw
+263 254 0:54 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+267 254 0:22 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs rw
+268 267 0:27 / /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw
