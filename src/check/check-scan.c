@@ -369,6 +369,14 @@ static void dfs(nx_check_catalog *catalog, size_t node, size_t depth)
     catalog->color[node] = 2;
 }
 
+/* Some GCC versions at -Og lose track of the aggregate zero initializer once
+ * the unit is passed to the out-of-line parser, and report the already
+ * initialized service array as maybe-uninitialized. The parsers memset the
+ * whole unit as well, so keep the suppression local to this function. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 static void check_service_reference(nx_check_catalog *catalog, size_t index)
 {
     nx_check_report *report = catalog->report;
@@ -408,6 +416,9 @@ static void check_service_reference(nx_check_catalog *catalog, size_t index)
                        "referenced service has no .service unit in this directory",
                        "补上目标服务的 .service 文件，避免激活时找不到服务");
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 void nx_check_dir(nx_check_report *report, const char *dir)
 {
