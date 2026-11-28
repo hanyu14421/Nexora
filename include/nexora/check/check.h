@@ -30,7 +30,9 @@ extern "C" {
 #endif
 
 #define NX_CHECK_ISSUE_MAX 192
-#define NX_CHECK_UNIT_MAX 48
+/* Same ceiling as the manager: a directory the checker accepts must also fit
+ * into NX_UNIT_MAX units at runtime. */
+#define NX_CHECK_UNIT_MAX NX_UNIT_MAX
 #define NX_CHECK_FILE_MAX 512
 #define NX_CHECK_NAME_MAX 48
 #define NX_CHECK_MSG_MAX 220
@@ -58,16 +60,24 @@ typedef struct {
     size_t count;      /* stored issues */
     size_t suppressed; /* issues dropped because the list was full */
     size_t files;      /* unit files the checker looked at */
+    /* Totals are counted independently of storage: a truncated report must
+     * never turn an error into a pass. */
+    size_t errors_total;
+    size_t warnings_total;
+    size_t unverified_total;
 } nx_check_report;
 
 void nx_check_report_init(nx_check_report *report);
 
 /* Append one finding. Returns false when the issue list is full; the drop is
- * counted in report->suppressed so a truncated report is never silent. */
+ * counted in report->suppressed so a truncated report is never silent. The
+ * severity totals keep counting regardless. */
 bool nx_check_add(nx_check_report *report, nx_check_severity severity, const char *file, int line,
                   const char *unit, const char *section, const char *key, const char *message,
                   const char *hint);
 
+/* Number of findings of one severity seen in total, including ones that could
+ * not be stored. */
 size_t nx_check_count(const nx_check_report *report, nx_check_severity severity);
 const char *nx_check_severity_name(nx_check_severity severity);
 
@@ -85,8 +95,9 @@ void nx_check_timer_unit(const nx_timer_unit *unit, const char *file, nx_check_r
  * Socket/Timer Service= targets. */
 void nx_check_dir(nx_check_report *report, const char *dir);
 
-/* 0 when only warnings/unverified findings exist; 1 when any error does, or
- * when strict mode sees any warning. */
+/* 0 when only warnings/unverified findings exist; 1 when any error does (even
+ * one that was not stored because the report was full), or when strict mode
+ * sees any warning. */
 int nx_check_exit_code(const nx_check_report *report, bool strict);
 
 void nx_check_print_text(const nx_check_report *report, FILE *out);

@@ -41,6 +41,21 @@ bool nx_check_add(nx_check_report *report, nx_check_severity severity, const cha
     if (report == NULL) {
         return false;
     }
+    /* Totals are kept before the capacity check: a full report must still
+     * drive the exit code and the summary. */
+    switch (severity) {
+    case NX_CHECK_ERROR:
+        report->errors_total++;
+        break;
+    case NX_CHECK_WARNING:
+        report->warnings_total++;
+        break;
+    case NX_CHECK_UNVERIFIED:
+        report->unverified_total++;
+        break;
+    default:
+        break;
+    }
     if (report->count >= NX_CHECK_ISSUE_MAX) {
         report->suppressed++;
         return false;
@@ -74,18 +89,19 @@ const char *nx_check_severity_name(nx_check_severity severity)
 
 size_t nx_check_count(const nx_check_report *report, nx_check_severity severity)
 {
-    size_t i;
-    size_t n = 0;
-
     if (report == NULL) {
         return 0;
     }
-    for (i = 0; i < report->count; i++) {
-        if (report->issues[i].severity == severity) {
-            n++;
-        }
+    switch (severity) {
+    case NX_CHECK_ERROR:
+        return report->errors_total;
+    case NX_CHECK_WARNING:
+        return report->warnings_total;
+    case NX_CHECK_UNVERIFIED:
+        return report->unverified_total;
+    default:
+        return 0;
     }
-    return n;
 }
 
 int nx_check_exit_code(const nx_check_report *report, bool strict)
