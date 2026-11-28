@@ -1,0 +1,550 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "nexora/service/manager.h"
+
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "manager_internal.h"
+#include "process_internal.h"
+#include "nexora/service/dependency.h"
+
+uint64_t nx_mgr_now_ms(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+void nx_mgr_set_reason(nx_service *svc, const char *reason)
+{
+    if (reason == NULL) {
+        return;
+    }
+    nx_lifecycle_note(&svc->life, reason);
+}
+
+bool nx_mgr_set_state(nx_service *svc, nx_service_state to, const char *reason)
+{
+    nx_service_state from;
+    bool changed;
+
+    if (svc == NULL) {
+        return false;
+    }
+    from = nx_lifecycle_state(&svc->life);
+    changed = nx_lifecycle_transition(&svc->life, to, nx_mgr_now_ms(), reason);
+    if (changed) {
+        nx_mgr_emit_state_event(svc, from, to, reason);
+    }
+    return changed;
+}
+
+nx_service *nx_mgr_find_service(nx_manager *mgr, const char *name)
+{
+    size_t i;
+
+    if (mgr == NULL || name == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < mgr->count; i++) {
+        if (strcmp(mgr->services[i].unit.name, name) == 0) {
+            return &mgr->services[i];
+        }
+    }
+    return NULL;
+}
+
+void nx_manager_init(nx_manager *mgr)
+{
+    if (mgr == NULL) {
+        return;
+    }
+    memset(mgr, 0, sizeof(*mgr));
+}
+
+const char *nx_manager_error_message(const nx_manager *mgr)
+{
+    return mgr == NULL ? "" : mgr->last_error;
+}
+
+nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *diag)
+{
+    nx_unit units[NX_UNIT_MAX];
+    size_t count = 0;
+    size_t i;
+    nx_error err;
+
+    if (mgr == NULL || dir == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    nx_manager_init(mgr);
+    err = nx_unit_load_dir(dir, units, NX_UNIT_MAX, &count, diag);
+    if (err != NX_OK) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s", nx_unit_diag_message(diag));
+        return err;
+    }
+    for (i = 0; i < count; i++) {
+        nx_service *svc = &mgr->services[i];
+        memset(svc, 0, sizeof(*svc));
+        svc->unit = units[i];
+        svc->owner = mgr;
+        svc->last_exit_code = -1;
+        nx_proc_init(&svc->exec_stop);
+        nx_lifecycle_init(&svc->life, NX_SERVICE_STOPPED, nx_mgr_now_ms(), "loaded");
+    }
+    mgr->count = count;
+    err = nx_service_graph_build(&mgr->graph, units, count, diag);
+    if (err != NX_OK) {
+        mgr->count = 0;
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s",
+                       nx_unit_diag_message(diag));
+        return err;
+    }
+    return NX_OK;
+}
+
+size_t nx_manager_count(const nx_manager *mgr)
+{
+    return mgr == NULL ? 0 : mgr->count;
+}
+
+nx_service *nx_manager_find(nx_manager *mgr, const char *name)
+{
+    return nx_mgr_find_service(mgr, name);
+}
+
+const nx_service *nx_manager_find_const(const nx_manager *mgr, const char *name)
+{
+    if (mgr == NULL || name == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < mgr->count; i++) {
+        if (strcmp(mgr->services[i].unit.name, name) == 0) {
+            return &mgr->services[i];
+        }
+    }
+    return NULL;
+}
+
+nx_service_state nx_manager_state(const nx_manager *mgr, const char *name)
+{
+    const nx_service *svc = nx_manager_find_const(mgr, name);
+
+    return svc == NULL ? NX_SERVICE_FAILED : nx_lifecycle_state(&svc->life);
+}
+
+bool nx_mgr_list_contains(const char *list, size_t count, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        if (strcmp(list + i * NX_UNIT_NAME_MAX, name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void nx_mgr_propagate_failure(nx_manager *mgr, const nx_service *failed)
+{
+    size_t i;
+    for (i = 0; i < mgr->count; i++) {
+        nx_service *svc = &mgr->services[i];
+        nx_service_state state;
+        if (svc == failed) {
+            continue;
+        }
+        if (!nx_mgr_list_contains((const char *)svc->unit.requires,
+                                  svc->unit.requires_count, failed->unit.name)) {
+            continue;
+        }
+        state = nx_lifecycle_state(&svc->life);
+        if (state == NX_SERVICE_FAILED && svc->restart_pending) {
+            svc->restart_pending = false;
+            nx_mgr_set_reason(svc, "restart canceled: required service failed");
+            nx_mgr_propagate_failure(mgr, svc);
+            continue;
+        }
+        if (state != NX_SERVICE_RUNNING) {
+            continue;
+        }
+        if (!nx_mgr_set_state(svc, NX_SERVICE_STOPPING, "required service failed")) {
+            continue;
+        }
+        svc->fail_after_stop = true;
+        svc->stop_deadline_ms = nx_mgr_now_ms() + (uint64_t)svc->unit.timeout_stop_sec * 1000u;
+        if (svc->has_proc) {
+            (void)nx_proc_signal(&svc->proc, SIGTERM);
+        }
+    }
+}
+
+static void schedule_restart(nx_manager *mgr, nx_service *svc, const char *why)
+{
+    uint64_t now = nx_mgr_now_ms();
+
+    if (!nx_mgr_restart_budget_take(&svc->unit, &svc->restart_count,
+                                    &svc->restart_window_start_ms, now)) {
+        svc->restart_pending = false;
+        (void)nx_mgr_set_state(svc, NX_SERVICE_FAILED, "start limit reached");
+        nx_mgr_propagate_failure(mgr, svc);
+        return;
+    }
+    svc->restart_pending = true;
+    svc->restart_at_ms = now + (uint64_t)svc->unit.restart_sec * 1000u;
+    if (!nx_mgr_set_state(svc, NX_SERVICE_FAILED, why)) {
+        nx_mgr_set_reason(svc, why);
+    }
+}
+
+void nx_mgr_handle_exit(nx_manager *mgr, nx_service *svc)
+{
+    char why[128];
+    nx_proc_group_quiescence quiescence;
+
+    quiescence = nx_proc_group_state(&svc->proc);
+    if (svc->proc.exited) {
+        nx_proc_reap(&svc->proc);
+    }
+    if (!svc->proc.reaped) {
+        /* waitpid() failed for something other than ECHILD. Do not release
+         * lifecycle ownership or the containment while the leader may still
+         * be unreaped; a later poll will retry. */
+        nx_mgr_set_reason(svc, "reap failed; retaining supervision");
+        return;
+    }
+    if (svc->proc.containment != NULL) {
+        nx_mgr_set_reason(svc, "containment cleanup failed; retaining supervision");
+        return;
+    }
+    svc->has_proc = false;
+    svc->group_kill_sent = false;
+    svc->last_exit_code = svc->proc.signaled ? -1 : svc->proc.code;
+    svc->last_signal = svc->proc.signaled ? svc->proc.signal : 0;
+    if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING) {
+        if (svc->fail_after_stop) {
+            (void)nx_mgr_set_state(svc, NX_SERVICE_FAILED, "required service failed");
+            nx_mgr_propagate_failure(mgr, svc);
+        } else if (quiescence == NX_PROC_GROUP_EMPTY_BEST_EFFORT) {
+            (void)nx_mgr_set_state(svc, NX_SERVICE_STOPPED,
+                                   "stopped (best-effort group quiescence; cooperative "
+                                   "containment)");
+        } else {
+            (void)nx_mgr_set_state(svc, NX_SERVICE_STOPPED, "stopped");
+        }
+        return;
+    }
+    if (svc->proc.signaled) {
+        (void)snprintf(why, sizeof(why), "exited on signal %d", svc->proc.signal);
+    } else {
+        (void)snprintf(why, sizeof(why), "exited with code %d", svc->proc.code);
+    }
+    if (nx_mgr_restart_policy_matches(&svc->unit, svc->last_exit_code, svc->last_signal)) {
+        schedule_restart(mgr, svc, why);
+        return;
+    }
+    if (!svc->proc.signaled && svc->proc.code == 0) {
+        if (quiescence == NX_PROC_GROUP_EMPTY_BEST_EFFORT) {
+            (void)snprintf(why, sizeof(why),
+                           "exited with code 0 (best-effort group quiescence; cooperative "
+                           "containment)");
+        }
+        (void)nx_mgr_set_state(svc, NX_SERVICE_STOPPED, why);
+        return;
+    }
+    if (!nx_mgr_set_state(svc, NX_SERVICE_FAILED, why)) {
+        nx_mgr_set_reason(svc, why);
+    }
+    nx_mgr_propagate_failure(mgr, svc);
+}
+
+void nx_mgr_clear_activation(nx_service *svc)
+{
+    if (svc == NULL) {
+        return;
+    }
+    nx_activation_packet_close(&svc->activation);
+}
+
+nx_error nx_manager_start(nx_manager *mgr, const char *name)
+{
+    nx_start_plan plan;
+    nx_unit_diag diag;
+    nx_error err;
+    unsigned failed = 0;
+
+    if (mgr == NULL || name == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    /* Plan from the persistent runtime graph. */
+    err = nx_service_graph_plan(&mgr->graph, name, &plan, &diag);
+    if (err != NX_OK) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s", nx_unit_diag_message(&diag));
+        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, nx_unit_diag_message(&diag));
+        return err;
+    }
+    nx_mgr_stop_conflicts(mgr, &plan);
+    {
+        nx_service *target = nx_mgr_find_service(mgr, name);
+        if (target != NULL) {
+            target->explicit_active = true;
+            target->release_pending = false;
+        }
+    }
+    err = nx_mgr_run_plan(mgr, &plan, mgr->count, name, true, &failed);
+    if (err != NX_OK) {
+        nx_service *target = nx_mgr_find_service(mgr, name);
+        if (target != NULL) {
+            target->explicit_active = false;
+        }
+    }
+    nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err,
+                          err == NX_OK ? "started" : mgr->last_error);
+    return err;
+}
+
+nx_error nx_manager_start_all(nx_manager *mgr)
+{
+    nx_start_plan plan;
+    nx_unit_diag diag;
+    size_t i;
+    unsigned failed = 0;
+    nx_error err;
+
+    if (mgr == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (mgr->count == 0) {
+        return NX_OK;
+    }
+    err = nx_service_graph_plan(&mgr->graph, NULL, &plan, &diag);
+    if (err != NX_OK) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s", nx_unit_diag_message(&diag));
+        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err, nx_unit_diag_message(&diag));
+        return err;
+    }
+    nx_mgr_stop_conflicts(mgr, &plan);
+    for (i = 0; i < mgr->count; i++) {
+        mgr->services[i].explicit_active = true;
+        mgr->services[i].release_pending = false;
+    }
+    err = nx_mgr_run_plan(mgr, &plan, mgr->count, NULL, false, &failed);
+    nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err,
+                          err == NX_OK ? "started all" : mgr->last_error);
+    return err;
+}
+
+static bool required_restart_pending(nx_manager *mgr, const nx_service *svc,
+                                     char *name, size_t cap)
+{
+    size_t i;
+    for (i = 0; i < svc->unit.requires_count; i++) {
+        const char *req = (const char *)svc->unit.requires + i * NX_UNIT_NAME_MAX;
+        nx_service *dep = nx_mgr_find_service(mgr, req);
+        if (dep != NULL && nx_lifecycle_state(&dep->life) == NX_SERVICE_FAILED &&
+            dep->restart_pending) {
+            (void)snprintf(name, cap, "%s", req);
+            return true;
+        }
+    }
+    return false;
+}
+
+static void restart_with_dependencies(nx_manager *mgr, nx_service *svc)
+{
+    nx_start_plan plan;
+    nx_unit_diag diag;
+    nx_error err;
+    unsigned failed = 0;
+    char waiting[NX_UNIT_NAME_MAX];
+
+    if (required_restart_pending(mgr, svc, waiting, sizeof(waiting))) {
+        svc->restart_pending = true;
+        svc->restart_at_ms = nx_mgr_now_ms() + 500u;
+        {
+            char why[NX_LIFECYCLE_REASON_MAX];
+            (void)snprintf(why, sizeof(why), "restart waiting for required service '%s'",
+                           waiting);
+            nx_mgr_set_reason(svc, why);
+        }
+        return;
+    }
+    err = nx_service_graph_plan(&mgr->graph, svc->unit.name, &plan, &diag);
+    if (err != NX_OK) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s",
+                       nx_unit_diag_message(&diag));
+        svc->restart_pending = false;
+        nx_mgr_set_reason(svc, "restart blocked: dependency plan failed");
+        nx_mgr_propagate_failure(mgr, svc);
+        return;
+    }
+    nx_mgr_stop_conflicts(mgr, &plan);
+    err = nx_mgr_run_plan(mgr, &plan, mgr->count, svc->unit.name, true, &failed);
+    if (err != NX_OK && svc->restart_pending) {
+        svc->restart_pending = false;
+        nx_mgr_set_reason(svc, "restart blocked: dependency or start failure");
+        nx_mgr_propagate_failure(mgr, svc);
+    }
+}
+
+static unsigned poll_once(nx_manager *mgr)
+{
+    size_t i;
+    unsigned changed = 0;
+    uint64_t now = nx_mgr_now_ms();
+
+    changed += nx_mgr_poll_instances(mgr);
+    for (i = 0; i < mgr->count; i++) {
+        nx_service *svc = &mgr->services[i];
+        if (svc->reload_active) {
+            if (nx_mgr_reload_step(svc)) {
+                changed++;
+            }
+        }
+        if (svc->exec_stop_active) {
+            if (nx_mgr_exec_stop_step(svc)) {
+                changed++;
+            }
+            continue;
+        }
+        if (svc->has_proc) {
+            bool leader_exited = svc->proc.exited;
+            if (!leader_exited && svc->proc.active && nx_proc_poll(&svc->proc)) {
+                leader_exited = true;
+                changed++;
+            }
+            if (leader_exited) {
+                if (nx_proc_group_alive(&svc->proc)) {
+                    if (!svc->group_kill_sent) {
+                        bool transitioned = false;
+                        nx_error kill_err;
+                        if (nx_lifecycle_state(&svc->life) == NX_SERVICE_RUNNING) {
+                            transitioned = nx_mgr_set_state(svc, NX_SERVICE_FAILED,
+                                                            "leader exited, group still alive");
+                            if (!transitioned) {
+                                nx_mgr_set_reason(svc, "leader exited, group still alive");
+                            }
+                        } else {
+                            nx_mgr_set_reason(svc, "leader exited, group still alive");
+                        }
+                        kill_err = nx_mgr_kill_process_group(&svc->proc);
+                        if (kill_err == NX_OK) {
+                            svc->group_kill_sent = true;
+                            changed++;
+                        } else if (svc->proc.identity_lost) {
+                            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                                           "process-group identity lost for '%s'; "
+                                           "group still alive", svc->unit.name);
+                            nx_mgr_set_reason(svc, "leader reaped externally; group still "
+                                                   "alive; identity lost; not signaling");
+                            if (transitioned) {
+                                changed++;
+                            }
+                        } else {
+                            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                                           "SIGKILL failed for '%s' process group",
+                                           svc->unit.name);
+                            nx_mgr_set_reason(svc, "leader exited, group still alive; "
+                                                   "SIGKILL failed");
+                            if (transitioned) {
+                                changed++;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                nx_mgr_handle_exit(mgr, svc);
+                changed++;
+                continue;
+            }
+        }
+        if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING && svc->has_proc && svc->proc.active &&
+            now >= svc->stop_deadline_ms && !svc->stop_timeout_hit) {
+            svc->stop_timeout_hit = true;
+            nx_mgr_set_reason(svc, "stop timeout, killing");
+            (void)nx_proc_signal(&svc->proc, SIGKILL);
+            changed++;
+        }
+        if (svc->has_proc && nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING &&
+            now >= svc->stop_deadline_ms && !svc->group_kill_sent) {
+            nx_error kill_err = nx_mgr_kill_process_group(&svc->proc);
+            if (kill_err == NX_OK) {
+                svc->group_kill_sent = true;
+                svc->stop_timeout_hit = true;
+                nx_mgr_set_reason(svc, "stop timeout, SIGKILL sent; awaiting quiescence");
+                changed++;
+            }
+        }
+        if (svc->release_pending && nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPED) {
+            svc->release_pending = false;
+            nx_mgr_release_unused_dependencies(mgr, svc->unit.name, NULL);
+            changed++;
+        }
+        if (svc->restart_pending && now >= svc->restart_at_ms) {
+            restart_with_dependencies(mgr, svc);
+            changed++;
+        }
+    }
+    return changed;
+}
+
+unsigned nx_manager_poll(nx_manager *mgr, unsigned timeout_ms)
+{
+    struct timespec ts;
+    unsigned changed;
+
+    if (mgr == NULL) {
+        return 0;
+    }
+    /* Spawn-abort cleanup that could not be confirmed is retained here and
+     * retried from the normal supervision loop. */
+    {
+        nx_error cleanup = nx_proc_pending_cleanup_step();
+        if (cleanup != NX_OK || nx_proc_pending_cleanup_count() > 0) {
+            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                           "pending containment cleanup failed; retaining supervision");
+        } else if (strcmp(mgr->last_error,
+                          "pending containment cleanup failed; retaining supervision") == 0) {
+            mgr->last_error[0] = '\0';
+        }
+    }
+    changed = poll_once(mgr);
+    if (changed == 0 && timeout_ms > 0) {
+        ts.tv_sec = (time_t)(timeout_ms / 1000u);
+        ts.tv_nsec = (long)(timeout_ms % 1000u) * 1000000L;
+        (void)nanosleep(&ts, NULL);
+    }
+    return changed;
+}
+
+nx_error nx_manager_wait_state(nx_manager *mgr, const char *name, nx_service_state want,
+                               unsigned timeout_ms)
+{
+    uint64_t deadline;
+
+    if (mgr == NULL || name == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    deadline = nx_mgr_now_ms() + timeout_ms;
+    for (;;) {
+        const nx_service *svc = nx_manager_find_const(mgr, name);
+        if (svc == NULL) {
+            return NX_ERR_NOT_FOUND;
+        }
+        if (nx_lifecycle_state(&svc->life) == want) {
+            return NX_OK;
+        }
+        if (nx_mgr_now_ms() >= deadline) {
+            return NX_ERR_TIMEOUT;
+        }
+        (void)nx_manager_poll(mgr, 10);
+    }
+}
+

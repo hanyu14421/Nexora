@@ -1,0 +1,165 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "manager_internal.h"
+
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+
+nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
+{
+    nx_proc proc;
+
+    if (nx_lifecycle_state(&svc->life) == NX_SERVICE_RUNNING || nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
+        return NX_OK;
+    }
+    if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "unit '%s' is stopping",
+                       svc->unit.name);
+        return NX_ERR_CONFLICT;
+    }
+    if (svc->has_proc) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                       "unit '%s' still has a supervised process group", svc->unit.name);
+        return NX_ERR_CONFLICT;
+    }
+    if (!nx_mgr_set_state(svc, NX_SERVICE_STARTING, "starting")) {
+        return NX_ERR_INTERNAL;
+    }
+    svc->restart_pending = false;
+    svc->stop_timeout_hit = false;
+    svc->fail_after_stop = false;
+    svc->group_kill_sent = false;
+    {
+        nx_fd_plan plan = nx_fd_plan_from_packet(&svc->activation);
+        nx_proc_spawn_options options;
+        nx_error spawn_err;
+        nx_mgr_exec_options(&svc->unit, &options);
+        spawn_err = nx_proc_spawn_plan_options(
+            svc->unit.exec_start, &proc, svc->unit.timeout_start_sec * 1000u, &plan, -1,
+            svc->unit.run_in_cgroup, &options);
+        nx_mgr_clear_activation(svc);
+        if (spawn_err != NX_OK) {
+            char why[64];
+            (void)snprintf(why, sizeof(why), "%s",
+                           spawn_err == NX_ERR_TIMEOUT ? "start timeout" : "exec failed");
+            (void)nx_mgr_set_state(svc, NX_SERVICE_FAILED, why);
+            nx_mgr_propagate_failure(mgr, svc);
+            return spawn_err;
+        }
+    }
+    svc->proc = proc;
+    svc->has_proc = true;
+    svc->exec_stop_ran = false;
+    svc->exec_stop_active = false;
+    (void)nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "running");
+    svc->last_exit_code = -1;
+    svc->last_signal = 0;
+    return NX_OK;
+}
+
+bool nx_mgr_required_dep_unavailable(const nx_manager *mgr, const nx_unit *unit,
+                                     char *dep_name, size_t cap)
+{
+    size_t i;
+
+    for (i = 0; i < unit->requires_count; i++) {
+        const nx_service *dep;
+        if (strcmp(unit->requires[i], unit->name) == 0) {
+            continue;
+        }
+        dep = nx_manager_find_const(mgr, unit->requires[i]);
+        if (dep == NULL || (nx_lifecycle_state(&dep->life) != NX_SERVICE_RUNNING &&
+                            nx_lifecycle_state(&dep->life) != NX_SERVICE_STARTING)) {
+            (void)snprintf(dep_name, cap, "%s", unit->requires[i]);
+            return true;
+        }
+    }
+    return false;
+}
+
+nx_error nx_mgr_run_plan(nx_manager *mgr, const nx_start_plan *plan, size_t service_count,
+                         const char *target, bool require_target, unsigned *failed)
+{
+    size_t lv;
+    size_t i;
+
+    for (lv = 0; lv < plan->level_count; lv++) {
+        for (i = 0; i < plan->count; i++) {
+            nx_service *svc;
+            char dep_name[NX_UNIT_NAME_MAX];
+
+            if (plan->entries[i].level != lv || plan->entries[i].index >= service_count) {
+                continue;
+            }
+            svc = &mgr->services[plan->entries[i].index];
+            if (nx_lifecycle_state(&svc->life) == NX_SERVICE_RUNNING || nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
+                continue;
+            }
+            if (nx_mgr_required_dep_unavailable(mgr, &svc->unit, dep_name, sizeof(dep_name))) {
+                char why[128];
+                (void)snprintf(why, sizeof(why), "required unit '%s' is not running", dep_name);
+                if (nx_lifecycle_state(&svc->life) == NX_SERVICE_FAILED) {
+                    nx_mgr_set_reason(svc, why);
+                } else {
+                    (void)nx_mgr_set_state(svc, NX_SERVICE_FAILED, why);
+                }
+                (*failed)++;
+                continue;
+            }
+            if (nx_mgr_start_unit(mgr, svc) != NX_OK) {
+                (*failed)++;
+            }
+        }
+    }
+    if (target != NULL) {
+        nx_service *svc = nx_mgr_find_service(mgr, target);
+        if (svc == NULL || (require_target && nx_lifecycle_state(&svc->life) != NX_SERVICE_RUNNING)) {
+            (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "unit '%s' is not running",
+                           target);
+            return NX_ERR_IO;
+        }
+    }
+    return *failed == 0 ? NX_OK : NX_ERR_IO;
+}
+
+nx_error nx_mgr_start_dependency_closure_for(nx_manager *mgr, const nx_unit *overlay)
+{
+    nx_unit units[NX_UNIT_MAX];
+    nx_start_plan plan;
+    nx_unit_diag diag;
+    nx_error err;
+    unsigned failed = 0;
+    size_t i;
+    char dep_name[NX_UNIT_NAME_MAX];
+
+    if (mgr == NULL || overlay == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (mgr->count >= NX_UNIT_MAX) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                       "cannot schedule transient handler: unit table is full");
+        return NX_ERR_CONFLICT;
+    }
+    for (i = 0; i < mgr->count; i++) {
+        units[i] = mgr->services[i].unit;
+    }
+    units[mgr->count] = *overlay;
+    err = nx_dependency_plan_from_index(units, mgr->count + 1, mgr->count, &plan, &diag);
+    if (err != NX_OK) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s",
+                       nx_unit_diag_message(&diag));
+        return err;
+    }
+    nx_mgr_stop_conflicts_units(mgr, units, mgr->count + 1, &plan);
+    err = nx_mgr_run_plan(mgr, &plan, mgr->count, NULL, false, &failed);
+    if (err != NX_OK) {
+        return err;
+    }
+    if (nx_mgr_required_dep_unavailable(mgr, overlay, dep_name, sizeof(dep_name))) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                       "instance dependency '%s' is not running", dep_name);
+        return NX_ERR_IO;
+    }
+    return NX_OK;
+}

@@ -1,0 +1,69 @@
+/* Internal helpers shared by manager.c and manager-stop.c. Not public API. */
+#ifndef NEXORA_SERVICE_MANAGER_INTERNAL_H
+#define NEXORA_SERVICE_MANAGER_INTERNAL_H
+
+#include "nexora/service/dependency.h"
+#include "nexora/service/manager.h"
+
+uint64_t nx_mgr_now_ms(void);
+void nx_mgr_set_reason(nx_service *svc, const char *reason);
+bool nx_mgr_set_state(nx_service *svc, nx_service_state to, const char *reason);
+void nx_mgr_emit_state_event(nx_service *svc, nx_service_state from, nx_service_state to,
+                             const char *reason);
+void nx_mgr_emit_operation(nx_manager *mgr, nx_event_type type, const char *unit,
+                           nx_error result, const char *message);
+bool nx_mgr_set_instance_state(nx_manager *mgr, nx_instance *inst, nx_service_state to,
+                               const char *reason);
+bool nx_mgr_set_instance_state_from(nx_manager *mgr, nx_instance *inst, nx_service_state to,
+                                    uint64_t now, const char *reason);
+void nx_mgr_emit_custom(nx_manager *mgr, nx_event_type type, const char *module,
+                        const char *unit, nx_error result, const char *message, int pid);
+void nx_mgr_set_release(const nx_manager *mgr, const char *name);
+void nx_mgr_release_unused_dependencies(nx_manager *mgr, const char *name, bool *visited);
+nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool release);
+nx_service *nx_mgr_find_service(nx_manager *mgr, const char *name);
+bool nx_mgr_list_contains(const char *list, size_t count, const char *name);
+void nx_mgr_handle_exit(nx_manager *mgr, nx_service *svc);
+typedef nx_error (*nx_mgr_exec_stop_kill_hook)(nx_proc *proc);
+void nx_mgr_set_exec_stop_kill_hook(nx_mgr_exec_stop_kill_hook hook);
+bool nx_mgr_exec_stop_step(nx_service *svc);
+bool nx_mgr_reload_step(nx_service *svc);
+typedef bool (*nx_mgr_reload_reap_hook)(void);
+void nx_mgr_set_reload_reap_hook(nx_mgr_reload_reap_hook hook);
+bool nx_mgr_reload_abort(nx_service *svc);
+void nx_mgr_propagate_failure(nx_manager *mgr, const nx_service *failed);
+void nx_mgr_stop_conflicts(nx_manager *mgr, const nx_start_plan *plan);
+void nx_mgr_clear_activation(nx_service *svc);
+nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc);
+bool nx_mgr_required_dep_unavailable(const nx_manager *mgr, const nx_unit *unit,
+                                     char *dep_name, size_t cap);
+nx_error nx_mgr_run_plan(nx_manager *mgr, const nx_start_plan *plan, size_t service_count,
+                         const char *target, bool require_target, unsigned *failed);
+nx_error nx_mgr_start_dependency_closure_for(nx_manager *mgr, const nx_unit *overlay);
+void nx_mgr_stop_conflicts_units(nx_manager *mgr, const nx_unit *units, size_t count,
+                                 const nx_start_plan *plan);
+bool nx_mgr_restart_policy_matches(const nx_unit *unit, int exit_code, int signal);
+bool nx_mgr_restart_budget_take(const nx_unit *unit, unsigned *count,
+                                uint64_t *window_start, uint64_t now);
+typedef nx_error (*nx_mgr_kill_hook)(nx_proc *proc, int sig);
+
+/* Test seam: production leaves this NULL. A non-NULL hook lets tests exercise
+ * signal-delivery failure and verify that a later poll retries SIGKILL. */
+void nx_mgr_set_kill_hook(nx_mgr_kill_hook hook);
+nx_error nx_mgr_kill_process_group(nx_proc *proc);
+
+void nx_mgr_exec_options(const nx_unit *unit, nx_proc_spawn_options *options);
+
+typedef enum {
+    NX_STOP_NO_PROCESS = 0,
+    NX_STOP_EXITED,
+    NX_STOP_STILL_ALIVE
+} nx_stop_result;
+
+nx_stop_result nx_mgr_stop_process(nx_proc *proc, bool *has_proc, uint64_t deadline,
+                                   bool *timeout_hit);
+unsigned nx_mgr_poll_instances(nx_manager *mgr);
+nx_error nx_mgr_stop_instances(nx_manager *mgr);
+nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_packet *packet);
+
+#endif /* NEXORA_SERVICE_MANAGER_INTERNAL_H */
