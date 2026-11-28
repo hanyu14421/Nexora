@@ -29,7 +29,7 @@
 
 ### 尚未完成的工作
 
-- 日志子系统已支持 Manager 事件的结构化记录与查询；受管服务 stdout/stderr 尚未统一汇入该日志（仍写入实例独立 log 文件）。
+- 日志子系统已支持 Manager 事件与受管服务/实例 stdout/stderr 的结构化记录和查询；`Accept=yes` handler 仍可保留独立原始日志镜像。
 - `nx` 已是统一入口，但只有 `help` 与 `verify` 内建；其余子命令委派给各模块前端程序（保留原参数与退出码），按子命令分层的帮助内容仍是部分实现。
 - cgroup 资源限制与统计尚未实现。
 - PID 1 bootstrap、reaper、shutdown 等接口目前属于预留范围。
@@ -160,8 +160,8 @@ nx_manager_stop(&mgr, "web");
 {"ts":"2026-11-28T10:00:00.123Z","level":"notice","module":"manager","unit":"web","type":"state","new":"running","phase":"active","result":"ok"}
 ```
 
-- 已实现：结构化字段、控制字符转义（保证一条记录一个物理行）、按大小轮转与保留份数、并发写入加锁、`nx-log` 过滤与 follow。
-- 未实现：受管服务 stdout/stderr 统一汇入（目前仍写实例独立 log 文件）、总配额保护、journal 二进制格式兼容、读取游标持久化。
+- 已实现：结构化字段、控制字符转义（保证一条记录一个物理行）、按大小轮转与保留份数、并发写入加锁、受管服务/实例 stdout/stderr 按行汇入、`nx-log` 过滤与 follow。
+- 未实现：总配额/磁盘剩余空间保护、journal 二进制格式兼容、读取游标持久化、`StandardOutput=`/`StandardError=` 的完整 systemd 取值。
 
 字段表、轮转语义和 `nx-log` 全部参数见 [日志子系统](docs/logging.md)。
 

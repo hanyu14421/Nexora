@@ -14,6 +14,7 @@
 #include "nexora/common/activation.h"
 #include "nexora/common/error.h"
 #include "nexora/config/unit.h"
+#include "nexora/log/log.h"
 #include "nexora/service/event.h"
 #include "nexora/service/graph.h"
 #include "nexora/service/process.h"
@@ -28,6 +29,20 @@ extern "C" {
 #define NX_INSTANCE_MAX 8
 
 typedef struct nx_manager nx_manager;
+
+/* Bounded stdout/stderr capture for one supervised service or transient
+ * instance. The manager owns the read end and drains it during poll; the child
+ * owns only the write end. Lines become `service-output` records in the
+ * structured sink. raw_fd is an optional legacy per-instance text log. */
+typedef struct {
+    int fd[2];                         /* stdout, stderr read ends; -1 closed */
+    int raw_fd;                        /* optional plain-text mirror; -1 none */
+    pid_t pid;
+    char line[2][NX_LOG_LINE_MAX];
+    size_t line_len[2];
+    bool discarding[2];
+    uint64_t dropped_lines;
+} nx_service_output;
 
 typedef struct {
     nx_unit unit;
@@ -78,6 +93,10 @@ typedef struct {
      * their dependency closure. A transient lease keeps the unit alive even
      * when no loaded service currently Requires it. */
     unsigned transient_leases;
+
+    /* stdout/stderr captured into the structured sink while the manager has
+     * one configured. fds stay readable after exit until both streams EOF. */
+    nx_service_output output;
 } nx_service;
 
 /* One managed connection handler for Accept=yes socket activation. It is a
@@ -113,6 +132,10 @@ typedef struct {
      * the instance slot is closed. */
     size_t lease_deps[NX_UNIT_MAX];
     size_t lease_count;
+
+    /* Handler stdout/stderr. The raw mirror preserves the historical
+     * <log_dir>/<instance>.log while structured records go to the sink. */
+    nx_service_output output;
 } nx_instance;
 
 struct nx_manager {
@@ -130,6 +153,10 @@ struct nx_manager {
     void *event_ctx;
     uint64_t request_id;
     uint64_t request_seq;
+
+    /* Optional structured sink. NULL (or a closed sink) disables capture and
+     * keeps the historical inherit-stdio behavior. */
+    nx_log_sink *log;
 };
 
 void nx_manager_init(nx_manager *mgr);
@@ -153,6 +180,14 @@ const char *nx_manager_error_message(const nx_manager *mgr);
 /* Unified event hook. The hook runs after a legal transition and after each
  * control operation; it must copy and return, never block. */
 void nx_manager_set_event_hook(nx_manager *mgr, nx_event_hook hook, void *ctx);
+
+/* Attach the structured sink used for service stdout/stderr. Call after
+ * nx_manager_load_dir(): load re-initializes the manager. */
+void nx_manager_set_log_sink(nx_manager *mgr, nx_log_sink *log);
+
+/* Close all captured stdout/stderr descriptors. Call after shutdown, before
+ * the structured sink itself is closed. */
+void nx_manager_close_outputs(nx_manager *mgr);
 uint64_t nx_manager_next_request_id(nx_manager *mgr);
 void nx_manager_set_request_id(nx_manager *mgr, uint64_t request_id);
 uint64_t nx_manager_request_id(const nx_manager *mgr);

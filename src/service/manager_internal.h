@@ -47,6 +47,18 @@ void nx_mgr_acquire_instance_leases(nx_manager *mgr, nx_instance *inst,
                                     const nx_start_plan *plan, size_t service_count);
 void nx_mgr_release_instance_leases(nx_manager *mgr, nx_instance *inst);
 bool nx_mgr_dependency_needed(const nx_manager *mgr, const nx_service *dep);
+
+/* Structured stdout/stderr capture. The manager drains nonblocking pipe read
+ * ends during poll and emits one `service-output` record per complete line. */
+void nx_output_init(nx_service_output *out);
+bool nx_output_enabled(const nx_manager *mgr);
+nx_error nx_output_open(nx_service_output *out, int raw_fd, int *child_stdout,
+                        int *child_stderr, pid_t pid);
+void nx_output_close(nx_service_output *out);
+unsigned nx_output_drain(nx_manager *mgr, nx_service_output *out,
+                         const char *module, const char *unit, size_t budget);
+void nx_mgr_drain_outputs(nx_manager *mgr);
+void nx_mgr_close_outputs(nx_manager *mgr);
 nx_error nx_mgr_stop_conflicts_units(nx_manager *mgr, const nx_unit *units, size_t count,
                                      const nx_start_plan *plan);
 bool nx_mgr_restart_policy_matches(const nx_unit *unit, int exit_code, int signal);

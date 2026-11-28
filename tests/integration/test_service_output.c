@@ -1,0 +1,259 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "harness.h"
+#include "tempdir.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "nexora/log/log.h"
+#include "nexora/runtime/runtime.h"
+#include "nexora/service/manager.h"
+
+static bool file_contains(const char *path, const char *needle)
+{
+    char buf[8192];
+    FILE *f = fopen(path, "r");
+    size_t n;
+
+    if (f == NULL) {
+        return false;
+    }
+    n = fread(buf, 1, sizeof(buf) - 1, f);
+    (void)fclose(f);
+    buf[n] = '\0';
+    return strstr(buf, needle) != NULL;
+}
+
+static bool wait_log(nx_manager *mgr, const char *path, const char *needle)
+{
+    size_t i;
+
+    for (i = 0; i < 400; i++) {
+        (void)nx_manager_poll(mgr, 0);
+        if (file_contains(path, needle)) {
+            return true;
+        }
+        {
+            struct timespec ts = {0, 5 * 1000 * 1000};
+            (void)nanosleep(&ts, NULL);
+        }
+    }
+    return file_contains(path, needle);
+}
+
+static bool wait_state(nx_manager *mgr, const char *name, nx_service_state want)
+{
+    size_t i;
+
+    for (i = 0; i < 400; i++) {
+        (void)nx_manager_poll(mgr, 0);
+        if (nx_manager_state(mgr, name) == want) {
+            return true;
+        }
+        {
+            struct timespec ts = {0, 5 * 1000 * 1000};
+            (void)nanosleep(&ts, NULL);
+        }
+    }
+    return nx_manager_state(mgr, name) == want;
+}
+
+static nx_error open_sink_for_tmp(nx_log_sink *log, const char *root)
+{
+    char path[320];
+
+    (void)snprintf(path, sizeof(path), "%s/manager.log", root);
+    return nx_log_open(log, path, NX_LOG_INFO, NULL);
+}
+
+/* Both descriptors become named records, partial writes are reassembled by
+ * line, and a final unterminated line is flushed when the pipe reaches EOF. */
+static void nx_test_service_stdout_stderr(void)
+{
+    char root[256];
+    char log_path[320];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    nx_log_sink log;
+
+    if (!nx_tmp_make(root, sizeof(root), "output-stdio")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(log_path, sizeof(log_path), "%s/manager.log", root);
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Service]\nType=simple\n"
+                          "ExecStart=/bin/sh -c 'echo out-one; printf out-; sleep 0.1; "
+                          "echo two; echo err-one >&2; echo final-partial'\n"
+                          "TimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    nx_log_init(&log);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(open_sink_for_tmp(&log, root), NX_OK);
+    nx_manager_set_log_sink(&mgr, &log);
+    NX_CHECK_INT(nx_manager_start(&mgr, "app"), NX_OK);
+
+    NX_CHECK(wait_log(&mgr, log_path, "\"msg\":\"out-one\""));
+    NX_CHECK(wait_log(&mgr, log_path, "\"msg\":\"out-two\""));
+    NX_CHECK(wait_log(&mgr, log_path, "\"msg\":\"err-one\""));
+    NX_CHECK(wait_log(&mgr, log_path, "\"msg\":\"final-partial\""));
+    NX_CHECK(file_contains(log_path, "\"type\":\"service-output\""));
+    NX_CHECK(file_contains(log_path, "\"module\":\"service\""));
+    NX_CHECK(file_contains(log_path, "\"unit\":\"app\""));
+    NX_CHECK(file_contains(log_path, "\"stream\":\"stdout\""));
+    NX_CHECK(file_contains(log_path, "\"stream\":\"stderr\""));
+
+    NX_CHECK(wait_state(&mgr, "app", NX_SERVICE_STOPPED));
+    nx_log_close(&log);
+}
+
+/* A line that cannot fit in one record is dropped whole; the next short line
+ * must still be framed and delivered, proving the oversized line does not
+ * poison the reader state. */
+static void nx_test_overlong_line_does_not_poison_stream(void)
+{
+    char root[256];
+    char log_path[320];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    nx_log_sink log;
+
+    if (!nx_tmp_make(root, sizeof(root), "output-long")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(log_path, sizeof(log_path), "%s/manager.log", root);
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Service]\nType=simple\n"
+                          "ExecStart=/bin/sh -c 'i=0; while [ $i -lt 2000 ]; do printf x; "
+                          "i=$((i+1)); done; echo; echo after-long'\n"
+                          "TimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    nx_log_init(&log);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(open_sink_for_tmp(&log, root), NX_OK);
+    nx_manager_set_log_sink(&mgr, &log);
+    NX_CHECK_INT(nx_manager_start(&mgr, "app"), NX_OK);
+
+    NX_CHECK(wait_log(&mgr, log_path, "\"msg\":\"after-long\""));
+    NX_CHECK(!file_contains(log_path, "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"));
+    NX_CHECK(wait_state(&mgr, "app", NX_SERVICE_STOPPED));
+    nx_log_close(&log);
+}
+
+static nx_error start_handler_packet(nx_manager *mgr, const char *log_dir, int *peer)
+{
+    nx_activation_packet pkt;
+    int sv[2];
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+        return NX_ERR_IO;
+    }
+    memset(&pkt, 0, sizeof(pkt));
+    pkt.kind = NX_ACTIVATION_CONNECTION;
+    pkt.layout = NX_FD_LAYOUT_SYSTEMD;
+    pkt.max_handlers = 2;
+    pkt.fds[0] = sv[0];
+    pkt.fd_count = 1;
+    (void)snprintf(pkt.service, sizeof(pkt.service), "handler@");
+    (void)snprintf(pkt.names[0], sizeof(pkt.names[0]), "conn");
+    (void)snprintf(pkt.log_dir, sizeof(pkt.log_dir), "%s", log_dir);
+    *peer = sv[1];
+    return nx_manager_start_activation(mgr, &pkt);
+}
+
+/* Accept=yes handlers use the same sink and keep their historical plain-text
+ * instance log as a mirror. */
+static void nx_test_instance_output_to_sink_and_raw_file(void)
+{
+    char root[256];
+    char logs[300];
+    char log_path[320];
+    char raw[384];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    nx_log_sink log;
+    int peer = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "output-instance")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(logs, sizeof(logs), "%s/logs", root);
+    NX_CHECK_INT(mkdir(logs, 0755), 0);
+    (void)snprintf(log_path, sizeof(log_path), "%s/manager.log", root);
+    (void)snprintf(raw, sizeof(raw), "%s/handler@1.service.log", logs);
+    NX_CHECK(nx_tmp_write(root, "handler@.service",
+                          "[Service]\nType=simple\n"
+                          "ExecStart=/bin/sh -c 'echo hand-out; sleep 1'\n"
+                          "TimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    nx_log_init(&log);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(open_sink_for_tmp(&log, root), NX_OK);
+    nx_manager_set_log_sink(&mgr, &log);
+
+    NX_CHECK_INT(start_handler_packet(&mgr, logs, &peer), NX_OK);
+    NX_CHECK(wait_log(&mgr, log_path, "\"msg\":\"hand-out\""));
+    NX_CHECK(file_contains(log_path, "\"module\":\"instance\""));
+    NX_CHECK(file_contains(log_path, "\"unit\":\"handler@1.service\""));
+    NX_CHECK(file_contains(raw, "hand-out"));
+
+    {
+        size_t i;
+        for (i = 0; i < 400 && nx_manager_instance_count(&mgr) > 0; i++) {
+            struct timespec ts = {0, 5 * 1000 * 1000};
+            (void)nx_manager_poll(&mgr, 0);
+            (void)nanosleep(&ts, NULL);
+        }
+        NX_CHECK_INT(nx_manager_instance_count(&mgr), 0);
+    }
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    nx_manager_close_outputs(&mgr);
+    nx_log_close(&log);
+    close(peer);
+}
+
+/* Runtime load is what attaches the sink in production; verify that wiring
+ * rather than only calling the manager setter directly. */
+static void nx_test_runtime_wires_service_sink(void)
+{
+    char root[256];
+    char state[320];
+    char control[384];
+    char log_path[320];
+    nx_runtime runtime;
+
+    if (!nx_tmp_make(root, sizeof(root), "output-runtime")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    (void)snprintf(control, sizeof(control), "%s/control.sock", state);
+    (void)snprintf(log_path, sizeof(log_path), "%s/manager.log", root);
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Service]\nType=simple\n"
+                          "ExecStart=/bin/sh -c 'echo runtime-out; sleep 30'\n"
+                          "TimeoutStopSec=2\n"));
+    NX_CHECK_INT(nx_runtime_load(&runtime, root, state, log_path, control), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&runtime.manager, "app"), NX_OK);
+    NX_CHECK(wait_log(&runtime.manager, log_path, "\"msg\":\"runtime-out\""));
+    NX_CHECK_INT(nx_manager_stop(&runtime.manager, "app"), NX_OK);
+    (void)nx_runtime_poll(&runtime, 0);
+    nx_runtime_close(&runtime);
+}
+
+int main(void)
+{
+    NX_TEST_BEGIN();
+    NX_RUN(nx_test_service_stdout_stderr);
+    NX_RUN(nx_test_overlong_line_does_not_poison_stream);
+    NX_RUN(nx_test_instance_output_to_sink_and_raw_file);
+    NX_RUN(nx_test_runtime_wires_service_sink);
+    NX_TEST_END();
+}

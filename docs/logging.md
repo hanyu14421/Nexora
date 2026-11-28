@@ -33,6 +33,18 @@ Nexora 的持久化日志是**纯文本、每条记录一行 JSON**（JSON Lines
 - 字符串按 JSON 规则转义（`"`、`\`、控制字符），保证一条记录恰好一行。
 - 单行超过内部上限时该记录**被丢弃并计数**，不做半行截断——否则 JSON Lines 的分帧会被破坏。
 - 写入顺序由单个写入方保证；多进程追加时每行的原子性依赖 `write()` 单次写入。
+- 受管服务的 stdout/stderr 会转换成 `type="service-output"`、`stream="stdout"|"stderr"` 的记录；`msg` 是去掉行尾换行后的完整一行，`pid` 是服务组长 PID。
+
+## 服务输出采集
+
+Manager 在加载到结构化 sink 后，为每个受管服务建立两组匿名管道：stdout 与 stderr 各自独立，子进程保持阻塞写，manager 只把读端设为非阻塞。这样服务不会因为日志系统而丢失输出：管道写满时服务承受正常背压，而不是静默丢行。
+
+- 每次 `nx_manager_poll()` 从两个读端按 64 KiB/服务的预算读取，按换行切分后写入 sink；跨多次 `write()` 的半行会拼成一条记录。
+- 管道全部关闭（进程及仍持有写端的子进程都退出）时，缓冲区里最后一条没有换行的输出会补发一条记录，不丢尾部。
+- 单行超过 `NX_LOG_LINE_MAX` 时整行丢弃并计数，随后重新同步到下一行；不会把一行拆成多条 JSON 记录。
+- 默认管道容量 1 MiB/流（内核允许时）。这是同步事件循环下的有界缓冲：持续高吞吐写满后服务会阻塞，而不是无限占用内存。
+- `Accept=yes` handler 使用同一套采集；若设置了 `LogDirectory`，manager 同时把原始字节镜像到 `<LogDirectory>/<instance>.log`，保持既有排障文件兼容。`LogDirectory` 不可写仍使 handler 启动失败。
+- manager 没有配置 sink（NULL 或 `nx_log_open` 未启用）时保持历史行为：普通服务继承 manager stdio，实例按 `LogDirectory` 直写文件。
 
 ## 写入与轮转
 
@@ -69,15 +81,17 @@ nx-log --file /run/nexora/logs/manager.log [--unit web] [--source socket] \
 
 - JSON Lines 持久化、级别/来源/Unit 过滤、轮转与保留、`dropped`/`partial_pending` 计数；
 - Manager 生命周期事件的结构化输出（状态、操作、激活、Timer 事件均复用同一记录格式）；
+- 受管服务与 `Accept=yes` handler 的 stdout/stderr 按行汇入同一 sink，带 `stream` 与 `pid`；实例可选保留原始 `*.log` 镜像；
 - 查询、跟踪、机器可读输出。
 
 部分实现：
 
-- 受管服务的 stdout/stderr **尚未统一汇入结构化日志**。当前每个连接处理实例仍将原始输出写入独立的 `*.log` 文件；`stream` 字段已预留但还没有写入方。因此「统一采集所有组件输出」目前只覆盖 Manager/Socket/Timer 的事件流。
 - 日志的磁盘空间保护依赖单文件上限与轮转保留数，尚未实现基于总配额或磁盘剩余空间的动态限制。
+- 写入仍是同步 `write(2)`：服务输出管道提供背压，但 sink 本身没有异步队列、去重或速率限制；慢盘会阻塞 manager 事件循环。
 
 不支持（明确报告，不伪装）：
 
 - journald 二进制 `journal` 文件格式、`journalctl` 兼容接口；
 - 日志远程转发、加密签名；
-- 日志游标持久化：`--follow` 会话中断后不记录上次位置。
+- 日志游标持久化：`--follow` 会话中断后不记录上次位置；
+- `StandardOutput=` / `StandardError=` 的完整 systemd 取值（`null`、`tty`、`file:`、`append:` 等）；当前受管服务统一进入 sink，handler 另有 `LogDirectory` 原始镜像。

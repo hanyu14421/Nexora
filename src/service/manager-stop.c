@@ -404,6 +404,7 @@ nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool releas
         svc->release_pending = false;
         nx_mgr_release_unused_dependencies(mgr, name, NULL);
     }
+    nx_mgr_drain_outputs(mgr);
     return err;
 }
 
@@ -434,6 +435,7 @@ nx_error nx_manager_shutdown(nx_manager *mgr)
     if (mgr == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    nx_mgr_drain_outputs(mgr);
     if (nx_mgr_stop_instances(mgr) != NX_OK) {
         err = NX_ERR_IO;
     }

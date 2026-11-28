@@ -263,6 +263,119 @@ static void nx_test_live_instance_blocks_release(void)
     close(peer);
 }
 
+/* Build handler -> middle -> helper. The plan therefore acquires helper and
+ * middle before the handler; releasing in dependency order used to leave
+ * helper running after middle had stopped. */
+static void write_chain_handler(nx_manager *mgr, const char *root)
+{
+    char text[1024];
+    nx_unit_diag diag;
+
+    NX_CHECK(nx_tmp_write(root, "helper.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    NX_CHECK(nx_tmp_write(root, "middle.service",
+                          "[Unit]\nRequires=helper\n[Service]\nType=simple\n"
+                          "ExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    (void)snprintf(text, sizeof(text),
+                   "[Unit]\nRequires=middle\n[Service]\nType=simple\n"
+                   "ExecStart=/bin/sh -c 'while [ ! -e %s/release-%%i ]; do sleep 0.05; done'\n"
+                   "TimeoutStopSec=2\n", root);
+    NX_CHECK(nx_tmp_write(root, "chain@.service", text));
+    NX_CHECK_INT(nx_manager_load_dir(mgr, root, &diag), NX_OK);
+}
+
+/* A handler -> middle -> helper chain must drain completely when the last
+ * instance exits; neither middle nor helper may become ownerless. */
+static void nx_test_transitive_lease_chain(void)
+{
+    char root[256];
+    char release[300];
+    nx_manager mgr;
+    int peer = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "instancechain")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_manager_init(&mgr);
+    write_chain_handler(&mgr, root);
+    NX_CHECK_INT(start_packet(&mgr, "chain@", &peer), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&mgr, "middle"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_RUNNING);
+
+    (void)snprintf(release, sizeof(release), "%s/release-1", root);
+    NX_CHECK(touch_file(release));
+    NX_CHECK(wait_instance_count(&mgr, 0));
+    NX_CHECK_INT(nx_manager_state(&mgr, "middle"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    close(peer);
+}
+
+/* Two live instances share the same chain: the first release must leave both
+ * middle and helper running; only the last release drains the chain. */
+static void nx_test_shared_transitive_chain(void)
+{
+    char root[256];
+    char release[300];
+    nx_manager mgr;
+    int peer1 = -1;
+    int peer2 = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "instancechainshared")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_manager_init(&mgr);
+    write_chain_handler(&mgr, root);
+    NX_CHECK_INT(start_packet(&mgr, "chain@", &peer1), NX_OK);
+    NX_CHECK_INT(start_packet(&mgr, "chain@", &peer2), NX_OK);
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 2);
+
+    (void)snprintf(release, sizeof(release), "%s/release-1", root);
+    NX_CHECK(touch_file(release));
+    NX_CHECK(wait_instance_count(&mgr, 1));
+    NX_CHECK_INT(nx_manager_state(&mgr, "middle"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_RUNNING);
+
+    (void)snprintf(release, sizeof(release), "%s/release-2", root);
+    NX_CHECK(touch_file(release));
+    NX_CHECK(wait_instance_count(&mgr, 0));
+    NX_CHECK_INT(nx_manager_state(&mgr, "middle"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    close(peer1);
+    close(peer2);
+}
+
+/* An explicitly started tail of the chain is a caller lease and must survive
+ * instance teardown even though the middle unit stops. */
+static void nx_test_explicit_tail_survives_chain(void)
+{
+    char root[256];
+    char release[300];
+    nx_manager mgr;
+    int peer = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "instancechainexplicit")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_manager_init(&mgr);
+    write_chain_handler(&mgr, root);
+    NX_CHECK_INT(nx_manager_start(&mgr, "helper"), NX_OK);
+    NX_CHECK_INT(start_packet(&mgr, "chain@", &peer), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&mgr, "middle"), NX_SERVICE_RUNNING);
+
+    (void)snprintf(release, sizeof(release), "%s/release-1", root);
+    NX_CHECK(touch_file(release));
+    NX_CHECK(wait_instance_count(&mgr, 0));
+    NX_CHECK_INT(nx_manager_state(&mgr, "middle"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_state(&mgr, "helper"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    close(peer);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -271,5 +384,8 @@ int main(void)
     NX_RUN(nx_test_spawn_failure_releases_dependency);
     NX_RUN(nx_test_live_instance_blocks_release);
     NX_RUN(nx_test_restart_keeps_lease);
+    NX_RUN(nx_test_transitive_lease_chain);
+    NX_RUN(nx_test_shared_transitive_chain);
+    NX_RUN(nx_test_explicit_tail_survives_chain);
     NX_TEST_END();
 }

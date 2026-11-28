@@ -146,12 +146,17 @@ static nx_error spawn_instance(nx_manager *mgr, nx_instance *inst)
 {
     nx_fd_plan plan = nx_fd_plan_from_packet(&inst->connection);
     int log_fd;
+    int child_stdout = -1;
+    int child_stderr = -1;
+    bool capture;
     nx_error err;
 
     if (!nx_mgr_set_instance_state(mgr, inst, NX_SERVICE_STARTING, "connection starting")) {
         instance_set_error(mgr, "connection lifecycle is not startable for '%s'", inst->name);
         return NX_ERR_INTERNAL;
     }
+    (void)nx_output_drain(mgr, &inst->output, "instance", inst->name, 0);
+    nx_output_close(&inst->output);
     log_fd = open_instance_log(inst);
     if (log_fd >= 0 && log_fd < 10) {
         int high = fcntl(log_fd, F_DUPFD, 10);
@@ -166,22 +171,45 @@ static nx_error spawn_instance(nx_manager *mgr, nx_instance *inst)
         instance_set_error(mgr, "cannot open handler log for '%s'", inst->name);
         return NX_ERR_IO;
     }
+    capture = nx_output_enabled(mgr);
+    if (capture && nx_output_open(&inst->output, log_fd, &child_stdout, &child_stderr,
+                                  -1) == NX_OK) {
+        log_fd = -1; /* the output reader owns the raw mirror descriptor */
+    } else if (capture) {
+        capture = false;
+        log_fd = open_instance_log(inst); /* pipes unavailable: legacy direct file */
+    }
     {
         nx_proc_spawn_options options;
         nx_mgr_exec_options(&inst->unit, &options);
-        err = nx_proc_spawn_plan_options(inst->unit.exec_start, &inst->proc,
-                                         inst->unit.timeout_start_sec * 1000u, &plan, log_fd,
-                                         inst->unit.run_in_cgroup, &options);
+        if (capture) {
+            err = nx_proc_spawn_plan_streams(inst->unit.exec_start, &inst->proc,
+                                             inst->unit.timeout_start_sec * 1000u, &plan,
+                                             child_stdout, child_stderr,
+                                             inst->unit.run_in_cgroup, &options);
+        } else {
+            err = nx_proc_spawn_plan_options(inst->unit.exec_start, &inst->proc,
+                                             inst->unit.timeout_start_sec * 1000u, &plan,
+                                             log_fd, inst->unit.run_in_cgroup, &options);
+        }
     }
-    if (log_fd >= 0) {
+    if (child_stdout >= 0) {
+        close(child_stdout);
+    }
+    if (child_stderr >= 0) {
+        close(child_stderr);
+    }
+    if (!capture && log_fd >= 0) {
         close(log_fd);
     }
     if (err != NX_OK) {
+        nx_output_close(&inst->output);
         (void)nx_mgr_set_instance_state(mgr, inst, NX_SERVICE_FAILED,
                                        "connection spawn failed");
         instance_set_error(mgr, "connection spawn failed for '%s'", inst->name);
         return err;
     }
+    inst->output.pid = inst->proc.pid;
     inst->has_proc = true;
     inst->group_kill_sent = false;
     (void)nx_mgr_set_instance_state(mgr, inst, NX_SERVICE_RUNNING, "running");
@@ -192,8 +220,10 @@ static nx_error spawn_instance(nx_manager *mgr, nx_instance *inst)
 static void close_instance(nx_manager *mgr, nx_instance *inst)
 {
     inst->active = false;
+    (void)nx_output_drain(mgr, &inst->output, "instance", inst->name, 0);
     nx_mgr_release_instance_leases(mgr, inst);
     nx_activation_packet_close(&inst->connection);
+    nx_output_close(&inst->output);
     inst->has_proc = false;
     inst->group_kill_sent = false;
     inst->restart_pending = false;
@@ -320,6 +350,7 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_pac
         return NX_ERR_CONFLICT;
     }
     memset(slot, 0, sizeof(*slot));
+    nx_output_init(&slot->output);
     slot->connection.fd_count = 0;
     slot->owner = mgr;
     mgr->instance_seq++;
@@ -338,6 +369,7 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_pac
     if (err != NX_OK) {
         nx_activation_packet_close((nx_activation_packet *)packet);
         memset(slot, 0, sizeof(*slot));
+        nx_output_init(&slot->output);
         slot->connection.fd_count = 0;
         return err;
     }
@@ -358,6 +390,7 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_pac
     if (err != NX_OK) {
         close_instance(mgr, slot);
         memset(slot, 0, sizeof(*slot));
+        nx_output_init(&slot->output);
         slot->connection.fd_count = 0;
         return err;
     }

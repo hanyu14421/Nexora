@@ -156,6 +156,13 @@ void nx_mgr_set_release(const nx_manager *mgr, const char *name)
     }
 }
 
+void nx_manager_set_log_sink(nx_manager *mgr, nx_log_sink *log)
+{
+    if (mgr != NULL) {
+        mgr->log = log;
+    }
+}
+
 void nx_manager_set_event_hook(nx_manager *mgr, nx_event_hook hook, void *ctx)
 {
     if (mgr == NULL) {

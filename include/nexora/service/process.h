@@ -122,6 +122,14 @@ nx_error nx_proc_spawn_plan_options(const char *command, nx_proc *proc, unsigned
                                     const char *run_in_cgroup,
                                     const nx_proc_spawn_options *options);
 
+/* Resolved plan plus separate stdout/stderr sinks. Passing the same descriptor
+ * for both is equivalent to nx_proc_spawn_plan_options(); -1 inherits the
+ * manager's descriptor. Both descriptors are closed in the child after dup2. */
+nx_error nx_proc_spawn_plan_streams(const char *command, nx_proc *proc, unsigned timeout_ms,
+                                    const nx_fd_plan *plan, int stdout_fd, int stderr_fd,
+                                    const char *run_in_cgroup,
+                                    const nx_proc_spawn_options *options);
+
 /* Observe this exact pid without reaping it. Returns true on the first exit
  * observation; the leader stays a zombie so its PGID cannot be recycled until
  * nx_proc_reap() runs after the managed group is confirmed gone. */

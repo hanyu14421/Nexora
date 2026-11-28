@@ -3,7 +3,7 @@
 Issue #5 的 P0 范围：服务生命周期、进程监督、依赖管理与并行启动、systemd Unit 风格配置的明确子集，
 以及用真实子进程完成的集成验证。P1 已追加 Socket Activation（含 systemd `Accept=yes` 与 s6 每连接
 布局）和 Timer；per-service cooperative cgroup containment 已用于进程组退出确认。本轮统一运行时升级
-新增持久依赖图、共享依赖 release、结构化事件日志和 IPC 控制面；cgroup 资源限制、日志轮转与完整
+新增持久依赖图、共享依赖 release、结构化事件日志、服务输出采集和 IPC 控制面；cgroup 资源限制与完整
 Type=notify 就绪协议仍未实现。containment 不是无条件的内核成员边界：服务与 manager 同 UID 时，它无法阻止服务把自身迁移到可写的祖先或兄弟 cgroup。
 
 ## 1. 边界与非目标
@@ -294,8 +294,9 @@ Accept=no
   同一 unit 可以同时有本地 bind endpoint 与 fdholder endpoint，二者按配置顺序进入同一个运行时
   listener 列表（本地 endpoint 在前，fdholder endpoint 在末尾），因此 fd 交付顺序是确定的。
 - `LogDirectory` 必须是已存在的绝对路径；设置后每个 `Accept=yes` handler 的 stdout/stderr 追加到
-  `<LogDirectory>/<instance>.log`，文件模式 0640；目录不可写会导致 handler 启动失败。不设置则继承
-  manager 的 stdout/stderr。
+  `<LogDirectory>/<instance>.log`，文件模式 0640；目录不可写会导致 handler 启动失败。无论是否设置
+  `LogDirectory`，handler 输出同时按行进入 manager 的结构化 sink（若已启用）。未启用 sink 且未设置
+  `LogDirectory` 时继承 manager 的 stdout/stderr。
 - `Broadcast` 与 datagram-only 组合、`Handoff` 与 `Accept=no` 组合、`Accept=yes` 搭配任何
   datagram endpoint 都会在解析阶段报错；`FdHolder` endpoint 的 `kind` 在 attach 时才由实际 fd
   解析，若与 `Accept=yes` 冲突会在准备阶段失败并回滚全部已创建 listener，不做静默忽略。
@@ -403,13 +404,17 @@ systemd 与 s6 对“每连接程序”的 fd 约定不同，但两者只是同�
 - 依赖闭包部分失败、handler 日志打开或 spawn 失败、正常退出、`Restart=` 等待与
   `nx_manager_shutdown()` 都走同一 release 路径：实例槽关闭时恰好释放一次；重启等待期间
   租约持续持有，不会出现依赖无主。
+- 释放按依赖拓扑的**反向顺序**执行：先释放依赖方、再检查其依赖项。依赖方以
+  `release=true` 停止，停止成功后递归回收自己的 Requires 闭包；任一依赖方未完成停止与资源
+  释放就截断释放链，保留 `release_pending`，避免越过未完成的上游顺序停止下游。
 - 停止 handler 与停止长驻服务共用同一个进程组终止器，实例只保留连接 fd 与日志资源的所有权差异。
 - 实例计划同样执行 `Conflicts=` 的“先停已运行冲突服务”；实例自身不进入长驻服务表。
 - 模板的 `Restart=no|on-failure|always`、`RestartSec=` 与
   `StartLimitBurst/StartLimitIntervalSec`（默认 5 次 / 10 秒）作用于 handler：退出后 manager
   保留连接 fd 的副本，按统一策略和额度重启同一连接；达到启动限制或不再重启时关闭连接并释放实例槽。
-- `LogDirectory` 设置后每个实例写独立日志文件，避免所有 handler 混在 manager 的 stdout/stderr。
-  日志只采集 stdout/stderr，不含 fd 级审计或每连接网络元数据。
+- `LogDirectory` 设置后每个实例保留独立原始日志镜像，便于按连接排障；结构化 sink 记录同时带
+  `module="instance"`、`unit="<instance>"`、`stream` 与 `pid`。日志只采集 stdout/stderr，不含
+  fd 级审计或每连接网络元数据。
 
 这不是完整 systemd unit 模板：没有持久化的实例 unit 文件、`systemctl` 级实例查询、
 per-instance `ExecStartPre/Post`、实例级冲突解析或独立的依赖生命周期。
@@ -699,6 +704,12 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
   CDB allow/deny 记录和 CLI `-x` 路径。
 - `test_connection_template`（真实 manager）：`foo@.service` 的实例状态、`Requires` 依赖闭包、
   `Restart=always` 的同一连接重启、每实例 stdout 日志，以及 `Environment=` 传到 handler。
+- `test_instance_leases`（真实 handler）：共享依赖逐个释放、显式依赖存活、闭包成功后日志打开失败
+  回滚、活动实例阻止提前停止、`Restart=` 等待保持租约，以及 `handler -> middle -> helper`
+  传递链在单实例/共享实例/显式尾节点下的反向释放顺序。
+- `test_service_output`（真实子进程）：stdout/stderr 分行成 `service-output` 记录、跨 `write()`
+  半行拼接、退出前无换行尾巴 flush、超长行整行丢弃后恢复、`Accept=yes` 原始镜像兼容，以及
+  `nx_runtime_load()` 的 sink 接线。
 - `test_service_reload`：除 reload 相位/超时/重入外，验证 `ExecReload` 和 `ExecStop` 同样获得
   `Environment=`、`WorkingDirectory=`、`Umask=`，并检查输出文件内容。
 - `test_cleanup_retry`：对 IPC control path 和 activation Unix path 注入首次 `unlink` 失败，
@@ -744,8 +755,8 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
   per-instance `ExecStartPre/ExecStartPost/ExecStopPost`、实例级 `Conflicts=`、独立的依赖生命周期、
   `%i/%I` 之外的 systemd specifier（`%n/%N/%p/%P` 等）与完整转义规则。当前实例的 `Restart=`
   只重启同一连接，最多 5 次。
-- 每连接日志轮转、fd 级审计、连接网络元数据；当前只采集 handler stdout/stderr 到独立文件，
-  未实现 `StandardOutput/StandardError` 指令。
+- 每连接日志轮转、fd 级审计、连接网络元数据；当前 handler 原始文件仍由外部轮转，结构化记录
+  走全局 sink；未实现完整 `StandardOutput/StandardError` 指令。
 - Timer 的 `WakeSystem=yes`、命名时区（仅 `UTC`）、完整 unit remain-active 状态。
 - cgroup 创建、资源限制、`KillMode` 变体。
 

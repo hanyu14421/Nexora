@@ -57,29 +57,54 @@ void nx_mgr_acquire_instance_leases(nx_manager *mgr, nx_instance *inst,
 void nx_mgr_release_instance_leases(nx_manager *mgr, nx_instance *inst)
 {
     size_t i;
+    nx_error first_err = NX_OK;
 
-    if (mgr == NULL || inst == NULL) {
+    if (mgr == NULL || inst == NULL || inst->lease_count == 0) {
         return;
     }
+    /* Drop every lease first, then stop in reverse topological order. The
+     * acquisition order is dependency-first (B, A for handler -> A -> B);
+     * releasing A first lets its own stop path recursively release B. Stopping
+     * in acquisition order left B running after A had already stopped because
+     * the release below A was not revisited. */
     for (i = 0; i < inst->lease_count; i++) {
         size_t index = inst->lease_deps[i];
+        if (index < mgr->count && mgr->services[index].transient_leases > 0) {
+            mgr->services[index].transient_leases--;
+        }
+    }
+    for (i = inst->lease_count; i > 0; i--) {
+        size_t index = inst->lease_deps[i - 1];
         nx_service *dep;
+        nx_error err;
 
         if (index >= mgr->count) {
             continue;
         }
         dep = &mgr->services[index];
-        if (dep->transient_leases > 0) {
-            dep->transient_leases--;
+        if (nx_mgr_dependency_needed(mgr, dep)) {
+            continue;
         }
-        if (!nx_mgr_dependency_needed(mgr, dep)) {
-            nx_error err = nx_mgr_stop_with_release(mgr, dep->unit.name, false);
-            if (err != NX_OK) {
+        /* release=true makes the stop recurse into this unit's own Requires
+         * closure. If the stop fails, keep the release obligation and stop
+         * walking: a lower dependency must not be stopped while its requiring
+         * unit still owns a process or cleanup resource. */
+        err = nx_mgr_stop_with_release(mgr, dep->unit.name, true);
+        if (err != NX_OK) {
+            if (first_err == NX_OK) {
+                first_err = err;
                 (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
                                "cannot release dependency '%s': stop failed",
                                dep->unit.name);
-                dep->release_pending = true;
             }
+            dep->release_pending = true;
+            for (size_t j = i; j > 0; j--) {
+                size_t lower = inst->lease_deps[j - 1];
+                if (lower < mgr->count) {
+                    mgr->services[lower].release_pending = true;
+                }
+            }
+            break;
         }
     }
     inst->lease_count = 0;

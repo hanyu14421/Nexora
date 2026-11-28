@@ -121,7 +121,7 @@ static int child_apply_plan(const nx_fd_plan *plan)
 }
 
 nx_error nx_proc_spawn_internal(const char *command, nx_proc *proc, unsigned timeout_ms,
-                                const nx_fd_plan *plan, int log_fd,
+                                const nx_fd_plan *plan, int stdout_fd, int stderr_fd,
                                 const char *run_in_cgroup,
                                 const nx_proc_spawn_options *options)
 {
@@ -182,12 +182,18 @@ nx_error nx_proc_spawn_internal(const char *command, nx_proc *proc, unsigned tim
                    nx_proc_containment_attach(containment, getpid()) != NX_OK) {
             err = EIO;
         }
-        if (err == 0 && log_fd >= 0) {
-            if (dup2(log_fd, STDOUT_FILENO) < 0 || dup2(log_fd, STDERR_FILENO) < 0) {
+        if (err == 0 && (stdout_fd >= 0 || stderr_fd >= 0)) {
+            int out = stdout_fd >= 0 ? stdout_fd : STDERR_FILENO;
+            int errfd = stderr_fd >= 0 ? stderr_fd : STDERR_FILENO;
+            if (dup2(out, STDOUT_FILENO) < 0 || dup2(errfd, STDERR_FILENO) < 0) {
                 err = errno;
             }
-            if (log_fd != STDOUT_FILENO && log_fd != STDERR_FILENO) {
-                close(log_fd);
+            if (stdout_fd >= 0 && stdout_fd != STDOUT_FILENO && stdout_fd != STDERR_FILENO) {
+                close(stdout_fd);
+            }
+            if (stderr_fd >= 0 && stderr_fd != STDOUT_FILENO && stderr_fd != STDERR_FILENO &&
+                stderr_fd != stdout_fd) {
+                close(stderr_fd);
             }
         }
         if (err == 0 && nx_proc_apply_options(options) != NX_OK) {

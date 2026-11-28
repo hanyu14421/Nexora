@@ -73,7 +73,7 @@ void nx_proc_set_spawn_abort_wait_hook(nx_proc_waitpid_fn wait_fn);
 typedef nx_error (*nx_proc_containment_kill_hook)(void);
 void nx_proc_set_containment_kill_hook(nx_proc_containment_kill_hook hook);
 nx_error nx_proc_spawn_internal(const char *command, nx_proc *proc, unsigned timeout_ms,
-                                const nx_fd_plan *plan, int log_fd,
+                                const nx_fd_plan *plan, int stdout_fd, int stderr_fd,
                                 const char *run_in_cgroup,
                                 const nx_proc_spawn_options *options);
 nx_error nx_proc_apply_options(const nx_proc_spawn_options *options);

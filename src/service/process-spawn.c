@@ -14,13 +14,13 @@
 nx_error nx_proc_spawn_plan(const char *command, nx_proc *proc, unsigned timeout_ms,
                             const nx_fd_plan *plan, int log_fd)
 {
-    return nx_proc_spawn_internal(command, proc, timeout_ms, plan, log_fd, NULL, NULL);
+    return nx_proc_spawn_internal(command, proc, timeout_ms, plan, log_fd, log_fd, NULL, NULL);
 }
 
 nx_error nx_proc_spawn_plan_cgroup(const char *command, nx_proc *proc, unsigned timeout_ms,
                                    const nx_fd_plan *plan, int log_fd, const char *run_in_cgroup)
 {
-    return nx_proc_spawn_internal(command, proc, timeout_ms, plan, log_fd, run_in_cgroup, NULL);
+    return nx_proc_spawn_internal(command, proc, timeout_ms, plan, log_fd, log_fd, run_in_cgroup, NULL);
 }
 
 nx_error nx_proc_spawn_plan_options(const char *command, nx_proc *proc, unsigned timeout_ms,
@@ -28,8 +28,17 @@ nx_error nx_proc_spawn_plan_options(const char *command, nx_proc *proc, unsigned
                                     const char *run_in_cgroup,
                                     const nx_proc_spawn_options *options)
 {
-    return nx_proc_spawn_internal(command, proc, timeout_ms, plan, log_fd, run_in_cgroup,
+    return nx_proc_spawn_internal(command, proc, timeout_ms, plan, log_fd, log_fd, run_in_cgroup,
                                   options);
+}
+
+nx_error nx_proc_spawn_plan_streams(const char *command, nx_proc *proc, unsigned timeout_ms,
+                                    const nx_fd_plan *plan, int stdout_fd, int stderr_fd,
+                                    const char *run_in_cgroup,
+                                    const nx_proc_spawn_options *options)
+{
+    return nx_proc_spawn_internal(command, proc, timeout_ms, plan, stdout_fd, stderr_fd,
+                                  run_in_cgroup, options);
 }
 
 nx_error nx_proc_spawn_with_options(const char *command, nx_proc *proc, unsigned timeout_ms,
@@ -37,7 +46,7 @@ nx_error nx_proc_spawn_with_options(const char *command, nx_proc *proc, unsigned
 {
     nx_fd_plan empty;
     memset(&empty, 0, sizeof(empty));
-    return nx_proc_spawn_internal(command, proc, timeout_ms, &empty, -1, NULL, options);
+    return nx_proc_spawn_internal(command, proc, timeout_ms, &empty, -1, -1, NULL, options);
 }
 
 nx_error nx_proc_spawn(const char *command, nx_proc *proc, unsigned timeout_ms)

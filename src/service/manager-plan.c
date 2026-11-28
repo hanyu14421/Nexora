@@ -5,6 +5,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
 {
@@ -53,19 +54,35 @@ nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
         nx_fd_plan plan = nx_fd_plan_from_packet(&svc->activation);
         nx_proc_spawn_options options;
         nx_error spawn_err;
+        int child_stdout = -1;
+        int child_stderr = -1;
+
+        (void)nx_output_drain(mgr, &svc->output, "service", svc->unit.name, 0);
+        nx_output_close(&svc->output);
+        if (nx_output_enabled(mgr)) {
+            (void)nx_output_open(&svc->output, -1, &child_stdout, &child_stderr, -1);
+        }
         nx_mgr_exec_options(&svc->unit, &options);
-        spawn_err = nx_proc_spawn_plan_options(
-            svc->unit.exec_start, &proc, svc->unit.timeout_start_sec * 1000u, &plan, -1,
-            svc->unit.run_in_cgroup, &options);
+        spawn_err = nx_proc_spawn_plan_streams(
+            svc->unit.exec_start, &proc, svc->unit.timeout_start_sec * 1000u, &plan,
+            child_stdout, child_stderr, svc->unit.run_in_cgroup, &options);
+        if (child_stdout >= 0) {
+            (void)close(child_stdout);
+        }
+        if (child_stderr >= 0) {
+            (void)close(child_stderr);
+        }
         nx_mgr_clear_activation(svc);
         if (spawn_err != NX_OK) {
             char why[64];
+            nx_output_close(&svc->output);
             (void)snprintf(why, sizeof(why), "%s",
                            spawn_err == NX_ERR_TIMEOUT ? "start timeout" : "exec failed");
             (void)nx_mgr_set_state(svc, NX_SERVICE_FAILED, why);
             nx_mgr_propagate_failure(mgr, svc);
             return spawn_err;
         }
+        svc->output.pid = proc.pid;
     }
     svc->proc = proc;
     svc->has_proc = true;

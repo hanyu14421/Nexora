@@ -192,6 +192,7 @@ nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *
             set_error(runtime, "cannot open structured log");
             return err;
         }
+        nx_manager_set_log_sink(&runtime->manager, &runtime->log);
     }
     runtime->loaded = true;
     return NX_OK;
@@ -478,6 +479,7 @@ void nx_runtime_close(nx_runtime *runtime)
             set_error(runtime, nx_activation_error(&runtime->activation));
         }
     }
+    nx_manager_close_outputs(&runtime->manager);
     nx_log_close(&runtime->log);
     runtime->started = false;
     runtime->loaded = false;

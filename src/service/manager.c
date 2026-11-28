@@ -63,10 +63,18 @@ nx_service *nx_mgr_find_service(nx_manager *mgr, const char *name)
 
 void nx_manager_init(nx_manager *mgr)
 {
+    size_t i;
+
     if (mgr == NULL) {
         return;
     }
     memset(mgr, 0, sizeof(*mgr));
+    for (i = 0; i < NX_UNIT_MAX; i++) {
+        nx_output_init(&mgr->services[i].output);
+    }
+    for (i = 0; i < NX_INSTANCE_MAX; i++) {
+        nx_output_init(&mgr->instances[i].output);
+    }
 }
 
 const char *nx_manager_error_message(const nx_manager *mgr)
@@ -93,6 +101,7 @@ nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *dia
     for (i = 0; i < count; i++) {
         nx_service *svc = &mgr->services[i];
         memset(svc, 0, sizeof(*svc));
+        nx_output_init(&svc->output);
         svc->unit = units[i];
         svc->owner = mgr;
         svc->last_exit_code = -1;
@@ -209,6 +218,7 @@ void nx_mgr_handle_exit(nx_manager *mgr, nx_service *svc)
     char why[128];
     nx_proc_group_quiescence quiescence;
 
+    (void)nx_output_drain(mgr, &svc->output, "service", svc->unit.name, 0);
     quiescence = nx_proc_group_state(&svc->proc);
     if (svc->proc.exited) {
         nx_proc_reap(&svc->proc);
@@ -418,6 +428,9 @@ static unsigned poll_once(nx_manager *mgr)
     unsigned changed = 0;
     uint64_t now = nx_mgr_now_ms();
 
+    /* stdout/stderr must be drained before lifecycle decisions so final
+     * output is not lost when a process is reaped in this iteration. */
+    nx_mgr_drain_outputs(mgr);
     changed += nx_mgr_poll_instances(mgr);
     for (i = 0; i < mgr->count; i++) {
         nx_service *svc = &mgr->services[i];

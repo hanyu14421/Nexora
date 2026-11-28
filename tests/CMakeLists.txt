@@ -159,6 +159,11 @@ add_dependencies(test_log_hardening nx-log)
 nx_add_test(test_log_edges unit/test_log_edges.c nexora_service)
 target_link_libraries(test_log_edges PRIVATE nexora_log)
 
+# Real child stdout/stderr framed into the structured sink, including the
+# legacy plain-text mirror for Accept=yes handlers.
+nx_add_test(test_service_output integration/test_service_output.c nexora_runtime)
+target_link_libraries(test_service_output PRIVATE nexora_log)
+
 # Unified entry point and the read-only configuration checker.
 nx_add_test(test_check_unit unit/test_check_unit.c nexora_check)
 nx_add_test(test_check_capacity unit/test_check_capacity.c nexora_check)
