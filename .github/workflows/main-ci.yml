@@ -107,3 +107,90 @@ jobs:
             build.log
             test.log
           if-no-files-found: warn
+
+  # Behaviour evidence on a real container user space: build once on the runner,
+  # then run the environment probe and the whole test suite inside ubuntu:24.04.
+  # Exit 77 is the project's explicit SKIP convention and is reported as a
+  # notice, never as a pass of the individual test.
+  container-behaviour:
+    name: container behaviour (ubuntu:24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout requested ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+
+      - name: Record environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "requested_ref=${{ inputs.ref || github.sha }}" > environment-container.txt
+          echo "commit_sha=$(git rev-parse HEAD)" >> environment-container.txt
+          uname -a >> environment-container.txt
+
+      - name: Install toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build gcc
+          gcc --version >> environment-container.txt
+
+      - name: Build for the container run
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=gcc -DNEXORA_WERROR=ON -DNEXORA_BUILD_TESTS=ON \
+            2>&1 | tee -a container-build.log
+          cmake --build build -j"$(nproc)" 2>&1 | tee -a container-build.log
+
+      - name: Environment probe inside the container
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            -e NX_FIXTURES=/repo/tests/fixtures \
+            -e NX_EXPECTED_ENV=container \
+            ubuntu:24.04 build/tests/test_real_environment 2>&1 | tee -a container-test.log
+
+      - name: Full suite inside the container
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            -e NX_FIXTURES=/repo/tests/fixtures \
+            ubuntu:24.04 sh -c '
+              set -u
+              failed=0
+              for t in build/tests/test_*; do
+                [ -x "$t" ] || continue
+                echo "== $t"
+                if "$t"; then
+                  :
+                else
+                  rc=$?
+                  if [ "$rc" -eq 77 ]; then
+                    echo "::notice::$t reported SKIP (exit 77); continuing"
+                  else
+                    echo "::error::$t failed with exit $rc"
+                    failed=1
+                  fi
+                fi
+              done
+              exit "$failed"
+            ' 2>&1 | tee -a container-test.log
+
+      - name: Upload container logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-ci-container
+          path: |
+            environment-container.txt
+            container-build.log
+            container-test.log
+          if-no-files-found: warn
