@@ -334,7 +334,8 @@ systemd 与 s6 对“每连接程序”的 fd 约定不同，但两者只是同�
   单独保存在 Holder 对象中，cleanup 阶段不再从原始路径反推（裸相对路径 `holder.sock` 因此也能
   正确清理）。所有身份核对与 unlink 都使用同一 dirfd + basename（`fstatat` / `unlinkat`）。
 - Linux 没有 `bindat()` / “inode 仍匹配才 unlink”的原子操作：bind 与 stale 探活通过
-  `/proc/self/fd/<dirfd>/<basename>` 进行，使创建/探测绑定到打开时验证过的目录对象，祖先
+  `/proc/self/fd/<dirfd>/<basename>` 进行；该拼接路径按 `snprintf()` 返回值检查是否超出
+  `sun_path`（截断会被拒绝，绝不 bind 到缩短的 basename），使创建/探测绑定到打开时验证过的目录对象，祖先
   目录被重命名也不会把 socket 创建到别的目录；unlink 仍依赖目录写权限边界，dev/ino 复核是
   一致性检查。运行环境需要挂载 `/proc`。bind 后若目录项已不是 socket，关闭 listener 并失败。
 - pathname 所有权按 inode 绑定：`bind()` 成功后立即记录 socket 节点的 `dev/ino`，正常 close

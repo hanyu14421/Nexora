@@ -75,8 +75,15 @@ static int open_trusted_parent(const char *path, char *base, size_t base_cap)
  * different directory after a concurrent rename. /proc must be mounted. */
 static int proc_dir_path(int dirfd, const char *base, char *out, size_t cap)
 {
-    (void)snprintf(out, cap, "/proc/self/fd/%d/%s", dirfd, base);
-    return strlen(out) < cap ? 0 : -1;
+    int n = snprintf(out, cap, "/proc/self/fd/%d/%s", dirfd, base);
+
+    /* snprintf() NUL-terminates on truncation, so strlen() can never detect
+     * it. Check the return value instead: a truncated procfs path must fail
+     * before bind() could create a socket under a shortened basename. */
+    if (n < 0 || (size_t)n >= cap) {
+        return -1;
+    }
+    return 0;
 }
 
 static int socket_is_live(const char *path)
@@ -216,9 +223,14 @@ nx_error nx_fdholder_open_rules(nx_fdholder *holder, const char *path, const cha
             return NX_ERR_IO;
         }
     }
-    /* Bind through path then fstatat the same directory entry: if a different
-     * node appeared, do not record it as ours and do not listen on it. */
+    /* Bind through the dirfd path then fstatat the same directory entry: if a
+     * different node appeared, do not record it as ours and do not listen on
+     * it. Rollback may remove a node only when it is visibly a socket under
+     * the trusted dirfd; a non-socket replacement is never touched. */
     if (fstatat(dirfd, base, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISSOCK(st.st_mode)) {
+        if (fstatat(dirfd, base, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISSOCK(st.st_mode)) {
+            (void)unlinkat(dirfd, base, 0);
+        }
         (void)close(fd);
         (void)close(dirfd);
         owner_error(holder, "fdholder socket identity is unreadable after bind");

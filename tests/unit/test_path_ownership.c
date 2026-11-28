@@ -214,6 +214,54 @@ static void nx_test_fdholder_cleanup_survives_parent_rename(void)
     NX_CHECK(access(sub, F_OK) != 0);
 }
 
+
+/* The /proc/self/fd prefix adds bytes that the original length check never
+ * accounted for. A truncated procfs path must fail before bind(), never
+ * create a socket under a shortened basename. */
+static void nx_test_fdholder_proc_path_length_boundary(void)
+{
+    char root[256];
+    char old_cwd[512];
+    char name[128];
+    char path[400];
+    nx_fdholder holder;
+    size_t i;
+
+    NX_CHECK(nx_tmp_make(root, sizeof(root), "pathown-length"));
+    NX_CHECK(getcwd(old_cwd, sizeof(old_cwd)) != NULL);
+    NX_CHECK_INT(chdir(root), 0);
+    NX_CHECK_INT(mkdir("d", 0700), 0);
+
+    /* 105-char basename: "d/" + name is 107 bytes (legal AF_UNIX length),
+     * but "/proc/self/fd/<n>/d/..." exceeds 108. */
+    for (i = 0; i < 105; i++) {
+        name[i] = 'a';
+    }
+    name[105] = '\0';
+    (void)snprintf(path, sizeof(path), "d/%s", name);
+    NX_CHECK(strlen(path) < 108);
+    NX_CHECK_INT(nx_fdholder_open(&holder, path), NX_ERR_INVALID_ARGUMENT);
+    NX_CHECK(access(path, F_OK) != 0);
+    /* No truncated prefix may exist either. */
+    {
+        char short_name[64];
+        (void)snprintf(short_name, sizeof(short_name), "d/%.40s", name);
+        NX_CHECK(access(short_name, F_OK) != 0);
+    }
+
+    /* A basename that fits both limits still works and cleans up. */
+    for (i = 0; i < 70; i++) {
+        name[i] = 'b';
+    }
+    name[70] = '\0';
+    (void)snprintf(path, sizeof(path), "d/%s", name);
+    NX_CHECK_INT(nx_fdholder_open(&holder, path), NX_OK);
+    NX_CHECK(access(path, F_OK) == 0);
+    nx_fdholder_close(&holder);
+    NX_CHECK(access(path, F_OK) != 0);
+    NX_CHECK_INT(chdir(old_cwd), 0);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -224,5 +272,6 @@ int main(void)
     NX_RUN(nx_test_fdholder_rejects_untrusted_parent);
     NX_RUN(nx_test_fdholder_bare_relative_cleanup);
     NX_RUN(nx_test_fdholder_cleanup_survives_parent_rename);
+    NX_RUN(nx_test_fdholder_proc_path_length_boundary);
     NX_TEST_END();
 }
