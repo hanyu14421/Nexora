@@ -17,6 +17,9 @@ static bool leap_year(int y)
 static int days_in_month(int y, int m)
 {
     static const int dim[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m < 1 || m > 12) {
+        return 0;
+    }
     if (m == 2 && leap_year(y)) {
         return 29;
     }
@@ -201,7 +204,8 @@ static time_t utc_next(const nx_calendar *cal, time_t after)
                         if ((cal->seconds & (1ULL << s)) == 0) {
                             continue;
                         }
-                        candidate = day_index * 86400 + h * 3600 + mi * 60 + s;
+                        candidate = (int64_t)day_index * 86400 + (int64_t)h * 3600 +
+                                    (int64_t)mi * 60 + s;
                         if (candidate > after) {
                             return (time_t)candidate;
                         }

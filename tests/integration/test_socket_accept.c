@@ -5,6 +5,7 @@
 
 #include <arpa/inet.h>
 #include <limits.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -212,6 +213,44 @@ static int wait_instances_zero(nx_manager *mgr)
 static nx_error start_request(nx_manager *mgr, const nx_activation_request *req)
 {
     return nx_manager_start_activation(mgr, req);
+}
+
+static void nx_test_accept_fd_is_cloexec(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_activation act;
+    nx_activation_request req;
+    bool ready = false;
+    unsigned port;
+    int client;
+    int flags;
+
+    NX_CHECK(nx_tmp_make(root, sizeof(root), "acceptcloexec"));
+    NX_CHECK(nx_tmp_write(root, "accept.socket",
+        "[Socket]\nListenStream=127.0.0.1:0\nAccept=yes\n"
+        "MaxConnections=1\nService=accept\n"));
+
+    nx_activation_init(&act);
+    NX_CHECK_INT(nx_activation_load_dir(&act, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_activation_prepare(&act), NX_OK);
+
+    port = nx_activation_bound_port(&act, "accept");
+    NX_CHECK(port != 0);
+    client = tcp_connect(port);
+    NX_CHECK(client >= 0);
+    NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
+    NX_CHECK(ready);
+    NX_CHECK(req.kind == NX_ACTIVATION_CONNECTION);
+    NX_CHECK_INT(req.fd_count, 1);
+
+    flags = fcntl(req.fds[0], F_GETFD);
+    NX_CHECK(flags >= 0);
+    NX_CHECK((flags & FD_CLOEXEC) != 0);
+
+    nx_activation_packet_close(&req);
+    close(client);
+    nx_activation_close(&act);
 }
 
 static void nx_test_accept_systemd_fd3(void)
@@ -520,6 +559,7 @@ static void nx_test_imported_fd_uses_unified_runtime(void)
 int main(void)
 {
     NX_TEST_BEGIN();
+    NX_RUN(nx_test_accept_fd_is_cloexec);
     NX_RUN(nx_test_accept_systemd_fd3);
     NX_RUN(nx_test_accept_s6_stdin);
     NX_RUN(nx_test_accept_connection_limit);

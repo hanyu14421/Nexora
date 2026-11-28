@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <poll.h>
@@ -176,10 +177,10 @@ static void pump_events(nx_ipc_server *ipc, nx_ipc_client *client)
         return;
     }
     if (oldest != 0 && client->last_seq + 1 < oldest) {
-        (void)nx_ipc_appendf(client, "EVENT gap from=%llu to=%llu lost=%llu\n",
-                      (unsigned long long)(client->last_seq + 1),
-                      (unsigned long long)(oldest - 1),
-                      (unsigned long long)nx_event_bus_dropped(ipc->events));
+        (void)nx_ipc_appendf(client, "EVENT gap from=%" PRIu64 " to=%" PRIu64 " lost=%" PRIu64 "\n",
+                      (client->last_seq + 1),
+                      (oldest - 1),
+                      nx_event_bus_dropped(ipc->events));
         client->last_seq = oldest - 1;
     }
     while (client->last_seq < latest && emitted < 32) {
@@ -194,14 +195,14 @@ static void pump_events(nx_ipc_server *ipc, nx_ipc_client *client)
         }
         nx_ipc_sanitize(message, sizeof(message), event.message);
         if (!nx_ipc_appendf(client,
-                     "EVENT seq=%llu ts=%llu type=%s unit=%s old=%s new=%s phase=%s "
-                     "result=%s pid=%d req=%llu msg=\"%s\"\n",
-                     (unsigned long long)event.seq, (unsigned long long)event.timestamp_ms,
+                     "EVENT seq=%" PRIu64 " ts=%" PRIu64 " type=%s unit=%s old=%s new=%s phase=%s "
+                     "result=%s pid=%d req=%" PRIu64 " msg=\"%s\"\n",
+                     event.seq, event.timestamp_ms,
                      nx_event_type_name(event.type), event.unit,
                      nx_service_state_name(event.old_state),
                      nx_service_state_name(event.new_state),
                      nx_service_phase_name(event.phase), nx_error_name(event.result), event.pid,
-                     (unsigned long long)event.request_id, message)) {
+                     event.request_id, message)) {
             break;
         }
         client->last_seq = seq;
@@ -367,6 +368,12 @@ static int unlink_owned_path(nx_ipc_server *ipc)
     return 0;
 }
 
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+/* The listener fd is handed to nx_ipc_server and closed by nx_ipc_close();
+ * GCC's fd state machine does not model ownership escaping into a struct. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
+#endif
 nx_error nx_ipc_start(nx_ipc_server *ipc, const char *path, nx_manager *manager,
                       nx_activation *activation, nx_timers *timers, nx_event_bus *events)
 {
@@ -474,6 +481,10 @@ nx_error nx_ipc_start(nx_ipc_server *ipc, const char *path, nx_manager *manager,
     ipc->started = true;
     return NX_OK;
 }
+
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#pragma GCC diagnostic pop
+#endif
 
 nx_error nx_ipc_close(nx_ipc_server *ipc)
 {

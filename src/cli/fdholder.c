@@ -118,6 +118,12 @@ static int cmd_store(int argc, char **argv)
     return 0;
 }
 
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+/* fd 0 is the intended exec-time stdin of the child, not a leak: the CLI
+ * process either execs away or exits after reporting failure. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
+#endif
 static int cmd_retrieve(int argc, char **argv)
 {
     int fd = -1;
@@ -157,6 +163,10 @@ static int cmd_retrieve(int argc, char **argv)
     (void)fprintf(stderr, "nx-fdholder: exec failed: %s\n", strerror(errno));
     return 1;
 }
+
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#pragma GCC diagnostic pop
+#endif
 
 static int cmd_getdump(const char *path)
 {

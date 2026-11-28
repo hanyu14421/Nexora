@@ -100,7 +100,7 @@ nx_error nx_mgr_stop_conflicts_units(nx_manager *mgr, const nx_unit *units, size
 
 static void stop_sleep(void)
 {
-    struct timespec ts = {0, 10 * 1000 * 1000};
+    struct timespec ts = {0, 10L * 1000L * 1000L};
     (void)nanosleep(&ts, NULL);
 }
 

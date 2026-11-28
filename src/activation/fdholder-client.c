@@ -103,8 +103,11 @@ nx_error nx_fdholder_store_many(const char *path, const char *const ids[], const
     deadline_bytes(deadline, ttl_ms);
     for (i = 0; i < count; i++) {
         size_t idlen;
-        if (ids[i] == NULL || (idlen = strlen(ids[i])) == 0 || idlen >= NX_FDHOLDER_ID_MAX ||
-            fds[i] < 0) {
+        if (ids[i] == NULL) {
+            return NX_ERR_INVALID_ARGUMENT;
+        }
+        idlen = strlen(ids[i]);
+        if (idlen == 0 || idlen >= NX_FDHOLDER_ID_MAX || fds[i] < 0) {
             return NX_ERR_INVALID_ARGUMENT;
         }
         if (used + 12 + 2 + idlen > sizeof(payload)) {
@@ -142,8 +145,11 @@ nx_error nx_fdholder_retrieve(const char *path, const char *id, bool consume, in
     int fds[1] = {-1};
     int sock;
 
-    if (path == NULL || id == NULL || out_fd == NULL ||
-        (idlen = strlen(id)) == 0 || idlen >= NX_FDHOLDER_ID_MAX) {
+    if (path == NULL || id == NULL || out_fd == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    idlen = strlen(id);
+    if (idlen == 0 || idlen >= NX_FDHOLDER_ID_MAX) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     payload[0] = 'R';
@@ -218,8 +224,11 @@ nx_error nx_fdholder_delete(const char *path, const char *id)
     int fds[1] = {-1};
     int sock;
 
-    if (path == NULL || id == NULL || (idlen = strlen(id)) == 0 ||
-        idlen >= NX_FDHOLDER_ID_MAX) {
+    if (path == NULL || id == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    idlen = strlen(id);
+    if (idlen == 0 || idlen >= NX_FDHOLDER_ID_MAX) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     payload[0] = 'D';
@@ -446,8 +455,12 @@ nx_error nx_fdholder_setdump(const char *path, const char *const ids[], const in
         deadline_bytes(deadline, 0);
         for (i = 0; i < count; i++) {
             size_t idlen;
-            if (ids[i] == NULL || (idlen = strlen(ids[i])) == 0 ||
-                idlen >= NX_FDHOLDER_ID_MAX || fds[i] < 0) {
+            if (ids[i] == NULL) {
+                close(sock);
+                return NX_ERR_INVALID_ARGUMENT;
+            }
+            idlen = strlen(ids[i]);
+            if (idlen == 0 || idlen >= NX_FDHOLDER_ID_MAX || fds[i] < 0) {
                 close(sock);
                 return NX_ERR_INVALID_ARGUMENT;
             }

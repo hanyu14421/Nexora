@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
 #include "fdholder-internal.h"
@@ -549,11 +550,10 @@ nx_error nx_fdholder_step(nx_fdholder *holder, unsigned timeout_ms, bool *served
     if (pr == 0) {
         return NX_OK;
     }
-    client = accept(holder->listen_fd, NULL, NULL);
+    client = accept4(holder->listen_fd, NULL, NULL, SOCK_CLOEXEC);
     if (client >= 0) {
         struct timeval tv = {NX_FDHOLDER_CLIENT_TIMEOUT_SEC, 0};
-        if (fcntl(client, F_SETFD, FD_CLOEXEC) != 0 ||
-            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0) {
+        if (setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0) {
             close(client);
             set_error(holder, "fdholder client setup failed");
             return NX_ERR_IO;

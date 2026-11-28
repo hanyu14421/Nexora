@@ -47,7 +47,7 @@ nx_error nx_mgr_kill_process_group(nx_proc *proc)
 
 static void short_sleep(void)
 {
-    struct timespec ts = {0, 10 * 1000 * 1000};
+    struct timespec ts = {0, 10L * 1000L * 1000L};
 
     (void)nanosleep(&ts, NULL);
 }

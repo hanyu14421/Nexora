@@ -20,7 +20,7 @@
 
 #define NX_RULE_PATH_MAX 512
 #define NX_RULE_LINE_MAX 512
-#define NX_RULE_CDB_MAX (1024u * 1024u)
+#define NX_RULE_CDB_MAX ((size_t)1024u * 1024u)
 
 static bool is_dir(const char *path)
 {
@@ -206,8 +206,8 @@ static int cdb_lookup(const nx_cdb_view *db, const char *key, const unsigned cha
         return -1;
     }
     hash = cdb_hash(key);
-    table = read_u32le(db->data + (hash & 255u) * 8u);
-    slots = read_u32le(db->data + (hash & 255u) * 8u + 4u);
+    table = read_u32le(db->data + (size_t)(hash & 255u) * 8u);
+    slots = read_u32le(db->data + (size_t)(hash & 255u) * 8u + 4u);
     if (slots == 0) {
         return 0;
     }
@@ -216,7 +216,7 @@ static int cdb_lookup(const nx_cdb_view *db, const char *key, const unsigned cha
     }
     start = (hash >> 8) % slots;
     for (i = 0; i < slots; i++) {
-        uint32_t slot = table + ((start + i) % slots) * 8u;
+        uint32_t slot = table + (uint32_t)((size_t)(start + i) % slots) * 8u;
         uint32_t stored_hash = read_u32le(db->data + slot);
         uint32_t pos = read_u32le(db->data + slot + 4);
         if (pos == 0) {

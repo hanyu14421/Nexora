@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/activation/socket.h"
@@ -512,17 +513,12 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
         }
         (void)snprintf(req->service, sizeof(req->service), "%s", act->sockets[i].service);
         if (act->sockets[i].accept) {
-            int conn = accept(act->sockets[i].fd, NULL, NULL);
+            int conn = accept4(act->sockets[i].fd, NULL, NULL, SOCK_CLOEXEC);
             if (conn < 0) {
                 if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
                     return NX_OK;
                 }
                 set_error(act, "accept failed: %s", strerror(errno));
-                return NX_ERR_IO;
-            }
-            if (!set_cloexec(conn)) {
-                close(conn);
-                set_error(act, "cannot set CLOEXEC on accepted socket");
                 return NX_ERR_IO;
             }
             req->kind = NX_ACTIVATION_CONNECTION;
