@@ -545,8 +545,9 @@ Unit=backup.service
 
 ### 持久化与触发
 
-- 状态文件为 `<state-dir>/<timer-name>.stamp`，内容为最近一次 calendar 触发的 Unix 秒；
-  先写临时文件再 `rename`。
+- 状态文件为 `<state-dir>/<timer-name>.stamp`，内容为最近一次 **已被管理器接受** 的
+  calendar 触发的 Unix 秒。写入顺序为临时文件 → `fsync` → `rename` → 目录 `fsync`；
+  成功写盘才代表游标提交，`rename` 成功本身只保证可见性，不等于断电级持久化。
 - 启动时若 `OnCalendar` 在最后一次触发之后已经错过，Timer 立即到期并触发一次；若没有 stamp，
   不把历史日历当作错过。
 - 每次 poll 只触发一个最早到期 trigger，并只调用 `nx_manager_start()`；Timer 不创建、不监督、
@@ -556,6 +557,15 @@ Unit=backup.service
   事件不会伪造新的进程生命周期。
 - 启动失败通过 `nx_timer_event.error` 和 `nx_timers_error()` 报告；依赖失败、配置错误不会被
   掩盖为成功。
+- Persistent 游标采用两阶段提交：触发到期时只推进内存游标并记录 pending，只有当
+  `nx_manager_start()` 返回成功后才发现并写 stamp。启动失败时磁盘游标保持不动，该 occurrence
+  记为 pending，进程重启后会重新补发（at-least-once）；运行期间按 1 秒节流重试启动与写盘，
+  不会把失败触发永久吞掉。
+- stamp 写失败（目录只读、磁盘满、`rename` 失败、`fsync` 失败）不会被当成“已消费”：
+  运行时保持 `commit_pending` 并置 `persistence_degraded`，内存游标继续用于调度，磁盘游标
+  落后，重试成功后自动恢复；`nx_timers_error()` 给出可观察原因。
+- 语义边界：`nx_manager_start()` 返回成功表示启动请求已被接受，不代表服务最终 `RUNNING`
+  （异步失败由 Manager 生命周期负责）。本实现按“目标服务已成功接受”作为提交点。
 
 ### API
 
