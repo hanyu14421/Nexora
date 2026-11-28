@@ -110,6 +110,11 @@ Dinit 参考模型。五值状态集合不变。
   永远不再回收。现在失败目标保留释放责任；`release_pending` 的 `STOPPING` 分支只让位给真正
   覆盖该 Unit 的活动 job，否则按 `release_retry_at_ms` 重新入队 stop。依赖先失败时仍不允许
   停目标，只重试失败的依赖。
+- 修复实例租约反向释放提前中断：实例租约数组现在在开始反向停止前把**所有**租约依赖标为
+  `release_pending`。旧逻辑只在某个分支返回错误时补标剩余项；如果该分支只是停在 `STOPPING`
+  （例如 ExecReload 尚未清理完），反向遍历会 break，排在它后面的 ownerless RUNNING 分支就
+  永久丢失释放责任。现在无论第一个分支是失败、停顿还是成功，剩余依赖都已有 Manager 级责任，
+  会由后续 poll 回收。
 - 新增 `test_job_queue` 七场景 62 checks；`test_conflicts`、timer 运行时、lifecycle 测试全部回归。
   `test_instance_leases` 并行释放两场景增加确定性断言：失败目标必须停在 `STOPPING` 并最终被
   retry 回收，显式激活的 tail 保持 `RUNNING`。
