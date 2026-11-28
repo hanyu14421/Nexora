@@ -233,6 +233,7 @@ Unit=backup.service
 - 编译警告基线包括 `-Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes`；CI 配置可进一步启用 `-Werror`。
 - 手写 C 源文件、头文件和测试文件不超过 **600 行**。
 - 使用 `tools/check-file-size.sh` 检查文件行数；建议将文件控制在 300–450 行，避免职责过度集中。
+- 使用 `tools/check-gcc-analyzer.sh` 运行 `gcc -O2 -fanalyzer -Werror` 静态分析门禁（仅生产源码；clang-tidy 与 Sanitizer 由 Deep CI 承担）。
 
 ## 目录结构
 

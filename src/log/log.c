@@ -142,8 +142,8 @@ void nx_log_close(nx_log_sink *log)
  * keeps the old descriptor. */
 static bool shift_history(nx_log_sink *log)
 {
-    char name[NX_LOG_PATH_MAX + 8];
-    char other[NX_LOG_PATH_MAX + 8];
+    char name[NX_LOG_PATH_MAX + 16];
+    char other[NX_LOG_PATH_MAX + 16];
     unsigned i;
 
     rotated_name(log, log->keep, name, sizeof(name));
@@ -166,7 +166,7 @@ static bool shift_history(nx_log_sink *log)
 
 nx_error nx_log_rotate(nx_log_sink *log)
 {
-    char lock_path[NX_LOG_PATH_MAX + 8];
+    char lock_path[NX_LOG_PATH_MAX + 16];
     int lock_fd;
     int fd;
 
@@ -208,7 +208,7 @@ nx_error nx_log_rotate(nx_log_sink *log)
     }
     fd = open_append(log->path, false);
     if (fd < 0) {
-        char name[NX_LOG_PATH_MAX + 8];
+        char name[NX_LOG_PATH_MAX + 16];
         /* Restore the name so the still-open descriptor keeps appending to the
          * file the operator expects; without this the sink would write into
          * `<path>.1` while `<path>` stays missing. */

@@ -114,6 +114,17 @@ static long find_entry(const nx_check_catalog *catalog, const char *name, int ki
     return -1;
 }
 
+static void copy_text(char *dst, size_t cap, const char *src)
+{
+    size_t n = strlen(src);
+
+    if (n >= cap) {
+        n = cap - 1u;
+    }
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
 static bool add_entry(nx_check_catalog *catalog, const char *name, const char *file, int kind)
 {
     nx_check_entry *entry;
@@ -122,8 +133,8 @@ static bool add_entry(nx_check_catalog *catalog, const char *name, const char *f
         return false;
     }
     entry = &catalog->entries[catalog->count++];
-    (void)snprintf(entry->name, sizeof(entry->name), "%s", name);
-    (void)snprintf(entry->file, sizeof(entry->file), "%s", file);
+    copy_text(entry->name, sizeof(entry->name), name);
+    copy_text(entry->file, sizeof(entry->file), file);
     entry->kind = kind;
     return true;
 }
