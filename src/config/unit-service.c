@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "unit-internal.h"
+#include "nexora/config/unit_syntax.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -93,7 +94,7 @@ static nx_error set_command(char *dst, size_t cap, const char *value, const char
         diag_set(diag, line, "command too long");
         return NX_ERR_PARSE;
     }
-    (void)snprintf(dst, cap, "%s", value);
+    nx_syntax_copy_value(dst, cap, value);
     (void)key;
     return NX_OK;
 }
@@ -215,7 +216,7 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
         }
         seen->working_directory = true;
         unit->has_working_directory = true;
-        (void)snprintf(unit->working_directory, sizeof(unit->working_directory), "%s", value);
+        nx_syntax_copy_value(unit->working_directory, sizeof(unit->working_directory), value);
         return NX_OK;
     }
     if (strcmp(key, "Umask") == 0) {
@@ -260,7 +261,7 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
             return NX_ERR_PARSE;
         }
         seen->run_in_cgroup = true;
-        (void)snprintf(unit->run_in_cgroup, sizeof(unit->run_in_cgroup), "%s", value);
+        nx_syntax_copy_value(unit->run_in_cgroup, sizeof(unit->run_in_cgroup), value);
         return NX_OK;
     }
     if (strcmp(key, "Restart") == 0) {

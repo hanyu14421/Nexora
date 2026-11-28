@@ -205,7 +205,7 @@ static nx_error parse_text(char *text, const char *source, nx_socket_unit *unit,
                     return NX_ERR_PARSE;
                 }
                 seen.description = true;
-                (void)snprintf(unit->description, sizeof(unit->description), "%s", value);
+                nx_syntax_copy_value(unit->description, sizeof(unit->description), value);
             } else {
                 char msg[160];
                 (void)snprintf(msg, sizeof(msg), "unsupported [Unit] directive '%s'", key);
@@ -260,21 +260,21 @@ static nx_error parse_text(char *text, const char *source, nx_socket_unit *unit,
                 return NX_ERR_PARSE;
             }
             seen.fdholder = true;
-            (void)snprintf(fdholder_provider, sizeof(fdholder_provider), "%s", value);
+            nx_syntax_copy_value(fdholder_provider, sizeof(fdholder_provider), value);
         } else if (strcmp(key, "FdHolderId") == 0) {
             if (seen.fdholder_id || !valid_name(value) || strlen(value) >= sizeof(fdholder_id)) {
                 diag_set(diag, lineno, "invalid or duplicate FdHolderId");
                 return NX_ERR_PARSE;
             }
             seen.fdholder_id = true;
-            (void)snprintf(fdholder_id, sizeof(fdholder_id), "%s", value);
+            nx_syntax_copy_value(fdholder_id, sizeof(fdholder_id), value);
         } else if (strcmp(key, "LogDirectory") == 0) {
             if (seen.log_dir || value[0] != '/' || strlen(value) >= sizeof(unit->log_dir)) {
                 diag_set(diag, lineno, "invalid or duplicate LogDirectory (absolute path)");
                 return NX_ERR_PARSE;
             }
             seen.log_dir = true;
-            (void)snprintf(unit->log_dir, sizeof(unit->log_dir), "%s", value);
+            nx_syntax_copy_value(unit->log_dir, sizeof(unit->log_dir), value);
         } else if (strcmp(key, "Accept") == 0) {
             bool v = false;
             if (seen.accept || !parse_bool(value, &v)) {
@@ -305,7 +305,7 @@ static nx_error parse_text(char *text, const char *source, nx_socket_unit *unit,
                 return NX_ERR_PARSE;
             }
             seen.fd_name = true;
-            (void)snprintf(unit->fd_name, sizeof(unit->fd_name), "%s", value);
+            nx_syntax_copy_value(unit->fd_name, sizeof(unit->fd_name), value);
         } else if (strcmp(key, "ReusePort") == 0) {
             if (seen.reuse_port || !parse_bool(value, &unit->reuse_port)) {
                 diag_set(diag, lineno, "invalid or duplicate ReusePort");

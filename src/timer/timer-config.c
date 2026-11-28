@@ -175,7 +175,7 @@ static nx_error parse_text(char *text, const char *source, nx_timer_unit *unit,
                     return NX_ERR_PARSE;
                 }
                 seen.description = true;
-                (void)snprintf(unit->description, sizeof(unit->description), "%s", value);
+                nx_syntax_copy_value(unit->description, sizeof(unit->description), value);
                 continue;
             }
             {
@@ -256,7 +256,7 @@ static nx_error parse_text(char *text, const char *source, nx_timer_unit *unit,
             }
             if (!seen_calendar) {
                 unit->calendar = cal;
-                (void)snprintf(unit->calendar_text, sizeof(unit->calendar_text), "%s", value);
+                nx_syntax_copy_value(unit->calendar_text, sizeof(unit->calendar_text), value);
                 seen_calendar = true;
             }
             unit->calendars[unit->calendar_count] = cal;

@@ -97,6 +97,23 @@ bool nx_unit_stem_valid(const char *name)
     return true;
 }
 
+void nx_syntax_copy_value(char *dst, size_t cap, const char *src)
+{
+    size_t n;
+
+    if (dst == NULL || cap == 0) {
+        return;
+    }
+    n = src == NULL ? 0 : strlen(src);
+    if (n >= cap) {
+        n = cap - 1;
+    }
+    if (n > 0) {
+        memcpy(dst, src, n);
+    }
+    dst[n] = '\0';
+}
+
 void nx_syntax_reader_init(nx_syntax_reader *reader, char *text, size_t len)
 {
     size_t skip = 0;

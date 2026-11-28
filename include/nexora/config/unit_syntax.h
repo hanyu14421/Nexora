@@ -64,6 +64,11 @@ nx_error nx_syntax_next(nx_syntax_reader *reader, nx_syntax_entry *entry, bool *
  * '.', characters [A-Za-z0-9_.@-]. */
 bool nx_unit_stem_valid(const char *name);
 
+/* Bounded copy used by value handlers. Unlike snprintf("%s") this does not
+ * make the compiler assume the 512-byte lexer buffer can overflow a shorter
+ * destination before the caller's own length check runs. */
+void nx_syntax_copy_value(char *dst, size_t cap, const char *src);
+
 #ifdef __cplusplus
 }
 #endif

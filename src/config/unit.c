@@ -147,7 +147,7 @@ static nx_error append_dep(char (*list)[NX_UNIT_NAME_MAX], size_t *count, const 
         diag_set(diag, line, "dependency list too long");
         return NX_ERR_PARSE;
     }
-    (void)snprintf(work, sizeof(work), "%s", value);
+    nx_syntax_copy_value(work, sizeof(work), value);
     for (tok = strtok_r(work, " \t", &save); tok != NULL; tok = strtok_r(NULL, " \t", &save)) {
         char normalized[NX_UNIT_NAME_MAX];
         size_t i;
@@ -186,7 +186,7 @@ static nx_error handle_unit_key(const char *key, const char *value, int line, nx
             return NX_ERR_PARSE;
         }
         seen->description = true;
-        (void)snprintf(unit->description, sizeof(unit->description), "%s", value);
+        nx_syntax_copy_value(unit->description, sizeof(unit->description), value);
         return NX_OK;
     }
     if (strcmp(key, "Requires") == 0) {
