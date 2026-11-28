@@ -136,6 +136,29 @@ static void nx_test_fdholder_stale_probe_keeps_replacement(void)
     (void)unlink(path);
 }
 
+
+/* The parent directory is a security precondition: a directory writable by
+ * group/other, or reached through a symlink, is refused before bind. */
+static void nx_test_fdholder_rejects_untrusted_parent(void)
+{
+    char root[256];
+    char open_dir[320];
+    char path[400];
+    nx_fdholder holder;
+
+    NX_CHECK(nx_tmp_make(root, sizeof(root), "pathown-parent"));
+    (void)snprintf(open_dir, sizeof(open_dir), "%s/open", root);
+    NX_CHECK_INT(mkdir(open_dir, 0777), 0);
+    NX_CHECK_INT(chmod(open_dir, 0777), 0);
+    (void)snprintf(path, sizeof(path), "%s/h.sock", open_dir);
+    NX_CHECK_INT(nx_fdholder_open(&holder, path), NX_ERR_PERMISSION);
+    NX_CHECK(access(path, F_OK) != 0);
+    NX_CHECK_INT(chmod(open_dir, 0700), 0);
+    NX_CHECK_INT(nx_fdholder_open(&holder, path), NX_OK);
+    nx_fdholder_close(&holder);
+    NX_CHECK(access(path, F_OK) != 0);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -143,5 +166,6 @@ int main(void)
     NX_RUN(nx_test_close_does_not_unlink_replacement);
     NX_RUN(nx_test_fdholder_close_keeps_replacement);
     NX_RUN(nx_test_fdholder_stale_probe_keeps_replacement);
+    NX_RUN(nx_test_fdholder_rejects_untrusted_parent);
     NX_TEST_END();
 }

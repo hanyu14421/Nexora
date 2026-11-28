@@ -1,11 +1,19 @@
 #define _POSIX_C_SOURCE 200809L
 
 /* FD Holder pathname ownership: bind(), identity capture and stale-socket
- * cleanup. The socket node created by this process is identified by dev/ino;
- * a pathname replaced by another process is never chmod'ed or unlinked. */
+ * cleanup.
+ *
+ * Security model: the socket's parent directory is a runtime precondition.
+ * It is opened once with O_NOFOLLOW and verified as a real directory owned by
+ * this euid and not writable by group/other. Every later identity check and
+ * unlink goes through that dirfd with the basename, so an untrusted process
+ * cannot replace the pathname between a stat and an unlink. Linux has no
+ * atomic "unlink if inode matches", so this directory permission boundary —
+ * not the dev/ino comparison alone — is what closes the TOCTOU window. */
 #include "fdholder-internal.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -18,6 +26,47 @@ static void owner_error(nx_fdholder *holder, const char *text)
     if (holder != NULL) {
         (void)snprintf(holder->last_error, sizeof(holder->last_error), "%s", text);
     }
+}
+
+/* Split path into dirfd + basename. The directory must be a trusted private
+ * directory: no symlink, owned by euid, group/other not writable. */
+static int open_trusted_parent(const char *path, char *base, size_t base_cap)
+{
+    char dir[NX_FDHOLDER_PATH_MAX];
+    const char *slash = strrchr(path, '/');
+    struct stat st;
+    int fd;
+
+    if (slash == NULL) {
+        (void)snprintf(dir, sizeof(dir), ".");
+        (void)snprintf(base, base_cap, "%s", path);
+    } else if (slash == path) {
+        (void)snprintf(dir, sizeof(dir), "/");
+        (void)snprintf(base, base_cap, "%s", slash + 1);
+    } else {
+        size_t len = (size_t)(slash - path);
+        if (len >= sizeof(dir)) {
+            return -1;
+        }
+        memcpy(dir, path, len);
+        dir[len] = '\0';
+        (void)snprintf(base, base_cap, "%s", slash + 1);
+    }
+    if (base[0] == '\0' || strchr(base, '/') != NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    fd = open(dir, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        return -1;
+    }
+    if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
+        (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+        (void)close(fd);
+        errno = EACCES;
+        return -1;
+    }
+    return fd;
 }
 
 static int socket_is_live(const char *path)
@@ -44,31 +93,36 @@ static int socket_is_live(const char *path)
     return live;
 }
 
-static bool same_node(const struct stat *a, const struct stat *b)
+static bool same_socket(const struct stat *a, const struct stat *b)
 {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino && S_ISSOCK(a->st_mode);
 }
 
-/* Remove a stale socket only if the pathname still refers to the exact inode
- * that was probed as dead; a concurrent creator wins and is never unlinked. */
-static int unlink_stale_socket(const char *path, const struct stat *probed)
+/* Remove a stale socket only while the directory entry still refers to the
+ * exact inode probed as dead. The dirfd was verified at open time, so no
+ * untrusted writer can change the entry underneath us. */
+static int unlink_stale_socket(int dirfd, const char *base, const char *path,
+                               const struct stat *probed)
 {
     struct stat now;
 
-    if (lstat(path, &now) != 0 || !same_node(probed, &now) || socket_is_live(path) != 0) {
+    if (fstatat(dirfd, base, &now, AT_SYMLINK_NOFOLLOW) != 0 || !same_socket(probed, &now) ||
+        socket_is_live(path) != 0) {
         return 0; /* replaced or revived: not ours to remove */
     }
-    return unlink(path) == 0 ? 1 : 0;
+    return unlinkat(dirfd, base, 0) == 0 ? 1 : 0;
 }
 
 static bool holder_path_is_owned(const nx_fdholder *holder)
 {
     struct stat st;
 
-    if (!holder->path_identity_valid || holder->path[0] == '\0') {
+    const char *base = strrchr(holder->path, '/');
+    if (!holder->path_identity_valid || holder->dir_fd < 0 || base == NULL) {
         return false;
     }
-    if (lstat(holder->path, &st) != 0 || !S_ISSOCK(st.st_mode)) {
+    if (fstatat(holder->dir_fd, base + 1, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISSOCK(st.st_mode)) {
         return false;
     }
     return st.st_dev == holder->path_dev && st.st_ino == holder->path_ino;
@@ -78,6 +132,8 @@ nx_error nx_fdholder_open_rules(nx_fdholder *holder, const char *path, const cha
 {
     struct sockaddr_un addr;
     struct stat st;
+    char base[NX_FDHOLDER_PATH_MAX];
+    int dirfd;
     int fd;
 
     if (holder == NULL || path == NULL || strlen(path) >= sizeof(addr.sun_path)) {
@@ -93,59 +149,76 @@ nx_error nx_fdholder_open_rules(nx_fdholder *holder, const char *path, const cha
             return NX_ERR_INVALID_ARGUMENT;
         }
     }
+    dirfd = open_trusted_parent(path, base, sizeof(base));
+    if (dirfd < 0) {
+        nx_fdholder_init(holder);
+        owner_error(holder, "fdholder parent directory is missing, a symlink, "
+                                   "not owned by this user, or writable by others");
+        return NX_ERR_PERMISSION;
+    }
     nx_fdholder_init(holder);
     fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
+        (void)close(dirfd);
         owner_error(holder, "cannot create fdholder socket");
         return NX_ERR_IO;
     }
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     (void)snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
-    if (lstat(path, &st) == 0) {
+    if (fstatat(dirfd, base, &st, AT_SYMLINK_NOFOLLOW) == 0) {
         int live;
         if (!S_ISSOCK(st.st_mode)) {
-            close(fd);
+            (void)close(fd);
+            (void)close(dirfd);
             owner_error(holder, "fdholder path exists and is not a socket");
             return NX_ERR_CONFLICT;
         }
         live = socket_is_live(path);
         if (live != 0) {
-            close(fd);
+            (void)close(fd);
+            (void)close(dirfd);
             owner_error(holder, live > 0 ? "fdholder socket is already active"
-                                       : "cannot probe existing fdholder socket");
+                                                : "cannot probe existing fdholder socket");
             return NX_ERR_CONFLICT;
         }
-        (void)unlink_stale_socket(path, &st);
+        (void)unlink_stale_socket(dirfd, base, path, &st);
     }
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         /* Lost the race to another creator after the stale probe. Re-probe and
          * retry at most once, only when the winner is a dead socket. */
         struct stat raced;
-        if (errno == EADDRINUSE && lstat(path, &raced) == 0 && S_ISSOCK(raced.st_mode) &&
-            socket_is_live(path) == 0 && unlink_stale_socket(path, &raced) == 1 &&
+        if (errno == EADDRINUSE && fstatat(dirfd, base, &raced, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISSOCK(raced.st_mode) && socket_is_live(path) == 0 &&
+            unlink_stale_socket(dirfd, base, path, &raced) == 1 &&
             bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
             /* retried successfully */
         } else {
-            close(fd);
+            (void)close(fd);
+            (void)close(dirfd);
             owner_error(holder, "cannot bind fdholder socket");
             return NX_ERR_IO;
         }
     }
-    if (lstat(path, &st) != 0 || !S_ISSOCK(st.st_mode)) {
-        close(fd);
+    /* Bind through path then fstatat the same directory entry: if a different
+     * node appeared, do not record it as ours and do not listen on it. */
+    if (fstatat(dirfd, base, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISSOCK(st.st_mode)) {
+        (void)close(fd);
+        (void)close(dirfd);
         owner_error(holder, "fdholder socket identity is unreadable after bind");
         return NX_ERR_IO;
     }
     holder->path_identity_valid = true;
     holder->path_dev = st.st_dev;
     holder->path_ino = st.st_ino;
+    holder->dir_fd = dirfd;
     (void)snprintf(holder->path, sizeof(holder->path), "%s", path);
     if (listen(fd, 32) != 0) {
-        close(fd);
+        (void)close(fd);
         if (holder_path_is_owned(holder)) {
-            (void)unlink(holder->path);
+            (void)unlinkat(dirfd, base, 0);
         }
+        (void)close(dirfd);
         nx_fdholder_init(holder);
         owner_error(holder, "cannot listen on fdholder socket");
         return NX_ERR_IO;
@@ -166,7 +239,9 @@ nx_error nx_fdholder_open(nx_fdholder *holder, const char *path)
 
 void nx_fdholder_close(nx_fdholder *holder)
 {
+    const char *base;
     size_t i;
+
     if (holder == NULL) {
         return;
     }
@@ -179,10 +254,14 @@ void nx_fdholder_close(nx_fdholder *holder)
         close(holder->listen_fd);
         /* Only the inode this holder created is removed; a pathname replaced
          * by another process is left alone. */
-        if (holder->unlink_on_close && holder_path_is_owned(holder)) {
-            (void)unlink(holder->path);
+        base = strrchr(holder->path, '/');
+        if (holder->unlink_on_close && holder->dir_fd >= 0 && base != NULL &&
+            holder_path_is_owned(holder)) {
+            (void)unlinkat(holder->dir_fd, base + 1, 0);
         }
+    }
+    if (holder->dir_fd >= 0) {
+        (void)close(holder->dir_fd);
     }
     nx_fdholder_init(holder);
 }
-

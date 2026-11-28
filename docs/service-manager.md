@@ -329,6 +329,11 @@ systemd 与 s6 对“每连接程序”的 fd 约定不同，但两者只是同�
   回滚；没有分别注入 `F_GETFD`、`F_SETFD`、`F_GETFL`、`F_SETFL` 四个系统调用。该 hook
   只在 `src/activation/socket-internal.h` 中声明，不属于公开 activation API，且以 C11
   atomic 存取；生产调用者无法关闭 CLOEXEC/非阻塞不变量。
+- pathname 安全性依赖可信父目录：打开时用 `open(O_NOFOLLOW)` 打开父目录并 `fstat` 验证
+  真实目录、owner 为当前 euid、group/other 不可写；不满足直接 `NX_ERR_PERMISSION`。之后所有
+  身份核对与 unlink 都使用同一 dirfd + basename（`fstatat` / `unlinkat`），不再重新解析绝对路径。
+  Linux 没有“inode 仍匹配才 unlink”的原子操作，真正关闭替换窗口的是这个目录写权限边界；
+  dev/ino 复核是额外的一致性检查。bind 后若目录项已不是 socket，则关闭 listener 并失败。
 - pathname 所有权按 inode 绑定：`bind()` 成功后立即记录 socket 节点的 `dev/ino`，正常 close
   只在路径仍指向该 inode 时 unlink；启动时清理 stale socket 会在探测“已死”后重新 `lstat`
   核对同一 inode 才 unlink，若 `bind()` 输掉竞争（`EADDRINUSE`）只允许对新的死 socket 再试一次。
@@ -337,7 +342,9 @@ systemd 与 s6 对“每连接程序”的 fd 约定不同，但两者只是同�
   4 字节 lease token，条目进入 60 秒 lease，期间对 list/getdump/其它 retrieve 都不可见，也不可
   delete/store 覆盖；客户端 `recvmsg` 拿到 FD 后发送 `A` + token，holder 收到 ACK 才关闭本地副本
   并删除条目。ACK 丢失或客户端在确认前崩溃时 lease 到期自动回滚为可见条目，FD 不会丢失
-  （代价是可能重复交付，语义为 at-least-once）。delete 标志 0/1 保持 s6 原生语义，即 consume
+  （代价是可能重复交付，语义为 at-least-once）。客户端已通过 `recvmsg` 取得 FD 后，即使 ACK
+  响应帧丢失也不会关闭该 FD：Holder 可能已提交 token，返回失败会同时丢失两端唯一的 FD；此时
+  客户端仍把 FD 交给调用者。delete 标志 0/1 保持 s6 原生语义，即 consume
   的点是“帧已排入对端 socket 队列”，不等于对端已经 `recvmsg`；该窗口写在这里而不是承诺可靠交付。
 - 每个 accepted client 使用单调时钟绝对 deadline（2 秒）覆盖整帧读取和响应写入：读/写都先
   `poll()` 再以 `MSG_DONTWAIT` 收发，逐字节 trickle 或对端不读大响应都不能刷新预算；

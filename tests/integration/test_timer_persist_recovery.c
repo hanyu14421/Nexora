@@ -3,9 +3,12 @@
 #include "harness.h"
 #include "tempdir.h"
 
+#include <dirent.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -221,6 +224,66 @@ static void nx_test_state_dir_trust_check(void)
     NX_CHECK_INT(unlink(link), 0);
 }
 
+
+static int count_open_fds(void)
+{
+    DIR *d = opendir("/proc/self/fd");
+    struct dirent *e;
+    int n = 0;
+
+    if (d == NULL) {
+        return -1;
+    }
+    while ((e = readdir(d)) != NULL) {
+        if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) {
+            n++;
+        }
+    }
+    (void)closedir(d);
+    return n;
+}
+
+/* Any failed write path must close the temp file descriptor exactly once. A
+ * zero RLIMIT_FSIZE makes write() fail with EFBIG, exercising the branch that
+ * previously short-circuited before close(). */
+static void nx_test_stamp_write_failure_no_fd_leak(void)
+{
+    char state[256];
+    nx_timers timers;
+    nx_timer_unit unit;
+    struct rlimit old_limit;
+    struct rlimit zero;
+    int before;
+    int after;
+    int i;
+
+    if (!nx_tmp_make(state, sizeof(state), "timerleak")) {
+        NX_CHECK(false);
+        return;
+    }
+    memset(&timers, 0, sizeof(timers));
+    memset(&unit, 0, sizeof(unit));
+    nx_timers_init(&timers);
+    (void)snprintf(unit.name, sizeof(unit.name), "leak");
+    nx_timers_set_state_dir(&timers, state);
+
+    NX_CHECK_INT(getrlimit(RLIMIT_FSIZE, &old_limit), 0);
+    zero.rlim_cur = 0;
+    zero.rlim_max = old_limit.rlim_max;
+    (void)signal(SIGXFSZ, SIG_IGN);
+    before = count_open_fds();
+    NX_CHECK(before > 0);
+    NX_CHECK_INT(setrlimit(RLIMIT_FSIZE, &zero), 0);
+    for (i = 0; i < 6; i++) {
+        NX_CHECK(!nx_timer_stamp_write(&timers, &unit, 1234));
+    }
+    after = count_open_fds();
+    NX_CHECK_INT(after, before);
+    NX_CHECK_INT(setrlimit(RLIMIT_FSIZE, &old_limit), 0);
+    (void)signal(SIGXFSZ, SIG_DFL);
+    NX_CHECK(nx_timer_stamp_write(&timers, &unit, 1234));
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -228,5 +291,6 @@ int main(void)
     NX_RUN(nx_test_persistent_stamp_failure_recovers);
     NX_RUN(nx_test_stamp_symlink_is_not_followed);
     NX_RUN(nx_test_state_dir_trust_check);
+    NX_RUN(nx_test_stamp_write_failure_no_fd_leak);
     NX_TEST_END();
 }

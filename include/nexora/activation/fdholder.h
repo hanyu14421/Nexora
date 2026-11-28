@@ -53,6 +53,9 @@ typedef struct {
 
 typedef struct {
     int listen_fd;
+    /* Trusted parent directory FD: every identity check and unlink uses this
+     * dirfd plus the basename, never a re-resolved absolute path. */
+    int dir_fd;
     char path[NX_FDHOLDER_PATH_MAX];
     bool unlink_on_close;
     /* dev/ino of the socket node created by the successful bind; cleanup only

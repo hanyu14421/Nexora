@@ -153,10 +153,17 @@ bool nx_timer_stamp_write(const nx_timers *timers, const nx_timer_unit *unit, ti
             }
             written += (size_t)n;
         }
-        if (written != len || fsync(fd) != 0 || close(fd) != 0) {
-            (void)unlinkat(dfd, tmp, 0);
-            (void)close(dfd);
-            return false;
+        /* Evaluate each step without short-circuiting: a failed write or
+         * fsync must still close the descriptor exactly once, otherwise every
+         * failed commit leaks an FD until the Manager runs out. */
+        {
+            int sync_rc = fsync(fd);
+            int close_rc = close(fd);
+            if (written != len || sync_rc != 0 || close_rc != 0) {
+                (void)unlinkat(dfd, tmp, 0);
+                (void)close(dfd);
+                return false;
+            }
         }
     }
     /* Never rename over a non-regular or foreign-owned node: a pre-created

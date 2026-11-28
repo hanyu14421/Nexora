@@ -515,6 +515,7 @@ void nx_fdholder_init(nx_fdholder *holder)
     }
     memset(holder, 0, sizeof(*holder));
     holder->listen_fd = -1;
+    holder->dir_fd = -1;
 }
 
 static void serve_client(nx_fdholder *holder, int client)

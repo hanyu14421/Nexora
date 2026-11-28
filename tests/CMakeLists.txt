@@ -106,6 +106,9 @@ add_dependencies(test_fdholder nx-fdholder)
 nx_add_test(test_fdholder_dump integration/test_fdholder_dump.c nexora_activation)
 nx_add_test(test_fdholder_access integration/test_fdholder_access.c nexora_activation)
 nx_add_test(test_fdholder_ack integration/test_fdholder_ack.c nexora_activation)
+nx_add_test(test_fdholder_ack_loss integration/test_fdholder_ack_loss.c nexora_activation)
+target_include_directories(test_fdholder_ack_loss PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}/../src/activation)
 nx_add_test(test_fdholder_lease unit/test_fdholder_lease.c nexora_activation)
 target_include_directories(test_fdholder_lease PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}/../src/activation)

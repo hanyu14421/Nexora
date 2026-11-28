@@ -187,15 +187,20 @@ nx_error nx_fdholder_retrieve(const char *path, const char *id, bool consume, in
         }
         ack[0] = 'A';
         memcpy(ack + 1, reply + 1, 4);
-        if (nx_fdh_frame_send(sock, ack, sizeof(ack), NULL, 0) != 0 ||
-            nx_fdh_frame_recv(sock, confirm, sizeof(confirm), &clen, cfds, &cn) != 0 ||
-            clen < 1 || confirm[0] != 0) {
-            /* The holder keeps the entry until its lease expires, so a failed
-             * confirmation cannot silently destroy the only descriptor. */
+        /* Once recvmsg() delivered the descriptor, it is the client's FD and
+         * must never be discarded because the ACK reply got lost: the holder
+         * may already have committed the token. An unconfirmed lease expires
+         * back into visibility (at-least-once), so returning the FD here is
+         * safe and is the only outcome that cannot lose the only descriptor. */
+        const bool acked =
+            nx_fdh_frame_send(sock, ack, sizeof(ack), NULL, 0) == 0 &&
+            nx_fdh_frame_recv(sock, confirm, sizeof(confirm), &clen, cfds, &cn) == 0 &&
+            clen >= 1 && confirm[0] == 0;
+        nx_fdh_close_fds(cfds, cn);
+        if (!acked) {
             close(sock);
-            nx_fdh_close_fds(cfds, cn);
-            nx_fdh_close_fds(fds, nfds);
-            return NX_ERR_IO;
+            *out_fd = fds[0];
+            return NX_OK;
         }
     }
     close(sock);
