@@ -148,15 +148,26 @@ static void fail_stop_job(nx_manager *mgr, nx_job *job, const char *why)
         final_why = "process-group identity lost; cannot stop safely";
     }
     (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s", final_why);
-    if (target != NULL && job->stop_pos + 1 < job->stop_count) {
-        size_t i;
-        for (i = job->stop_pos; i < job->stop_count; i++) {
-            mgr->services[job->stop_order[i]].release_pending = false;
-            mgr->services[job->stop_order[i]].release_retry_at_ms = 0;
+    if (target != NULL) {
+        /* A failed step does not cancel the release obligation. If the failure
+         * is on the job's own target, leave it in STOPPING with a retry mark so
+         * the manager-level release path can enqueue a fresh stop once the
+         * blocking resource (for example ExecReload reap) clears. If a
+         * dependent failed before the target, retry that dependent first;
+         * stopping the target while its dependent still owns resources would
+         * violate the safety rule that made the stop fail. */
+        nx_service *failed = NULL;
+        if (job->stop_pos < job->stop_count) {
+            failed = &mgr->services[job->stop_order[job->stop_pos]];
         }
-    } else if (target != NULL) {
-        target->release_pending = job->release;
-        target->release_retry_at_ms = nx_mgr_now_ms() + 500u;
+        if (failed != NULL) {
+            failed->release_pending = true;
+            failed->release_retry_at_ms = nx_mgr_now_ms() + 500u;
+        }
+        target->release_pending = (failed == target) && job->release;
+        if (failed == target) {
+            target->release_retry_at_ms = nx_mgr_now_ms() + 500u;
+        }
     }
     job->result = NX_ERR_IO;
     job->done = true;

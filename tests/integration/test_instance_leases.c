@@ -16,7 +16,7 @@ static bool wait_instance_count(nx_manager *mgr, size_t want)
 {
     size_t i;
 
-    for (i = 0; i < 300; i++) {
+    for (i = 0; i < 600; i++) {
         (void)nx_manager_poll(mgr, 0);
         if (nx_manager_instance_count(mgr) == want) {
             return true;
@@ -298,7 +298,7 @@ static bool wait_all_stopped(nx_manager *mgr)
 {
     size_t i;
 
-    for (i = 0; i < 600; i++) {
+    for (i = 0; i < 1200; i++) {
         (void)nx_manager_poll(mgr, 0);
         if (nx_manager_state(mgr, "a") == NX_SERVICE_STOPPED &&
             nx_manager_state(mgr, "b") == NX_SERVICE_STOPPED &&
@@ -346,6 +346,9 @@ static void nx_test_parallel_release_after_stop_failure(void)
     (void)snprintf(release, sizeof(release), "%s/release-1", root);
     NX_CHECK(touch_file(release));
     NX_CHECK(wait_instance_count(&mgr, 0));
+    /* The reload helper is still unreapable, so the target must be left in
+     * STOPPING with a retry obligation rather than silently abandoned. */
+    NX_CHECK_INT(nx_manager_state(&mgr, "c"), NX_SERVICE_STOPPING);
 
     nx_mgr_set_reload_reap_hook(NULL);
     c->reload_active = false;
@@ -382,11 +385,12 @@ static void nx_test_parallel_explicit_tail_survives(void)
     (void)snprintf(release, sizeof(release), "%s/release-1", root);
     NX_CHECK(touch_file(release));
     NX_CHECK(wait_instance_count(&mgr, 0));
+    NX_CHECK_INT(nx_manager_state(&mgr, "c"), NX_SERVICE_STOPPING);
     nx_mgr_set_reload_reap_hook(NULL);
     c->reload_active = false;
     nx_proc_reap(&c->reload);
 
-    for (size_t i = 0; i < 600; i++) {
+    for (size_t i = 0; i < 1200; i++) {
         (void)nx_manager_poll(&mgr, 0);
         if (nx_manager_state(&mgr, "a") == NX_SERVICE_STOPPED &&
             nx_manager_state(&mgr, "c") == NX_SERVICE_STOPPED &&

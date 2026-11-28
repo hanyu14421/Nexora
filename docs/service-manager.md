@@ -234,6 +234,8 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
   保留；不会覆盖或删除旧 PID/PGID/containment。释放责任保存在 Manager 级 `release_pending`
   标记，而不是即将清空的实例 lease 数组。即使并行分支中某个停止失败，其他已经无 owner 的
   `RUNNING` 分支也会由后续 poll 主动停止；失败节点按 500ms 退避重试，不会忙转或丢责任。
+  目标自身的 stop job 失败后，即使停在 `STOPPING` 也保留 `release_pending`：只有被活动 job
+  覆盖时才让位，否则会重新入队 stop；依赖先失败时仍只重试失败依赖，不越序停目标。
 - 每个 `STARTING/RUNNING` Unit 的 stdout/stderr 由 `nx_output_drain()` 按行采集；实例退出
   关闭输出读端前执行 `nx_output_flush()`，持续非阻塞读取到 EOF/EAGAIN，而不是只排空一个
   64 KiB poll 预算，因此退出瞬间积压的尾部日志不会随槽位关闭而丢失。

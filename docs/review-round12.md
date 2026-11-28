@@ -105,4 +105,11 @@ Dinit 参考模型。五值状态集合不变。
 - 修复：STOPPING 重试时仍会重试失败的 ExecReload 清理，不再第二次跳过失败直接停服务；
   `start` 对已经 `RUNNING` 的 Unit 返回成功，不误报“仍持有进程组”；已运行的 timer 重复触发
   不会失败。
+- 修复实例租约分支的释放停滞：stop job 在目标自身失败后曾清掉 `release_pending`，目标留在
+  `STOPPING` 且没有 job 覆盖，`poll_once()` 又无条件跳过 `STOPPING`，导致并行 Requires 分支
+  永远不再回收。现在失败目标保留释放责任；`release_pending` 的 `STOPPING` 分支只让位给真正
+  覆盖该 Unit 的活动 job，否则按 `release_retry_at_ms` 重新入队 stop。依赖先失败时仍不允许
+  停目标，只重试失败的依赖。
 - 新增 `test_job_queue` 七场景 62 checks；`test_conflicts`、timer 运行时、lifecycle 测试全部回归。
+  `test_instance_leases` 并行释放两场景增加确定性断言：失败目标必须停在 `STOPPING` 并最终被
+  retry 回收，显式激活的 tail 保持 `RUNNING`。

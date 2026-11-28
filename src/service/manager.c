@@ -503,24 +503,25 @@ static unsigned poll_once(nx_manager *mgr)
         if (svc->release_pending) {
             nx_service_state state = nx_lifecycle_state(&svc->life);
 
-            if (state == NX_SERVICE_STOPPING) {
-                /* The in-flight stop owns the resource transition. */
-            } else if (nx_mgr_dependency_needed(mgr, svc)) {
+            if (nx_mgr_dependency_needed(mgr, svc)) {
                 /* A new owner appeared; the dependency scheduler will decide
                  * when this unit actually becomes unused. */
                 svc->release_pending = false;
+            } else if (nx_mgr_job_covers(mgr, i)) {
+                /* A queued stop already owns this unit and its closure; an
+                 * independent release stop would duplicate the transition.
+                 * This also covers the ordinary in-flight STOPPING case. */
             } else if (state == NX_SERVICE_STOPPED) {
                 svc->release_pending = false;
                 nx_mgr_release_unused_dependencies(mgr, svc->unit.name, NULL);
                 changed++;
-            } else if (nx_mgr_job_covers(mgr, i)) {
-                /* A queued stop already owns this unit and its closure; an
-                 * independent release stop would duplicate the transition. */
             } else if (now >= svc->release_retry_at_ms) {
                 /* The release responsibility is manager-level and survives
                  * the instance lease array that created it. Retry here even
                  * when the node was only marked because an unrelated branch
-                 * failed; an ownerless RUNNING branch must be reclaimed. */
+                 * failed; an ownerless RUNNING branch must be reclaimed, and
+                 * a STOPPING unit whose stop job failed must get a fresh job
+                 * instead of waiting forever for a transition nobody owns. */
                 nx_error err = nx_mgr_stop_with_release(mgr, svc->unit.name, true);
                 if (err != NX_OK) {
                     svc->release_retry_at_ms = now + 500u;
