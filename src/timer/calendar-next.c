@@ -1,0 +1,248 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "nexora/timer/timer.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#define CAL_YEAR_MIN 1970
+#define CAL_YEAR_MAX 2200
+
+static bool leap_year(int y)
+{
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+}
+
+static int days_in_month(int y, int m)
+{
+    static const int dim[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m == 2 && leap_year(y)) {
+        return 29;
+    }
+    return dim[m - 1];
+}
+
+static int weekday_of(int y, int m, int d)
+{
+    int64_t era;
+    unsigned yoe;
+    unsigned doy;
+    unsigned doe;
+    int64_t days;
+
+    y -= m <= 2;
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = (unsigned)(y - era * 400);
+    doy = (unsigned)((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1);
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    days = era * 146097 + (int64_t)doe - 719468;
+    return (int)((days >= 0 ? days : days + 7) % 7 + 4) % 7;
+}
+
+static void civil_from_days(int64_t z, int *y, int *m, int *d)
+{
+    int64_t era;
+    unsigned doe;
+    unsigned yoe;
+    unsigned doy;
+    unsigned mp;
+    unsigned month;
+
+    z += 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = (unsigned)(z - era * 146097);
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp = (5 * doy + 2) / 153;
+    month = mp + (mp < 10 ? 3 : -9);
+    *d = (int)(doy - (153 * mp + 2) / 5 + 1);
+    *m = (int)month;
+    *y = (int)((int64_t)yoe + era * 400 + (month <= 2));
+}
+
+static bool year_matches(const nx_calendar *cal, int y)
+{
+    return cal->any_year || (y >= cal->year_start && y <= cal->year_end &&
+                             (y - cal->year_start) % cal->year_step == 0);
+}
+
+static bool date_matches(const nx_calendar *cal, int y, int m, int d, int wday)
+{
+    int dim;
+    bool day_ok;
+
+    if (!year_matches(cal, y) || (cal->months & (1u << m)) == 0) {
+        return false;
+    }
+    dim = days_in_month(y, m);
+    day_ok = cal->any_day || (d >= 1 && d <= 31 && (cal->days & (1u << d)) != 0);
+    if (cal->last_day && d == dim) {
+        day_ok = true;
+    }
+    if (!day_ok) {
+        return false;
+    }
+    return cal->any_weekday || (cal->weekdays & (uint8_t)(1u << wday)) != 0;
+}
+
+static time_t local_next(const nx_calendar *cal, time_t after)
+{
+    struct tm start;
+    int y;
+    int m;
+    int d;
+
+    if (localtime_r(&after, &start) == NULL) {
+        return (time_t)-1;
+    }
+    y = start.tm_year + 1900;
+    m = start.tm_mon + 1;
+    d = start.tm_mday;
+    while (y <= (cal->any_year ? CAL_YEAR_MAX : cal->year_end)) {
+        if (date_matches(cal, y, m, d, weekday_of(y, m, d))) {
+            bool anchor_day = y == start.tm_year + 1900 && m == start.tm_mon + 1 &&
+                              d == start.tm_mday;
+            int h0 = anchor_day ? start.tm_hour : 0;
+            int mi0 = (anchor_day && h0 == start.tm_hour) ? start.tm_min : 0;
+            int s0 = (anchor_day && h0 == start.tm_hour && mi0 == start.tm_min)
+                         ? start.tm_sec
+                         : 0;
+            int h;
+            int mi;
+            int s;
+            for (h = h0; h < 24; h++) {
+                if ((cal->hours & (1u << h)) == 0) {
+                    continue;
+                }
+                for (mi = (h == h0 ? mi0 : 0); mi < 60; mi++) {
+                    if ((cal->minutes & (1ULL << mi)) == 0) {
+                        continue;
+                    }
+                    for (s = (h == h0 && mi == mi0 ? s0 : 0); s < 60; s++) {
+                        struct tm tm;
+                        struct tm check;
+                        time_t candidate;
+                        if ((cal->seconds & (1ULL << s)) == 0) {
+                            continue;
+                        }
+                        memset(&tm, 0, sizeof(tm));
+                        tm.tm_year = y - 1900;
+                        tm.tm_mon = m - 1;
+                        tm.tm_mday = d;
+                        tm.tm_hour = h;
+                        tm.tm_min = mi;
+                        tm.tm_sec = s;
+                        tm.tm_isdst = -1;
+                        candidate = mktime(&tm);
+                        if (candidate == (time_t)-1 || candidate <= after) {
+                            continue;
+                        }
+                        localtime_r(&candidate, &check);
+                        if (check.tm_year == tm.tm_year && check.tm_mon == tm.tm_mon &&
+                            check.tm_mday == tm.tm_mday && check.tm_hour == tm.tm_hour &&
+                            check.tm_min == tm.tm_min && check.tm_sec == tm.tm_sec) {
+                            return candidate;
+                        }
+                    }
+                }
+            }
+        }
+        if (++d > days_in_month(y, m)) {
+            d = 1;
+            if (++m > 12) {
+                m = 1;
+                y++;
+            }
+        }
+    }
+    return (time_t)-1;
+}
+
+static time_t utc_next(const nx_calendar *cal, time_t after)
+{
+    int64_t day_index = after / 86400;
+    int64_t start_day = day_index;
+    int secs = (int)(after % 86400);
+    int y;
+    int m;
+    int d;
+    int hour;
+    int minute;
+    int second;
+
+    if (secs < 0) {
+        day_index--;
+        secs += 86400;
+    }
+    civil_from_days(day_index, &y, &m, &d);
+    hour = secs / 3600;
+    minute = (secs % 3600) / 60;
+    second = secs % 60;
+    while (y <= (cal->any_year ? CAL_YEAR_MAX : cal->year_end)) {
+        if (date_matches(cal, y, m, d, weekday_of(y, m, d))) {
+            bool anchor_day = day_index == start_day;
+            int h0 = anchor_day ? hour : 0;
+            int mi0 = (anchor_day && h0 == hour) ? minute : 0;
+            int s0 = (anchor_day && h0 == hour && mi0 == minute) ? second : 0;
+            int h;
+            int mi;
+            int s;
+            for (h = h0; h < 24; h++) {
+                if ((cal->hours & (1u << h)) == 0) {
+                    continue;
+                }
+                for (mi = (h == h0 ? mi0 : 0); mi < 60; mi++) {
+                    if ((cal->minutes & (1ULL << mi)) == 0) {
+                        continue;
+                    }
+                    for (s = (h == h0 && mi == mi0 ? s0 : 0); s < 60; s++) {
+                        int64_t candidate;
+                        if ((cal->seconds & (1ULL << s)) == 0) {
+                            continue;
+                        }
+                        candidate = day_index * 86400 + h * 3600 + mi * 60 + s;
+                        if (candidate > after) {
+                            return (time_t)candidate;
+                        }
+                    }
+                }
+            }
+        }
+        day_index++;
+        if (++d > days_in_month(y, m)) {
+            d = 1;
+            if (++m > 12) {
+                m = 1;
+                y++;
+            }
+        }
+    }
+    return (time_t)-1;
+}
+
+time_t nx_calendar_next(const nx_calendar *calendar, time_t after)
+{
+    if (calendar == NULL) {
+        return (time_t)-1;
+    }
+    return calendar->utc ? utc_next(calendar, after) : local_next(calendar, after);
+}
+
+const char *nx_calendar_kind_name(nx_calendar_kind kind)
+{
+    switch (kind) {
+    case NX_CALENDAR_MINUTELY: return "minutely";
+    case NX_CALENDAR_HOURLY: return "hourly";
+    case NX_CALENDAR_DAILY: return "daily";
+    case NX_CALENDAR_WEEKLY: return "weekly";
+    case NX_CALENDAR_MONTHLY: return "monthly";
+    case NX_CALENDAR_QUARTERLY: return "quarterly";
+    case NX_CALENDAR_SEMIANNUALLY: return "semiannually";
+    case NX_CALENDAR_YEARLY: return "yearly";
+    case NX_CALENDAR_TIME_OF_DAY: return "time-of-day";
+    case NX_CALENDAR_DATE_TIME: return "date-time";
+    case NX_CALENDAR_CUSTOM: return "calendar";
+    default: return "none";
+    }
+}
