@@ -20,7 +20,9 @@
 static void set_error(nx_fix_summary *summary, const char *path, const char *message)
 {
     summary->errors++;
-    (void)snprintf(summary->error, sizeof(summary->error), "%s: %s", path, message);
+    /* The path can be longer than the diagnostic buffer; keep the stable
+     * message and truncate only the path prefix instead of the reason. */
+    (void)snprintf(summary->error, sizeof(summary->error), "%.180s: %.32s", path, message);
 }
 
 static int unit_kind(const char *name)

@@ -195,3 +195,20 @@ Service 的 `Environment=` value 以前是字面文本，`WorkingDirectory=` 也
 未知 key 保持原样、目录只处理 Unit、未改动文件 inode 不变；`test_nx_cli` 29 checks，
 新增 `--fix` 实际 CLI 与 `--fix --json` 用法错误。全量 75 项通过，1 项既有 skip；
 文件大小、核心边界、`gcc -fanalyzer` 通过。
+
+## 11. `nx ctl` 与统一运行时联动
+
+新增内建 `nx ctl`（`src/cli/nx-ctl.c`），把已有的 NXIPC/1 控制面接到用户入口：
+
+- `nx ctl` 只做客户端：不加载 Unit、不启动进程、不创建 listener，所有生命周期命令都发给
+  `nx-runtime` 的 Manager。
+- 支持 `ping`、`list`、`status`、`start`、`stop`、`restart`、`reload`；默认
+  `./.nexora-state/control.sock`，可用 `--control=`、`--unit-dir=` 或 `--state-dir=` 覆盖。
+- 客户端消费连接时的 `OK welcome` 帧；`list` 读到 `END`；`ERR`/断连退出 1，用法错误 2。
+- 响应按协议原样输出，不在客户端发明第二套状态语义。
+
+验证：
+
+- 新增 `test_nx_ctl`：真实启动 `nx-runtime`，用 `nx ctl` 完成 ping/list/start/status/stop，
+  并验证未知 Unit 返回 1；`test_nx_cli` 增加 `ctl` 帮助与缺参用例。
+- 全部本地测试与 CI 结果见提交记录；`nx ctl` 不改变既有 Manager 状态机与 IPC 服务端语义。

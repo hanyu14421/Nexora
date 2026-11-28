@@ -1,0 +1,179 @@
+/* End-to-end linkage test: `nx ctl` must drive a real nx-runtime through its
+ * NXIPC/1 control socket, and the runtime must remain the lifecycle owner. */
+#define _POSIX_C_SOURCE 200809L
+
+#include "harness.h"
+#include "tempdir.h"
+
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef NX_CLI
+#define NX_CLI "nx"
+#endif
+#ifndef NX_RUNTIME
+#define NX_RUNTIME "nx-runtime"
+#endif
+
+static void wait_ms(unsigned ms)
+{
+    struct timespec ts;
+
+    ts.tv_sec = (time_t)(ms / 1000u);
+    ts.tv_nsec = (long)(ms % 1000u) * 1000000L;
+    (void)nanosleep(&ts, NULL);
+}
+
+static int write_web(const char *root)
+{
+    return nx_tmp_write(root, "web.service",
+                        "[Unit]\nDescription=web\n[Lifecycle]\nKind=internal\nReady=immediate\n");
+}
+
+static int wait_for_path(const char *path, unsigned tries)
+{
+    unsigned i;
+
+    for (i = 0; i < tries; i++) {
+        if (access(path, F_OK) == 0) {
+            return 1;
+        }
+        wait_ms(100);
+    }
+    return 0;
+}
+
+static pid_t start_runtime(const char *root, const char *state, const char *log)
+{
+    pid_t pid = fork();
+
+    if (pid < 0) {
+        return -1;
+    }
+    if (pid == 0) {
+        char unit_arg[320];
+        char state_arg[384];
+        char log_arg[448];
+
+        (void)snprintf(unit_arg, sizeof(unit_arg), "--unit-dir=%s", root);
+        (void)snprintf(state_arg, sizeof(state_arg), "--state-dir=%s", state);
+        (void)snprintf(log_arg, sizeof(log_arg), "--log=%s", log);
+        execl(NX_RUNTIME, "nx-runtime", unit_arg, state_arg, log_arg, (char *)NULL);
+        _exit(127);
+    }
+    return pid;
+}
+
+static int run_ctl(const char *control, const char *extra, char *out, size_t cap)
+{
+    char command[1024];
+    char path[256];
+    FILE *f;
+    int status;
+    size_t n = 0;
+
+    (void)snprintf(path, sizeof(path), "/tmp/nx-ctl-out-%ld.txt", (long)getpid());
+    if (extra == NULL) {
+        (void)snprintf(command, sizeof(command),
+                       "%s ctl --control=%s > %s 2>&1", NX_CLI, control, path);
+    } else {
+        (void)snprintf(command, sizeof(command),
+                       "%s ctl --control=%s %s > %s 2>&1", NX_CLI, control, extra, path);
+    }
+    status = system(command);
+    f = fopen(path, "r");
+    if (f != NULL) {
+        n = fread(out, 1, cap - 1u, f);
+        (void)fclose(f);
+    }
+    out[n] = '\0';
+    (void)remove(path);
+    if (status == -1) {
+        return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -2;
+}
+
+static void nx_test_ctl_drives_runtime(void)
+{
+    char root[256];
+    char state[320];
+    char control[384];
+    char log[384];
+    char out[2048];
+    pid_t pid;
+
+    if (!nx_tmp_make(root, sizeof(root), "nx-ctl")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    (void)snprintf(control, sizeof(control), "%s/control.sock", state);
+    (void)snprintf(log, sizeof(log), "%s/runtime.log", root);
+    NX_CHECK(write_web(root));
+    NX_CHECK(mkdir(state, 0700) == 0 || access(state, F_OK) == 0);
+    pid = start_runtime(root, state, log);
+    NX_CHECK(pid > 0);
+    if (pid <= 0) {
+        return;
+    }
+    if (!wait_for_path(control, 50)) {
+        NX_CHECK(false);
+        (void)kill(pid, SIGKILL);
+        (void)waitpid(pid, NULL, 0);
+        return;
+    }
+
+    NX_CHECK_INT(run_ctl(control, "ping", out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "OK pong") != NULL);
+    NX_CHECK_INT(run_ctl(control, "list", out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "SVC name=web state=stopped") != NULL);
+    NX_CHECK_INT(run_ctl(control, "start web", out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "state=running") != NULL);
+    NX_CHECK_INT(run_ctl(control, "status web", out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "state=running") != NULL);
+    NX_CHECK(strstr(out, "reason=\"ready (no process)\"") != NULL);
+    NX_CHECK_INT(run_ctl(control, "stop web", out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "state=stopped") != NULL);
+    NX_CHECK_INT(run_ctl(control, "status ghost", out, sizeof(out)), 1);
+    NX_CHECK(strstr(out, "ERR not-found") != NULL);
+
+    (void)kill(pid, SIGTERM);
+    {
+        int i;
+        int st = 0;
+        for (i = 0; i < 30; i++) {
+            pid_t r = waitpid(pid, &st, WNOHANG);
+            if (r == pid || (r < 0 && access(control, F_OK) != 0)) {
+                return;
+            }
+            wait_ms(100);
+        }
+    }
+    (void)kill(pid, SIGKILL);
+    (void)waitpid(pid, NULL, 0);
+}
+
+static void nx_test_ctl_bad_invocation(void)
+{
+    char out[512];
+
+    NX_CHECK_INT(run_ctl("/nonexistent/control.sock", "ping", out, sizeof(out)), 1);
+    NX_CHECK(strstr(out, "connect:") != NULL);
+    NX_CHECK_INT(run_ctl("/nonexistent/control.sock", "start web", out, sizeof(out)), 1);
+}
+
+int main(void)
+{
+    NX_TEST_BEGIN();
+    NX_RUN(nx_test_ctl_drives_runtime);
+    NX_RUN(nx_test_ctl_bad_invocation);
+    NX_TEST_END();
+}

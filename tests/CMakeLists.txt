@@ -175,6 +175,12 @@ nx_add_test(test_nx_cli integration/test_nx_cli.c nexora_check)
 target_compile_definitions(test_nx_cli PRIVATE NX_CLI="$<TARGET_FILE:nx>")
 add_dependencies(test_nx_cli nx)
 
+nx_add_test(test_nx_ctl integration/test_nx_ctl.c nexora_check)
+target_compile_definitions(test_nx_ctl PRIVATE
+                            NX_CLI="$<TARGET_FILE:nx>"
+                            NX_RUNTIME="$<TARGET_FILE:nx-runtime>")
+add_dependencies(test_nx_ctl nx nx-runtime)
+
 # Architecture guard: the core must not reach into the detection layer.
 add_test(NAME core_boundary
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check-core-boundary.sh)

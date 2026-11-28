@@ -969,7 +969,34 @@ ERR start req=8 unit=web result=io msg="unit 'web' is not running"
 | 共享依赖停止不误停 | PASS | `test_shared_dependency`：A/B Requires shared，停 A 保留 shared，停 B 后释放；显式 lease 保留 |
 | 依赖异常退出按类型传播 | PASS | 既有 `test_service_manager`、`test_restart_dependencies` |
 | IPC 断连 | PASS | `test_runtime`：订阅后不读即断开，重连 status 仍成功 |
+| `nx ctl` 驱动真实 runtime | PASS | `test_nx_ctl`：真实 `nx-runtime` 上完成 ping/list/start/status/stop，未知 Unit 返回 1 |
 | 日志背压 | PASS | `test_event`：完整非阻塞 pipe 上 `nx_log_event()` 返回 false、`dropped=1`，不阻塞 |
 | IPC 断连取消未执行请求 | PARTIAL | 命令是同步提交；断连不会回滚已经进入 manager 的操作 |
 | 同步 fork/exec 期间取消 | UNSUPPORTED | manager start 是单线程同步握手；只能等超时或后续 stop |
 | 真实 delegated cgroup v1/v2 内核 placement | NOT_RUN | 仍是合成 fixture + 容器矩阵，不宣称内核 placement 已验证 |
+
+### 11.6 `nx ctl` 控制面客户端
+
+`nx ctl` 是 NXIPC/1 的客户端，不是第二个生命周期所有者。它不加载 Unit、不创建 listener、
+不向进程发信号；`start`/`stop`/`restart`/`reload` 全部转发给 `nx-runtime`，由 Manager 统一
+提交和记录：
+
+```bash
+./build/nx ctl --control=./units/.nexora-state/control.sock ping
+./build/nx ctl --control=./units/.nexora-state/control.sock list
+./build/nx ctl --control=./units/.nexora-state/control.sock status web
+./build/nx ctl --control=./units/.nexora-state/control.sock start web
+./build/nx ctl --state-dir=./units/.nexora-state stop web
+```
+
+默认控制路径是当前目录下的 `./.nexora-state/control.sock`；`--unit-dir=DIR` 使用
+`DIR/.nexora-state/control.sock`（与 `nx-runtime` 的默认 state 目录一致），`--state-dir=DIR`
+使用 `DIR/control.sock`。`--control`、`--unit-dir`、`--state-dir` 三选一。选项必须写在命令前。客户端会先消费连接建立时的 `OK welcome ...`，
+再输出本次请求的原始 `OK`/`ERR` 行；`list` 会持续读到 `END`。`ERR` 与服务端断连均返回 1，
+用法错误返回 2。连接和收发各有 2 秒超时。
+
+已支持：`ping`、`list`、`status`、`start`、`stop`、`restart`、`reload`。
+
+未支持：`subscribe`/事件流、日志查询（继续用 `nx-log`）、启动/停止 runtime 本身、认证代理
+（仍由 runtime 的 `SO_PEERCRED` 与 `0600` socket 负责）。`nx ctl` 不格式化或重写 Unit 状态，
+只透传控制面响应，避免在客户端引入第二套状态解释。

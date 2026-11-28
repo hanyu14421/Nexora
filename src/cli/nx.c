@@ -14,6 +14,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "nx-ctl.h"
 #include "nexora/check/check.h"
 
 #include <stdio.h>
@@ -51,13 +52,14 @@ static void nx_overview(FILE *out)
                   "commands:\n"
                   "  help              show this overview\n"
                   "  verify PATH...    read-only Unit configuration check (syntax + semantics)\n"
-                  "          --fix      apply safe syntax repairs before checking\n");
+                  "          --fix      apply safe syntax repairs before checking\n"
+                  "  ctl COMMAND       drive a running nx-runtime (ping/list/status/start/stop/...)\n");
     for (i = 0; i < sizeof(nx_commands) / sizeof(nx_commands[0]); i++) {
         (void)fprintf(out, "  %-16s  %s\n", nx_commands[i].command,
                       nx_commands[i].summary);
     }
     (void)fprintf(out,
-                  "\nEach command accepts -h/--help. `nx verify` is built into nx;\n"
+                  "\nEach command accepts -h/--help. `nx verify` and `nx ctl` are built in;\n"
                   "the other commands delegate to their module front end, which keeps\n"
                   "its own arguments, output and exit codes. Long running daemons stay\n"
                   "separate binaries because they need their own process identity.\n"
@@ -92,6 +94,10 @@ static int nx_delegate(const nx_subcommand *command, int argc, char **argv)
     char *child_argv[32];
     int i;
 
+    if (command->binary == NULL) {
+        (void)fprintf(stderr, "nx: %s is built in and must not be delegated\n", command->command);
+        return 127;
+    }
     if (!nx_sibling_path(command->binary, path, sizeof(path)) || access(path, X_OK) != 0) {
         (void)fprintf(stderr, "nx: %s needs '%s' next to the nx binary\n", command->command,
                       command->binary);
@@ -126,6 +132,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "verify") == 0) {
         return nx_check_cli(argc - 1, argv + 1);
+    }
+    if (strcmp(argv[1], "ctl") == 0) {
+        return nx_ctl_cli(argc - 1, argv + 1);
     }
     for (i = 0; i < sizeof(nx_commands) / sizeof(nx_commands[0]); i++) {
         if (strcmp(argv[1], nx_commands[i].command) == 0) {

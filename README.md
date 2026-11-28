@@ -22,6 +22,7 @@
 | Service Manager | Dinit 式当前/目标状态、事件驱动 job 队列、原生 process/scripted/internal/group、进程监督、依赖关系与并行启动 |
 | Unit 配置 | systemd Unit 风格配置子集；不支持的指令应明确报错 |
 | 配置检查 | `nx verify` 检查语法与语义（依赖目标、顺序环、Socket/Timer 引用）、批量汇总、稳定退出码；`--fix` 可安全修正大小写/拼写/分隔符等词法问题；详情见 [配置检查](docs/verify.md) |
+| 控制面 | `nx ctl` 通过 NXIPC/1 驱动运行中的 `nx-runtime`：`ping`/`list`/`status`/`start`/`stop`/`restart`/`reload`；详情见 [Service Manager](docs/service-manager.md) 第 11.6 节 |
 | Socket Activation | TCP/UDP、Unix socket、多个 socket 关联服务、连接 handler 和 fd handoff 子集 |
 | 日志 | JSON Lines 结构化日志、大小轮转与保留、`nx-log` 过滤查询与 follow；详情见 [日志子系统](docs/logging.md) |
 | Timer | 相对时间、OnCalendar、随机延迟、持久化触发与时钟变化处理子集 |
@@ -30,7 +31,7 @@
 ### 尚未完成的工作
 
 - 日志子系统已支持 Manager 事件与受管服务/实例 stdout/stderr 的结构化记录和查询；`Accept=yes` handler 仍可保留独立原始日志镜像。
-- `nx` 已是统一入口，但只有 `help` 与 `verify` 内建；其余子命令委派给各模块前端程序（保留原参数与退出码），按子命令分层的帮助内容仍是部分实现。
+- `nx` 已是统一入口，`help`、`verify` 与 `ctl` 内建；其余子命令委派给各模块前端程序（保留原参数与退出码），按子命令分层的帮助内容仍是部分实现。
 - cgroup 资源限制与统计尚未实现。
 - PID 1 bootstrap、reaper、shutdown 等接口目前属于预留范围。
 - Unit 指令、Socket 和 Timer 的支持范围并不等同于完整 systemd 兼容性。
@@ -89,6 +90,11 @@ ctest --test-dir build --output-on-failure
 # 只读检查 Unit 配置（目录或单个文件）
 ./build/nx verify units/
 ./build/nx verify units/ --fix   # 安全语法纠错后再检查
+
+# 启动统一运行时，并从另一个终端驱动它
+./build/nx-runtime --unit-dir=units --state-dir=units/.nexora-state
+./build/nx ctl --control=units/.nexora-state/control.sock list
+./build/nx ctl --control=units/.nexora-state/control.sock start web
 
 # 环境报告
 ./build/nx-envinfo

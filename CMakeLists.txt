@@ -238,7 +238,7 @@ target_compile_definitions(nexora_check PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_check)
 
 # ---------------------------------------------------------------- executables
-add_executable(nx src/cli/nx.c)
+add_executable(nx src/cli/nx.c src/cli/nx-ctl.c)
 target_link_libraries(nx PRIVATE nexora_check)
 nx_apply_warnings(nx)
 
