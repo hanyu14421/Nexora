@@ -20,7 +20,7 @@ issue #1 第十九节记录了一轮静态审查的发现（**尚未动态复现
 | B2 | follow 与 `-n` 的初始行为不完整 | **已修复** | 给定 `-n N`：先输出最近 N 条匹配记录再跟踪；未给 `-n`：先输出全部匹配历史。 |
 | B3 | 字符串搜索提取字段不可靠 | **已修复** | 改为顶层成员扫描：逐 key 解析、匹配目标 key、跳过其它值（含嵌套对象/数组），不再受 `msg` 内容影响。测试：`nx_test_field_parser_is_strict`。 |
 | B4 | `\uXXXX` 只保留低 8 位 | **已修复** | 正确解析 Unicode 码点，支持代理对并输出 UTF-8；孤立代理按非法转义拒绝。测试：`nx_test_unicode_surrogates`（U+1F600）。 |
-| B5 | 需补充畸形/截断/超长输入测试 | **部分修复** | 已覆盖伪装字段、代理对、缺 key、非字符串值；**未做**：超长行、重复 key、类型错误的系统化用例集。 |
+| B5 | 需补充畸形/截断/超长输入测试 | **已修复** | 覆盖伪装字段、代理对、截断记录（截断点之前字段仍可读）、重复 key（首值优先）、非字符串值、目标缓冲过小（报不匹配而非截断）、6000 字符超长行。测试：`test_log_edges/nx_test_field_parser_edge_cases`。 |
 
 ## C. 事件到日志
 
@@ -28,7 +28,7 @@ issue #1 第十九节记录了一轮静态审查的发现（**尚未动态复现
 |---|---|---|---|
 | C1 | 事件出队后忽略日志写入结果 | **已修复** | 改为“先 peek、写入成功才 pop”：写入失败时事件留在环形队列，计数 `log_failures`；同一记录连续失败 `NX_EVENT_LOG_RETRY_MAX`（3）次后放弃并计入 `log_lost`，避免一条不可写记录堵住整个队列。测试：`nx_test_failed_event_stays_queued`。 |
 | C2 | 事件时间与日志记录时间语义不一致 | **已修复（统一语义）** | 事件新增 `wall_ms`（`CLOCK_REALTIME`，发布时记录），日志 `ts` 用事件发生时间；**明确约定**：日志时间 = 事件时间，不另存落盘时间，跨进程顺序以写入为准。`timestamp_ms`（单调）仍用于 IPC 展示。 |
-| C3 | 需测试队列满/写入失败/消费者延迟 | **部分修复** | 已覆盖写入失败与恢复；**未做**：队列满 + 消费者延迟的组合压力用例。 |
+| C3 | 需测试队列满/写入失败/消费者延迟 | **已修复** | 覆盖写入失败与恢复、环形队列溢出（丢最旧、`dropped` 计数、`oldest` 前移）、每次只取一片的延迟消费者（limit 生效、余量仍在队列、顺序不乱）。测试：`test_log_edges/nx_test_queue_overflow_and_delayed_consumer`。 |
 
 ## D. 配置验证器 nx verify
 
@@ -39,17 +39,17 @@ issue #1 第十九节记录了一轮静态审查的发现（**尚未动态复现
 | D3 | 依赖 Unit 类型校验不足 | **已修复** | 依赖名带后缀时必须匹配真实类型（`Requires=db.timer` 而只有 `db.service` → error），裸名按 `.service` 处理。测试：`nx_test_semantic_rules`。 |
 | D4 | 依赖别名规范化不一致 | **已修复** | `Requires` 与 `Conflicts` 都先规范化（剥后缀）再比较，`db` 与 `db.service` 会被判为同一目标。测试：同上。 |
 | D5 | 无法区分默认值与显式设置值 | **已修复（RestartSec）** | 解析器新增 `nx_unit.has_restart_sec`，`Restart=no` 的警告只在显式写了 `RestartSec` 时触发。测试：同上。 |
-| D6 | 运行时容量与验证器容量不一致 | **已修复** | `NX_CHECK_UNIT_MAX` 直接取 `NX_UNIT_MAX`（32），超限目录报 error，“检查通过”即“运行时装得下”。 |
-| D7 | `nx verify --all` 未实现 | **已修复** | `--all` 扫描 `/etc/nexora/system`、`/usr/lib/nexora/system`、`/run/nexora/system`；缺失目录跳过并在 stderr 说明，全部缺失才报错。 |
-| D8 | 需补充大量报告/环/别名/容量回归测试 | **部分修复** | 已覆盖抑制、类型不匹配、别名冲突、显式值；**未做**：`--all` 的真实目录夹具（依赖宿主路径，放在 CI 上验证更合适）。 |
+| D6 | 运行时容量与验证器容量不一致 | **已修复** | `NX_CHECK_UNIT_MAX` 直接取 `NX_UNIT_MAX`（32），超限目录报 error，“检查通过”即“运行时装得下”。测试：`test_check_capacity`（33 个 Unit 必然报容量 error）。 |
+| D7 | `nx verify --all` 未实现 | **已修复** | `--all` 扫描 `/etc/nexora/system`、`/usr/lib/nexora/system`、`/run/nexora/system`；缺失目录跳过并在 stderr 说明，全部缺失才报错。目录列表可由 `NX_VERIFY_ALL_DIRS` 覆盖。 |
+| D8 | 需补充大量报告/环/别名/容量回归测试 | **已修复** | `--all` 的目录列表可由 `NX_VERIFY_ALL_DIRS` 覆盖，测试不再依赖宿主路径：正常目录 `exit 0`、坏目录 `exit 1`、缺失目录只给 note、全部缺失 `exit 1`；目录内 33 个 Unit 报容量 error。测试：`test_nx_cli/nx_test_all_scans_system_dirs`、`test_check_capacity/nx_test_unit_capacity_matches_runtime`。 |
 
 ## E. main 常规 CI 可信度
 
 | # | 发现 | 状态 | 处理方式与证据 |
 |---|---|---|---|
 | E1 | `tee` 管道可能吞掉失败 | **已修复** | `.github/workflows/main-ci.yml` 的每条步骤显式 `shell: bash` + `set -euo pipefail`，任一环节失败即步骤失败。 |
-| E2 | 检查所有管道退出码传播 | **部分修复** | 覆盖了 CI 的全部 tee 管道与两个约束脚本；仓库其它脚本未逐一审计。 |
-| E3 | 测试目标警告参数应与严格基线协调 | **部分修复** | 测试仍用 `-Wall -Wextra -Wpedantic -Wshadow -Wvla`（不含 `-Wformat=2` 等），与库的严格集合**不同**；这一点已明确记录为现状，不再声称“完全一致”。 |
+| E2 | 检查所有管道退出码传播 | **已修复** | 审计结论：仓库只有 `tools/check-file-size.sh` 与 `tools/check-core-boundary.sh` 两个脚本，两者均为 `set -euo pipefail`；CI 的 tee 管道已在 E1 处理，没有其它管道。 |
+| E3 | 测试目标警告参数应与严格基线协调 | **已修复** | 测试与辅助程序改用与库相同的警告集：`-Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wvla -Wpointer-arith -Wformat=2`；`-Werror` 下全部测试目标零警告。 |
 
 ## F. 统一 CLI 与部署架构
 
@@ -59,5 +59,5 @@ issue #1 第十九节记录了一轮静态审查的发现（**尚未动态复现
 
 ## 未执行项说明
 
-- 本轮所有结论基于本机 GCC Debug + `-Werror` 构建与 `ctest`（60 项，1 项既有 skip）；**未运行** Clang、ASan/UBSan/LSan、静态分析与发行版矩阵，这些属 Deep CI 范围。
+- 本轮所有结论基于本机 GCC Debug + `-Werror` 构建与 `ctest`（62 项，1 项既有 skip）；**未运行** Clang、ASan/UBSan/LSan、静态分析与发行版矩阵，这些属 Deep CI 范围。
 - 并发相关结论来自真实多进程测试，但**未做**长时间压力循环；压力测试仍在 Deep CI/后续任务范围内。

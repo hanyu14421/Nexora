@@ -18,7 +18,7 @@
 ./build/nx verify units/ --strict
 ```
 
-`PATH` 可以是目录或文件，可一次给多个。`--all` 额外扫描 `/etc/nexora/system`、`/usr/lib/nexora/system`、`/run/nexora/system`：不存在的目录按跳过处理（stderr 给一条 note），三个都不存在才报错。
+`PATH` 可以是目录或文件，可一次给多个。`--all` 额外扫描 `/etc/nexora/system`、`/usr/lib/nexora/system`、`/run/nexora/system`：不存在的目录按跳过处理（stderr 给一条 note），三个都不存在才报错。目录列表可用环境变量 `NX_VERIFY_ALL_DIRS`（冒号分隔）覆盖，测试与自定义安装路径靠它工作；它只是替换列表，不会把检查范围扩大到调用方没要求的地方。
 
 报告上限是 192 条；到达上限后新增的问题只计入 `suppressed`，但**错误/警告/未验证的总数单独累计**，因此截断不会把 error 变成通过，退出码和 `summary:` 始终反映真实总数。
 
@@ -49,7 +49,7 @@
 - `ExecStart` 只对“首个 token 是绝对路径”的命令做存在性/可执行性检查；shell 管道、相对命令交给运行时。
 - 模板 Unit（含 `@`）只做字面匹配，不展开实例。
 - 跨 Unit 检查范围是**被检查的那一个目录**（`--all` 时每个系统目录各自成组）；跨目录依赖不在范围内。
-- 目录内 Unit 数上限与 Manager 相同（`NX_UNIT_MAX`，默认 32）：超过时报告一条 error，所以“检查通过”也蕴含“运行时装得下”。
+- 目录内 Unit 数上限与 Manager 相同（`NX_UNIT_MAX`，默认 32）：超过时报告一条 error，所以“检查通过”也蕴含“运行时装得下”。容量回归测试 `test_check_capacity` 用 33 个 Unit 验证这一条。
 - `RestartSec` 只在**显式写在该文件里**时才参与警告判断；等于默认值但未写出的配置不会触发警告。
 - 无法判定项一律标 `unverified`，不做猜测。
 
