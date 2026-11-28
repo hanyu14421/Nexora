@@ -294,6 +294,31 @@ static void write_parallel_handler(nx_manager *mgr, const char *root)
     NX_CHECK_INT(nx_manager_load_dir(mgr, root, &diag), NX_OK);
 }
 
+static void dump_release_state(nx_manager *mgr)
+{
+    size_t i;
+
+    for (i = 0; i < mgr->count; i++) {
+        nx_service *svc = &mgr->services[i];
+        fprintf(stderr,
+                "[lease] %s state=%d proc=%d active=%d pid=%d signaled=%d "
+                "kill=%d reload=%d release=%d deadline=%llu\n",
+                svc->unit.name, (int)nx_lifecycle_state(&svc->life),
+                svc->has_proc, svc->proc.active, (int)svc->proc.pid,
+                svc->stop_signaled, svc->group_kill_sent, svc->reload_active,
+                svc->release_pending, (unsigned long long)svc->stop_deadline_ms);
+    }
+    fprintf(stderr, "[lease] jobs=%zu\n", nx_manager_job_count(mgr));
+    for (i = 0; i < NX_JOB_MAX; i++) {
+        const nx_job *job = &mgr->jobs[i];
+        if (!job->active) {
+            continue;
+        }
+        fprintf(stderr, "[lease] job[%zu] kind=%d done=%d target=%s pos=%zu count=%zu\n", i,
+                (int)job->kind, job->done, job->target, job->stop_pos, job->stop_count);
+    }
+}
+
 static bool wait_all_stopped(nx_manager *mgr)
 {
     size_t i;
@@ -311,6 +336,7 @@ static bool wait_all_stopped(nx_manager *mgr)
             (void)nanosleep(&ts, NULL);
         }
     }
+    dump_release_state(mgr);
     return false;
 }
 
