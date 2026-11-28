@@ -5,6 +5,16 @@
 #include <string.h>
 #include <time.h>
 
+static uint64_t wall_ms(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        return 0;
+    }
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
 static uint64_t monotonic_ms(void)
 {
     struct timespec ts;
@@ -38,6 +48,9 @@ bool nx_event_bus_publish(nx_event_bus *bus, nx_event event)
     }
     if (event.timestamp_ms == 0) {
         event.timestamp_ms = monotonic_ms();
+    }
+    if (event.wall_ms == 0) {
+        event.wall_ms = wall_ms();
     }
     event.seq = bus->next_seq++;
     if (bus->count == NX_EVENT_QUEUE_MAX) {
@@ -108,6 +121,16 @@ uint64_t nx_event_bus_dropped(const nx_event_bus *bus)
     return bus == NULL ? 0 : bus->dropped;
 }
 
+uint64_t nx_event_bus_log_failures(const nx_event_bus *bus)
+{
+    return bus == NULL ? 0 : bus->log_failures;
+}
+
+uint64_t nx_event_bus_log_lost(const nx_event_bus *bus)
+{
+    return bus == NULL ? 0 : bus->log_lost;
+}
+
 const char *nx_event_type_name(nx_event_type type)
 {
     switch (type) {
@@ -153,11 +176,16 @@ static nx_log_level event_level(const nx_event *event)
 bool nx_log_event(nx_log_sink *log, const nx_event *event)
 {
     nx_log_record record;
+    char stamp[40];
 
     if (log == NULL || event == NULL || log->fd < 0) {
         return false;
     }
     memset(&record, 0, sizeof(record));
+    if (event->wall_ms != 0) {
+        nx_log_format_time_ms(event->wall_ms, stamp, sizeof(stamp));
+        record.timestamp = stamp;
+    }
     record.level = event_level(event);
     record.module = event->module;
     record.unit = event->unit;
@@ -178,8 +206,32 @@ size_t nx_event_bus_drain_log(nx_event_bus *bus, nx_log_sink *log, size_t limit)
     size_t n = 0;
     nx_event event;
 
-    while (n < limit && nx_event_bus_pop(bus, &event)) {
-        (void)nx_log_event(log, &event);
+    while (n < limit && nx_event_bus_peek(bus, &event)) {
+        if (!nx_log_event(log, &event)) {
+            if (bus->stalled_seq == event.seq) {
+                bus->stalled_hits++;
+            } else {
+                bus->stalled_seq = event.seq;
+                bus->stalled_hits = 1;
+            }
+            bus->log_failures++;
+            if (bus->stalled_hits < NX_EVENT_LOG_RETRY_MAX) {
+                /* Keep the event queued: a recovered sink records it on the next
+                 * pass instead of losing it silently. */
+                break;
+            }
+            /* Give up on this record so one unwritable event cannot block the
+             * whole queue; the loss is counted, not hidden. */
+            (void)nx_event_bus_pop(bus, &event);
+            bus->log_lost++;
+            bus->stalled_seq = 0;
+            bus->stalled_hits = 0;
+            n++;
+            continue;
+        }
+        (void)nx_event_bus_pop(bus, &event);
+        bus->stalled_seq = 0;
+        bus->stalled_hits = 0;
         n++;
     }
     return n;

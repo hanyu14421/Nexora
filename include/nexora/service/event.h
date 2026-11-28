@@ -30,6 +30,10 @@ extern "C" {
 #define NX_EVENT_MESSAGE_MAX 160
 #define NX_EVENT_MODULE_MAX 16
 #define NX_EVENT_LOG_LINE_MAX 640
+/* How often one record may be retried against a failing sink before the drain
+ * gives up on it; without this a permanently unwritable record would block
+ * every later event. */
+#define NX_EVENT_LOG_RETRY_MAX 3
 
 typedef enum {
     NX_EVENT_STATE = 0,
@@ -43,6 +47,7 @@ typedef enum {
 typedef struct {
     uint64_t seq;          /* assigned by the bus; 0 means "not published" */
     uint64_t timestamp_ms; /* CLOCK_MONOTONIC milliseconds */
+    uint64_t wall_ms;      /* CLOCK_REALTIME milliseconds; the record timestamp */
     uint64_t request_id;
     nx_event_type type;
     char module[NX_EVENT_MODULE_MAX];
@@ -61,6 +66,10 @@ typedef struct {
     size_t count;
     uint64_t next_seq;
     uint64_t dropped;
+    uint64_t log_failures; /* retry attempts that ended because the log failed */
+    uint64_t log_lost;     /* events given up after NX_EVENT_LOG_RETRY_MAX attempts */
+    uint64_t stalled_seq;
+    unsigned stalled_hits;
 } nx_event_bus;
 
 void nx_event_bus_init(nx_event_bus *bus);
@@ -81,14 +90,22 @@ bool nx_event_bus_find(const nx_event_bus *bus, uint64_t seq, nx_event *out);
 uint64_t nx_event_bus_latest(const nx_event_bus *bus);
 uint64_t nx_event_bus_oldest(const nx_event_bus *bus);
 uint64_t nx_event_bus_dropped(const nx_event_bus *bus);
+uint64_t nx_event_bus_log_failures(const nx_event_bus *bus);
+uint64_t nx_event_bus_log_lost(const nx_event_bus *bus);
 
 /* Sink ownership, formatting and rotation live in nexora/log/log.h; the
  * event layer only adapts an nx_event into an nx_log_record. */
 
-/* Format one event as a JSON line and write it best-effort. The core never
- * waits for a slow sink beyond one bounded write; a failed write increments
- * dropped. */
+/* Format one event as a JSON line and write it best-effort. The record is
+ * stamped with the event's own wall clock time, so queue latency never moves
+ * an event in the log. A failed write is reported to the caller (dropped) and
+ * the event stays queued, see nx_event_bus_drain_log. */
 bool nx_log_event(nx_log_sink *log, const nx_event *event);
+
+/* Drain up to `limit` records into the sink. An event is only removed from the
+ * ring after its record was written, so a failing sink keeps the event for a
+ * later attempt instead of losing it. The first failure ends this drain pass
+ * (the caller loop must not spin), and is counted in `log_failures`. */
 size_t nx_event_bus_drain_log(nx_event_bus *bus, nx_log_sink *log, size_t limit);
 
 const char *nx_event_type_name(nx_event_type type);
