@@ -105,7 +105,7 @@ static void nx_test_missing_directory_and_exec_unverified(void)
         NX_CHECK(f != NULL);
         if (f != NULL) {
             (void)fprintf(f, "[Service]\nExecStart=%s --serve\n", target);
-            (void)close((int)0), (void)fclose(f);
+            (void)fclose(f);
         }
     }
     nx_check_report_init(&report);

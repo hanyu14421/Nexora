@@ -5,8 +5,13 @@ name: main-ci
 # architecture boundary). Deep CI (Sanitizer/static analysis/full distro matrix)
 # lives on the dedicated verification branch and is maintained separately.
 #
-# Trigger policy: manual only. No push / pull_request / schedule triggers.
+# Trigger policy (issue #1 section 17, revision): the main baseline CI may run
+# on pushes to main, so a commit on main is verified automatically. Manual
+# dispatch stays available to verify any ref. Deep CI keeps manual-only
+# dispatch and is maintained on the dedicated verification branch.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       ref:
@@ -19,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: main-ci-${{ inputs.ref }}
+  group: main-ci-${{ inputs.ref || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -35,12 +40,12 @@ jobs:
       - name: Checkout requested ref
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
 
       - name: Record environment
         run: |
-          echo "requested_ref=${{ inputs.ref }}" | tee environment.txt
+          echo "requested_ref=${{ inputs.ref || github.sha }}" | tee environment.txt
           echo "commit_sha=$(git rev-parse HEAD)" | tee -a environment.txt
           echo "runner=${{ matrix.os }}" | tee -a environment.txt
           uname -a | tee -a environment.txt
