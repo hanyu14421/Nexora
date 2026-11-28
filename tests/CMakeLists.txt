@@ -170,6 +170,7 @@ target_link_libraries(test_service_output PRIVATE nexora_log)
 # Unified entry point and the read-only configuration checker.
 nx_add_test(test_check_unit unit/test_check_unit.c nexora_check)
 nx_add_test(test_check_capacity unit/test_check_capacity.c nexora_check)
+nx_add_test(test_check_fix unit/test_check_fix.c nexora_check)
 nx_add_test(test_nx_cli integration/test_nx_cli.c nexora_check)
 target_compile_definitions(test_nx_cli PRIVATE NX_CLI="$<TARGET_FILE:nx>")
 add_dependencies(test_nx_cli nx)

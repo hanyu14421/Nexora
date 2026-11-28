@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/check/check.h"
+#include "nexora/check/fix.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -78,6 +79,9 @@ static void verify_usage(const char *argv0, FILE *out)
                   "options:\n"
                   "      --json     print one JSON object per issue plus a summary object\n"
                   "      --strict   treat warnings as failures too\n"
+                  "      --fix      apply safe lexical repairs first (section/directive case,\n"
+                  "                 one-character name typos, separators, CRLF/BOM); never\n"
+                  "                 invents directives or edits values\n"
                   "  -h, --help     show this help\n"
                   "\n"
                   "exit codes: 0 no error (warnings allowed), 1 error raised (or warning\n"
@@ -92,6 +96,8 @@ int nx_check_cli(int argc, char **argv)
     bool strict = false;
     bool show_help = false;
     bool all = false;
+    bool fix = false;
+    nx_fix_summary fix_summary = {0};
     int skipped_dirs = 0;
     int i;
     int paths = 0;
@@ -105,6 +111,8 @@ int nx_check_cli(int argc, char **argv)
             strict = true;
         } else if (strcmp(argv[i], "--all") == 0) {
             all = true;
+        } else if (strcmp(argv[i], "--fix") == 0) {
+            fix = true;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             show_help = true;
         } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
@@ -124,7 +132,38 @@ int nx_check_cli(int argc, char **argv)
         verify_usage(argc > 0 ? argv[0] : "verify", stderr);
         return 2;
     }
+    if (fix && json) {
+        (void)fprintf(stderr, "nx verify: --fix cannot be combined with --json\n");
+        return 2;
+    }
 
+    if (fix) {
+        if (all) {
+            size_t k;
+            size_t dir_count = 0;
+            const char *const *dirs = nx_check_system_dirs(&dir_count);
+
+            for (k = 0; k < dir_count; k++) {
+                struct stat st;
+
+                if (stat(dirs[k], &st) == 0 && S_ISDIR(st.st_mode)) {
+                    (void)nx_check_fix_path(dirs[k], &fix_summary, stdout);
+                }
+            }
+        }
+        for (i = 1; i < argc; i++) {
+            if (argv[i][0] == '-') {
+                continue;
+            }
+            (void)nx_check_fix_path(argv[i], &fix_summary, stdout);
+        }
+        (void)fprintf(stdout, "fix summary: %zu change(s) in %zu file(s), %zu skipped\n",
+                      fix_summary.changes, fix_summary.changed_files, fix_summary.skipped);
+        if (fix_summary.errors > 0) {
+            (void)fprintf(stderr, "nx verify: %zu file(s) could not be fixed: %s\n",
+                          fix_summary.errors, fix_summary.error);
+        }
+    }
     nx_check_report_init(&report);
     if (all) {
         size_t k;
@@ -176,5 +215,8 @@ int nx_check_cli(int argc, char **argv)
         (void)fprintf(stderr, "note: %d system unit dir(s) absent and skipped\n", skipped_dirs);
     }
     rc = nx_check_exit_code(&report, strict);
+    if (fix_summary.errors > 0 && rc == 0) {
+        rc = 1;
+    }
     return rc;
 }

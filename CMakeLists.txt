@@ -226,7 +226,9 @@ set(NEXORA_CHECK_SOURCES
     src/check/check-report.c
     src/check/check-unit.c
     src/check/check-scan.c
-    src/check/check-cli.c)
+    src/check/check-cli.c
+    src/check/check-fix.c
+    src/check/check-fix-io.c)
 
 add_library(nexora_check STATIC ${NEXORA_CHECK_SOURCES})
 add_library(Nexora::check ALIAS nexora_check)

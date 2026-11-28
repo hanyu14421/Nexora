@@ -50,7 +50,8 @@ static void nx_overview(FILE *out)
                   "\n"
                   "commands:\n"
                   "  help              show this overview\n"
-                  "  verify PATH...    read-only Unit configuration check (syntax + semantics)\n");
+                  "  verify PATH...    read-only Unit configuration check (syntax + semantics)\n"
+                  "          --fix      apply safe syntax repairs before checking\n");
     for (i = 0; i < sizeof(nx_commands) / sizeof(nx_commands[0]); i++) {
         (void)fprintf(out, "  %-16s  %s\n", nx_commands[i].command,
                       nx_commands[i].summary);

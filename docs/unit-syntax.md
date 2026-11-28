@@ -58,7 +58,13 @@ Nexora **不在词法层做引号或反斜杠解码**。value 是字面文本：
 - 路径、监听地址、依赖名不做引号解码。需要空格时，由对应指令自己的语法决定（例如 `Environment` 只取第一个 `=` 之后的全部文本）。
 - 因此“systemd 的带引号 value”在 Nexora 里不保证等价：引用 systemd 配置时，不能假设 `"` 或 `\"` 会被解码。
 
-## 5. 重复与默认值
+## 5. 规范拼写与自动纠错
+
+section 名和指令名区分大小写：`[Service]`、`ExecStart` 是规范写法。`nx verify --fix` 只会把
+大小写不敏感唯一匹配、或编辑距离为 1 且目标唯一的 section/指令名改成规范写法，同时修正
+`:` 分隔符、全角 `＝`/`：`、BOM 和 CRLF。它不会补指令、删重复项或修改值；语义修复仍由人处理。
+
+## 6. 重复与默认值
 
 - 标量指令（`Description`、`ExecStart`、`Restart`、`Service`、`Backlog` 等）重复出现即错误；不会“后者覆盖前者”。
 - 列表指令（`Requires`、`Wants`、`After`、`Before`、`Conflicts`）可以重复出现，条目累加；单个列表最多 8 项，同一列表内重复条目错误。
@@ -66,7 +72,7 @@ Nexora **不在词法层做引号或反斜杠解码**。value 是字面文本：
 - Timer 的触发指令可以重复；总触发数受 `NX_TIMER_TRIGGER_MAX` 限制。
 - 未写出的指令使用类型默认值；显式写出的值与默认值相同，仍算“显式出现”，语义检查可以据此发出警告（例如 `Restart=no` + `RestartSec=`）。
 
-## 6. 跨 Unit 引用与联动
+## 7. 跨 Unit 引用与联动
 
 Unit 名称有两种写法：
 
@@ -87,7 +93,7 @@ Unit 名称有两种写法：
   1. **Socket/Timer → Service**：激活/定时事件提交启动请求。
   2. **Service → Socket/Timer**：Service 依赖 prepared 节点做启动排序，不取得 listener 所有权。
 
-## 7. 语法检查与运行时一致性
+## 8. 语法检查与运行时一致性
 
 `nx verify` 与运行时使用同一组解析器：
 
@@ -96,7 +102,7 @@ Unit 名称有两种写法：
 - `nx verify` 的跨类型检查验证两个方向：Service 依赖里的 `.socket`/`.timer` 目标存在，以及 Socket/Timer 的 `Service=`/`Unit=` 目标 Service 存在；运行时 `validate_links()` 再次验证 Socket/Timer → Service，Service → prepared 节点则在启动计划中验证。
 - 语法检查只读：不创建状态目录、不绑定 socket、不启动进程。
 
-## 8. 版本演进
+## 9. 版本演进
 
 - 新增 section 或 key 必须同时更新本文档、对应类型解析器和 `nx verify` 的语义规则；未实现的 systemd 指令继续是硬错误。
 - 不引入“忽略未知指令”的兼容开关：这会破坏“检查通过即运行时接受”的契约。

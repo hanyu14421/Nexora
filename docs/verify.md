@@ -1,6 +1,6 @@
 # 配置检查（nx verify）
 
-`nx verify` 只读检查 Unit 配置，不启动、不停止、不激活任何服务，也不创建运行时目录或状态。词法、section、key 与值的正式定义见 [Unit 语法规范](unit-syntax.md)。它读取的解析器与运行时完全相同（`src/config`、`src/activation`、`src/timer`），因此**检查通过的含义就是运行时能解析**，不会出现“检查器接受、管理器拒绝”的漂移。
+`nx verify` 默认只读检查 Unit 配置，不启动、不停止、不激活任何服务。显式加 `--fix` 时只改写 Unit 文件的语法拼写；它仍然不创建运行时目录或状态。词法、section、key 与值的正式定义见 [Unit 语法规范](unit-syntax.md)。它读取的解析器与运行时完全相同（`src/config`、`src/activation`、`src/timer`），因此**检查通过的含义就是运行时能解析**，不会出现“检查器接受、管理器拒绝”的漂移。
 
 `Environment=` 与 `WorkingDirectory=` 的变量展开发生在解析期，使用检查进程的环境；未定义变量会让检查失败。这意味着使用宿主环境变量的配置依赖启动环境，建议写成 `${VAR:-default}`。`nx verify` 与运行时使用同一个解析函数，环境相同则结论相同；它不会替服务补默认 `PATH`，默认 PATH 只在 spawn 时注入。
 
@@ -20,11 +20,40 @@ Service 的依赖列表可以写 `db`、`db.service`、`web.socket`、`job.timer
 
 # 把警告也视为失败
 ./build/nx verify units/ --strict
+
+# 先做安全语法纠错，再按修正后的内容检查
+./build/nx verify units/ --fix
 ```
+
+`--fix` 与 `--json` 不能同时使用：JSON 报告是稳定机器接口，自动改写需要单独的人类可读日志。
 
 `PATH` 可以是目录或文件，可一次给多个。`--all` 额外扫描 `/etc/nexora/system`、`/usr/lib/nexora/system`、`/run/nexora/system`：不存在的目录按跳过处理（stderr 给一条 note），三个都不存在才报错。目录列表可用环境变量 `NX_VERIFY_ALL_DIRS`（冒号分隔）覆盖，测试与自定义安装路径靠它工作；它只是替换列表，不会把检查范围扩大到调用方没要求的地方。
 
 报告上限是 192 条；到达上限后新增的问题只计入 `suppressed`，但**错误/警告/未验证的总数单独累计**，因此截断不会把 error 变成通过，退出码和 `summary:` 始终反映真实总数。
+
+## 安全自动纠错（--fix）
+
+`--fix` 只处理**词法/拼写层**，并且只改动能唯一确定目标的：
+
+- section 名与指令名的大小写，例如 `[service]` → `[Service]`、`execstart` → `ExecStart`；
+- 大小写不敏感唯一匹配、或编辑距离为 1 且目标唯一的拼写错误，例如 `[Servce]`、`execstrat`；
+- 结构分隔符，例如 `ExecStart: /bin/true` → `ExecStart=/bin/true`、全角 `＝` / `：`；
+- UTF-8 BOM、CRLF/CR 行尾。
+
+明确不做的：
+
+- 不补写缺失的 `ExecStart`、不删除重复指令、不修改任何值、不修依赖语义、不猜测未知 key；
+- 未知 section 或代码块之后不会沿用上一个 section 的 key 表；
+- 读取或写回失败的文件保持原样，其他文件继续修复。
+
+写回采用 `realpath` 后的目标文件 + 同目录临时文件 + `rename`，保留原文件权限位；没有实际改动的文件不会被重写。日志形如：
+
+```
+fixed units/web.service:2: directive typo 'execstart' -> ExecStart
+fix summary: 3 change(s) in 1 file(s), 0 skipped
+```
+
+修复后仍按同一套解析器重新检查；`--fix` 的 I/O 失败也会让退出码为 1。
 
 ## 检查分层
 

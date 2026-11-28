@@ -21,7 +21,7 @@
 | 核心环境 API | 自包含环境快照、provider 适配、运行模式与能力策略 |
 | Service Manager | Dinit 式当前/目标状态、事件驱动 job 队列、原生 process/scripted/internal/group、进程监督、依赖关系与并行启动 |
 | Unit 配置 | systemd Unit 风格配置子集；不支持的指令应明确报错 |
-| 配置检查 | `nx verify` 只读检查语法与语义（依赖目标、顺序环、Socket/Timer 引用）、批量汇总、稳定退出码；详情见 [配置检查](docs/verify.md) |
+| 配置检查 | `nx verify` 检查语法与语义（依赖目标、顺序环、Socket/Timer 引用）、批量汇总、稳定退出码；`--fix` 可安全修正大小写/拼写/分隔符等词法问题；详情见 [配置检查](docs/verify.md) |
 | Socket Activation | TCP/UDP、Unix socket、多个 socket 关联服务、连接 handler 和 fd handoff 子集 |
 | 日志 | JSON Lines 结构化日志、大小轮转与保留、`nx-log` 过滤查询与 follow；详情见 [日志子系统](docs/logging.md) |
 | Timer | 相对时间、OnCalendar、随机延迟、持久化触发与时钟变化处理子集 |
@@ -88,6 +88,7 @@ ctest --test-dir build --output-on-failure
 
 # 只读检查 Unit 配置（目录或单个文件）
 ./build/nx verify units/
+./build/nx verify units/ --fix   # 安全语法纠错后再检查
 
 # 环境报告
 ./build/nx-envinfo

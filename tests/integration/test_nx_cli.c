@@ -99,6 +99,38 @@ static void nx_test_verify_exit_codes(void)
     NX_CHECK_INT(run_quiet(command), 2);
 }
 
+static void nx_test_verify_fix_normalizes(void)
+{
+    char path[128];
+    char command[768];
+    FILE *f;
+    char text[256];
+
+    (void)snprintf(path, sizeof(path), "/tmp/nx-cli-fix-%ld.service", (long)getpid());
+    f = fopen(path, "w");
+    NX_CHECK(f != NULL);
+    if (f == NULL) {
+        return;
+    }
+    NX_CHECK(fputs("[service]\nexecstart : /bin/true\n", f) != EOF);
+    NX_CHECK(fclose(f) == 0);
+    (void)snprintf(command, sizeof(command), "%s verify --fix %s > /dev/null 2>&1", NX_CLI, path);
+    NX_CHECK_INT(run_quiet(command), 0);
+    f = fopen(path, "r");
+    NX_CHECK(f != NULL);
+    if (f != NULL) {
+        size_t n = fread(text, 1, sizeof(text) - 1u, f);
+        fclose(f);
+        text[n] = '\0';
+        NX_CHECK(strstr(text, "[Service]\nExecStart=/bin/true\n") == text);
+    }
+    (void)remove(path);
+
+    (void)snprintf(command, sizeof(command), "%s verify --fix --json %s > /dev/null 2>&1", NX_CLI,
+                   path);
+    NX_CHECK_INT(run_quiet(command), 2);
+}
+
 static void nx_test_verify_is_read_only(void)
 {
     char dir[512];
@@ -188,6 +220,7 @@ int main(void)
     NX_RUN(nx_test_help_is_discoverable);
     NX_RUN(nx_test_verify_exit_codes);
     NX_RUN(nx_test_verify_is_read_only);
+    NX_RUN(nx_test_verify_fix_normalizes);
     NX_RUN(nx_test_delegation_keeps_exit_code);
     NX_RUN(nx_test_all_scans_system_dirs);
     NX_TEST_END();

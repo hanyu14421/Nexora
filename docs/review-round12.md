@@ -176,3 +176,22 @@ Service 的 `Environment=` value 以前是字面文本，`WorkingDirectory=` 也
 行序引用、`WorkingDirectory` 展开和未定义变量失败；`test_service_manager` 113 checks，真实子进程
 回读 `$CTX_ENV`、默认 `$PATH`、展开后的 `WorkingDirectory` 和 `umask`。
 全量 74 项通过，1 项既有 skip；文件大小、核心边界、`gcc -fanalyzer` 通过。
+
+## 10. `nx verify --fix` 安全语法纠错
+
+配置检查默认仍只读；新增显式 `--fix`，只改词法/拼写层，不替用户做语义决策。
+
+- 修复范围：section/指令名大小写；大小写不敏感唯一匹配或编辑距离为 1 且目标唯一的拼写；
+  `:`/全角 `＝`、`：` 分隔符；UTF-8 BOM；CRLF/CR 行尾。未知 section 会立即结束上一个
+  section 的 key 上下文，避免把后续 key 按旧 section 误改。
+- 明确不修：缺失指令、重复指令、值内容、依赖关系、未知 key。修复后仍用同一解析器复查，
+  残留错误保持 error 和退出码 1。
+- 写回：`realpath` 目标 + 同目录临时文件 + `rename`，保留权限位；没有实际改动的文件不重写。
+- `--fix` 与 `--json` 互斥，避免在稳定机器接口中混入人类可读的修复日志；I/O 失败计入退出码。
+- 实现拆为 `src/check/check-fix.c`（词法变换与规范表）和 `src/check/check-fix-io.c`
+  （文件读写、目录遍历、原子替换），避免单文件越过 600 行上限。
+
+验证：`test_check_fix` 48 checks，覆盖 section/指令 typo、大小写、`:`/全角分隔符、BOM/CRLF、
+未知 key 保持原样、目录只处理 Unit、未改动文件 inode 不变；`test_nx_cli` 29 checks，
+新增 `--fix` 实际 CLI 与 `--fix --json` 用法错误。全量 75 项通过，1 项既有 skip；
+文件大小、核心边界、`gcc -fanalyzer` 通过。
