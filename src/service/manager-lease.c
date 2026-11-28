@@ -73,6 +73,19 @@ void nx_mgr_release_instance_leases(nx_manager *mgr, nx_instance *inst)
             mgr->services[index].transient_leases--;
         }
     }
+    /* The instance is going away, so every dependency it leased now has a
+     * manager-level release obligation. Mark them all before stopping the
+     * first branch: if that branch cannot finish (or is merely still in
+     * flight after a nested wait), the reverse walk below stops early, and
+     * unmarked lower branches would otherwise stay RUNNING forever. A
+     * successful stop clears its own mark; one that found a new owner is
+     * cleared by poll_once(). */
+    for (i = 0; i < inst->lease_count; i++) {
+        size_t index = inst->lease_deps[i];
+        if (index < mgr->count) {
+            mgr->services[index].release_pending = true;
+        }
+    }
     for (i = inst->lease_count; i > 0; i--) {
         size_t index = inst->lease_deps[i - 1];
         nx_service *dep;
