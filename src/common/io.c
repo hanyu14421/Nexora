@@ -178,7 +178,24 @@ nx_error nx_io_read_link(const char *root, const char *path, char *buf, size_t c
         return NX_ERR_OVERFLOW;
     }
     n = readlink(full, buf, cap - 1u);
-    if (n < 0) {
+    if (n < 0 && errno == EINVAL) {
+        /* Synthetic roots (test fixtures) may materialize a namespace link as
+         * a regular file whose content is the link target. A real /proc entry
+         * is always a symlink, so this fallback never changes live detection;
+         * it only keeps fixture trees representable as plain files. */
+        int fd = open(full, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            return nx_errno_to_error(errno);
+        }
+        n = read(fd, buf, cap - 1u);
+        (void)close(fd);
+        if (n <= 0) {
+            return n == 0 ? NX_ERR_NOT_FOUND : NX_ERR_IO;
+        }
+        while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) {
+            n--;
+        }
+    } else if (n < 0) {
         return nx_errno_to_error(errno);
     }
     buf[n] = '\0';

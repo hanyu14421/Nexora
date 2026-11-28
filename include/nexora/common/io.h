@@ -33,7 +33,9 @@ nx_error nx_io_read_file_ex(const char *root, const char *path, char *buf, size_
 /* Read a file and keep only the first line, trimmed of whitespace. */
 nx_error nx_io_read_first_line(const char *root, const char *path, char *buf, size_t cap);
 
-/* Read a symlink target without resolving it. */
+/* Read a symlink target. A plain regular file is accepted as a synthetic
+ * stand-in whose content is the target (used by test fixtures, which cannot
+ * always carry symlinks through every transport). */
 nx_error nx_io_read_link(const char *root, const char *path, char *buf, size_t cap);
 
 /* Path existence check. Returns false if the parent path is unreadable. */

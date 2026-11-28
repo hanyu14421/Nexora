@@ -128,6 +128,11 @@ nx_add_test(test_runtime_faults integration/test_runtime_faults.c nexora_runtime
 nx_add_test(test_cleanup_retry integration/test_cleanup_retry.c nexora_runtime)
 nx_add_test(test_ipc_protocol integration/test_ipc_protocol.c nexora_runtime)
 
+# Structured JSON Lines logging: format, rotation/retention and read-side filters.
+nx_add_test(test_log_format unit/test_log_format.c nexora_log)
+nx_add_test(test_log_rotate unit/test_log_rotate.c nexora_log)
+nx_add_test(test_log_query unit/test_log_query.c nexora_log)
+
 # Architecture guard: the core must not reach into the detection layer.
 add_test(NAME core_boundary
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check-core-boundary.sh)

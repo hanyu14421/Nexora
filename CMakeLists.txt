@@ -67,6 +67,20 @@ target_include_directories(nexora_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/incl
 target_compile_definitions(nexora_common PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_common)
 
+# -------------------------------------------------------------- log layer
+# Structured JSON Lines logging with size based rotation. Depends only on the
+# common layer, so every component can log without pulling in the manager.
+set(NEXORA_LOG_SOURCES
+    src/log/log-format.c
+    src/log/log.c
+    src/log/log-query.c)
+
+add_library(nexora_log STATIC ${NEXORA_LOG_SOURCES})
+add_library(Nexora::log ALIAS nexora_log)
+target_link_libraries(nexora_log PUBLIC nexora_common)
+target_compile_definitions(nexora_log PRIVATE _POSIX_C_SOURCE=200809L)
+nx_apply_warnings(nexora_log)
+
 # ----------------------------------------------------------- detection module
 set(NEXORA_ENVIRONMENT_SOURCES
     src/environment/types.c
@@ -142,7 +156,7 @@ set(NEXORA_SERVICE_SOURCES
 
 add_library(nexora_service STATIC ${NEXORA_SERVICE_SOURCES})
 add_library(Nexora::service ALIAS nexora_service)
-target_link_libraries(nexora_service PUBLIC nexora_common nexora_environment)
+target_link_libraries(nexora_service PUBLIC nexora_common nexora_environment nexora_log)
 target_compile_definitions(nexora_service PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_service)
 
@@ -222,6 +236,10 @@ nx_apply_warnings(nx-timer)
 add_executable(nx-runtime src/cli/runtime.c)
 target_link_libraries(nx-runtime PRIVATE nexora_runtime)
 nx_apply_warnings(nx-runtime)
+
+add_executable(nx-log src/cli/log.c)
+target_link_libraries(nx-log PRIVATE nexora_log)
+nx_apply_warnings(nx-log)
 
 if(NEXORA_BUILD_TESTS)
   include(CTest)

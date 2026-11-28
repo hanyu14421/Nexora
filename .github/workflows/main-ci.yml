@@ -1,0 +1,85 @@
+name: main-ci
+
+# main keeps the routine baseline CI: strict Debug builds on the supported
+# Ubuntu LTS runners plus the repository rules (no warnings, tests, file size,
+# architecture boundary). Deep CI (Sanitizer/static analysis/full distro matrix)
+# lives on the dedicated verification branch and is maintained separately.
+#
+# Trigger policy: manual only. No push / pull_request / schedule triggers.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Ref to verify (branch, tag or SHA)"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-ci-${{ inputs.ref }}
+  cancel-in-progress: false
+
+jobs:
+  debug-build:
+    name: ${{ matrix.os }} / ${{ matrix.cc }} / Debug
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04]
+        cc: [gcc, clang]
+    steps:
+      - name: Checkout requested ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Record environment
+        run: |
+          echo "requested_ref=${{ inputs.ref }}" | tee environment.txt
+          echo "commit_sha=$(git rev-parse HEAD)" | tee -a environment.txt
+          echo "runner=${{ matrix.os }}" | tee -a environment.txt
+          uname -a | tee -a environment.txt
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build ${{ matrix.cc }}
+          ${{ matrix.cc }} --version | tee -a environment.txt
+          cmake --version | tee -a environment.txt
+
+      - name: Configure (strict, warnings are errors)
+        run: |
+          cmake -S . -B build \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=${{ matrix.cc }} \
+            -DNEXORA_WERROR=ON \
+            -DNEXORA_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)" 2>&1 | tee -a build.log
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure -j"$(nproc)" 2>&1 | tee -a test.log
+
+      - name: File size rule (600 lines)
+        run: bash tools/check-file-size.sh
+
+      - name: Architecture boundary
+        run: bash tools/check-core-boundary.sh
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-ci-${{ matrix.os }}-${{ matrix.cc }}
+          path: |
+            environment.txt
+            build.log
+            test.log
+          if-no-files-found: warn

@@ -70,10 +70,11 @@ static void nx_test_log_is_structured_and_filtered(void)
         NX_CHECK(f != NULL);
         if (f != NULL) {
             NX_CHECK(fgets(line, sizeof(line), f) != NULL);
-            NX_CHECK(strstr(line, "type=state") != NULL);
-            NX_CHECK(strstr(line, "unit=web") != NULL);
-            NX_CHECK(strstr(line, "phase=active") != NULL);
-            NX_CHECK(strstr(line, "msg=\"hello 'world' next\"") != NULL);
+            NX_CHECK(strstr(line, "\"type\":\"state\"") != NULL);
+            NX_CHECK(strstr(line, "\"unit\":\"web\"") != NULL);
+            NX_CHECK(strstr(line, "\"phase\":\"active\"") != NULL);
+            /* JSON escaping keeps the message on one physical line. */
+            NX_CHECK(strstr(line, "\"msg\":\"hello \\\"world\\\"\\nnext\"") != NULL);
             NX_CHECK(fgets(line, sizeof(line), f) == NULL);
             (void)fclose(f);
         }
@@ -94,7 +95,6 @@ static void nx_test_cleanup_phase(void)
     svc.proc.containment = NULL;
     NX_CHECK_INT(nx_service_phase_of(&svc), NX_PHASE_DEACTIVATING);
 }
-
 
 static void nx_test_full_log_pipe_drops_without_blocking(void)
 {
