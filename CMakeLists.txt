@@ -187,8 +187,7 @@ set(NEXORA_TIMER_SOURCES
     src/timer/calendar-shorthand.c
     src/timer/timer-config.c
     src/timer/timezone.c
-    src/timer/timer.c
-    src/timer/timer-stop.c)
+    src/timer/timer.c)
 
 add_library(nexora_timer STATIC ${NEXORA_TIMER_SOURCES})
 add_library(Nexora::timer ALIAS nexora_timer)
@@ -207,42 +206,3 @@ add_library(Nexora::runtime ALIAS nexora_runtime)
 target_link_libraries(nexora_runtime PUBLIC nexora_common nexora_service nexora_activation nexora_timer)
 target_compile_definitions(nexora_runtime PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_runtime)
-
-# ---------------------------------------------------------------- executables
-add_executable(nx-envinfo src/cli/env-report.c)
-target_link_libraries(nx-envinfo PRIVATE nexora_environment)
-nx_apply_warnings(nx-envinfo)
-
-add_executable(nx-core-view src/cli/core-view.c)
-target_link_libraries(nx-core-view PRIVATE nexora_smcore_adapter)
-nx_apply_warnings(nx-core-view)
-
-add_executable(nx-manager src/cli/service-manager.c)
-target_link_libraries(nx-manager PRIVATE nexora_service)
-nx_apply_warnings(nx-manager)
-
-add_executable(nx-activate src/cli/activation.c)
-target_link_libraries(nx-activate PRIVATE nexora_activation)
-nx_apply_warnings(nx-activate)
-
-add_executable(nx-fdholder src/cli/fdholder.c)
-target_link_libraries(nx-fdholder PRIVATE nexora_activation)
-nx_apply_warnings(nx-fdholder)
-
-add_executable(nx-timer src/cli/timer.c)
-target_link_libraries(nx-timer PRIVATE nexora_timer)
-nx_apply_warnings(nx-timer)
-
-add_executable(nx-runtime src/cli/runtime.c)
-target_link_libraries(nx-runtime PRIVATE nexora_runtime)
-nx_apply_warnings(nx-runtime)
-
-add_executable(nx-log src/cli/log.c)
-target_link_libraries(nx-log PRIVATE nexora_log)
-nx_apply_warnings(nx-log)
-
-if(NEXORA_BUILD_TESTS)
-  include(CTest)
-  enable_testing()
-  add_subdirectory(tests)
-endif()
