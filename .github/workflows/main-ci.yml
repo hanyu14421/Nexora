@@ -44,14 +44,18 @@ jobs:
           fetch-depth: 0
 
       - name: Record environment
+        shell: bash
         run: |
+          set -euo pipefail
           echo "requested_ref=${{ inputs.ref || github.sha }}" | tee environment.txt
           echo "commit_sha=$(git rev-parse HEAD)" | tee -a environment.txt
           echo "runner=${{ matrix.os }}" | tee -a environment.txt
           uname -a | tee -a environment.txt
 
       - name: Install toolchain
+        shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build ${{ matrix.cc }}
           ${{ matrix.cc }} --version | tee -a environment.txt
@@ -66,17 +70,32 @@ jobs:
             -DNEXORA_WERROR=ON \
             -DNEXORA_BUILD_TESTS=ON
 
+      # `shell: bash` makes the step fail when any part of a pipeline fails,
+      # and the explicit pipefail documents it: without that, only tee's exit
+      # status counts and a failed compile could still show a green step.
       - name: Build
-        run: cmake --build build -j"$(nproc)" 2>&1 | tee -a build.log
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build -j"$(nproc)" 2>&1 | tee -a build.log
 
       - name: Run tests
-        run: ctest --test-dir build --output-on-failure -j"$(nproc)" 2>&1 | tee -a test.log
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --test-dir build --output-on-failure -j"$(nproc)" 2>&1 | tee -a test.log
 
       - name: File size rule (600 lines)
-        run: bash tools/check-file-size.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/check-file-size.sh
 
       - name: Architecture boundary
-        run: bash tools/check-core-boundary.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/check-core-boundary.sh
 
       - name: Upload logs
         if: always()
