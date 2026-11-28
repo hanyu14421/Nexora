@@ -266,6 +266,146 @@ static void nx_test_live_instance_blocks_release(void)
 /* Build handler -> middle -> helper. The plan therefore acquires helper and
  * middle before the handler; releasing in dependency order used to leave
  * helper running after middle had stopped. */
+static bool deny_reload_reap(void)
+{
+    return false;
+}
+
+static void write_parallel_handler(nx_manager *mgr, const char *root)
+{
+    char text[1024];
+    nx_unit_diag diag;
+
+    NX_CHECK(nx_tmp_write(root, "b.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    NX_CHECK(nx_tmp_write(root, "a.service",
+                          "[Unit]\nRequires=b\n[Service]\nType=simple\n"
+                          "ExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    NX_CHECK(nx_tmp_write(root, "d.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    NX_CHECK(nx_tmp_write(root, "c.service",
+                          "[Unit]\nRequires=d\n[Service]\nType=simple\n"
+                          "ExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    (void)snprintf(text, sizeof(text),
+                   "[Unit]\nRequires=a\nRequires=c\n[Service]\nType=simple\n"
+                   "ExecStart=/bin/sh -c 'while [ ! -e %s/release-%%i ]; do sleep 0.05; done'\n"
+                   "TimeoutStopSec=2\n", root);
+    NX_CHECK(nx_tmp_write(root, "parallel@.service", text));
+    NX_CHECK_INT(nx_manager_load_dir(mgr, root, &diag), NX_OK);
+}
+
+static bool wait_all_stopped(nx_manager *mgr)
+{
+    size_t i;
+
+    for (i = 0; i < 600; i++) {
+        (void)nx_manager_poll(mgr, 0);
+        if (nx_manager_state(mgr, "a") == NX_SERVICE_STOPPED &&
+            nx_manager_state(mgr, "b") == NX_SERVICE_STOPPED &&
+            nx_manager_state(mgr, "c") == NX_SERVICE_STOPPED &&
+            nx_manager_state(mgr, "d") == NX_SERVICE_STOPPED) {
+            return true;
+        }
+        {
+            struct timespec ts = {0, 10 * 1000 * 1000};
+            (void)nanosleep(&ts, NULL);
+        }
+    }
+    return false;
+}
+
+/* Two independent Requires branches under one handler. C's failed stop must
+ * not orphan A/B merely because they sit earlier in the lease array; the
+ * manager-level pending release has to reclaim every ownerless branch. */
+static void nx_test_parallel_release_after_stop_failure(void)
+{
+    char root[256];
+    char release[300];
+    nx_manager mgr;
+    nx_service *c;
+    int peer = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "instanceparallel")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_manager_init(&mgr);
+    write_parallel_handler(&mgr, root);
+    NX_CHECK_INT(start_packet(&mgr, "parallel@", &peer), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&mgr, "a"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_state(&mgr, "b"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_state(&mgr, "c"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_state(&mgr, "d"), NX_SERVICE_RUNNING);
+
+    c = nx_mgr_find_service(&mgr, "c");
+    NX_CHECK(c != NULL);
+    NX_CHECK_INT(nx_proc_spawn("/bin/true", &c->reload, 1000), NX_OK);
+    c->reload_active = true;
+    nx_mgr_set_reload_reap_hook(deny_reload_reap);
+
+    (void)snprintf(release, sizeof(release), "%s/release-1", root);
+    NX_CHECK(touch_file(release));
+    NX_CHECK(wait_instance_count(&mgr, 0));
+
+    nx_mgr_set_reload_reap_hook(NULL);
+    c->reload_active = false;
+    nx_proc_reap(&c->reload);
+    NX_CHECK(wait_all_stopped(&mgr));
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    close(peer);
+}
+
+/* The same failure path must not stop an explicitly activated tail unit. */
+static void nx_test_parallel_explicit_tail_survives(void)
+{
+    char root[256];
+    char release[300];
+    nx_manager mgr;
+    nx_service *c;
+    int peer = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "instanceparallelexplicit")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_manager_init(&mgr);
+    write_parallel_handler(&mgr, root);
+    NX_CHECK_INT(nx_manager_start(&mgr, "b"), NX_OK);
+    NX_CHECK_INT(start_packet(&mgr, "parallel@", &peer), NX_OK);
+
+    c = nx_mgr_find_service(&mgr, "c");
+    NX_CHECK(c != NULL);
+    NX_CHECK_INT(nx_proc_spawn("/bin/true", &c->reload, 1000), NX_OK);
+    c->reload_active = true;
+    nx_mgr_set_reload_reap_hook(deny_reload_reap);
+
+    (void)snprintf(release, sizeof(release), "%s/release-1", root);
+    NX_CHECK(touch_file(release));
+    NX_CHECK(wait_instance_count(&mgr, 0));
+    nx_mgr_set_reload_reap_hook(NULL);
+    c->reload_active = false;
+    nx_proc_reap(&c->reload);
+
+    for (size_t i = 0; i < 600; i++) {
+        (void)nx_manager_poll(&mgr, 0);
+        if (nx_manager_state(&mgr, "a") == NX_SERVICE_STOPPED &&
+            nx_manager_state(&mgr, "c") == NX_SERVICE_STOPPED &&
+            nx_manager_state(&mgr, "d") == NX_SERVICE_STOPPED) {
+            break;
+        }
+        {
+            struct timespec ts = {0, 10 * 1000 * 1000};
+            (void)nanosleep(&ts, NULL);
+        }
+    }
+    NX_CHECK_INT(nx_manager_state(&mgr, "a"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_state(&mgr, "c"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_state(&mgr, "d"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_state(&mgr, "b"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    close(peer);
+}
+
 static void write_chain_handler(nx_manager *mgr, const char *root)
 {
     char text[1024];
@@ -387,5 +527,7 @@ int main(void)
     NX_RUN(nx_test_transitive_lease_chain);
     NX_RUN(nx_test_shared_transitive_chain);
     NX_RUN(nx_test_explicit_tail_survives_chain);
+    NX_RUN(nx_test_parallel_release_after_stop_failure);
+    NX_RUN(nx_test_parallel_explicit_tail_survives);
     NX_TEST_END();
 }

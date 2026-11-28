@@ -390,6 +390,19 @@ nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool releas
     visited[idx] = true;
     svc->explicit_active = false;
     svc->release_pending = release;
+    svc->release_retry_at_ms = 0;
+    svc->start_queued = false;
+    nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
+    if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
+        /* The start is already in flight. Record the opposite target and let
+         * poll stop it after STARTING -> RUNNING; never fake a STOPPED
+         * result for a process that has not been spawned yet. */
+        svc->stop_queued = true;
+        nx_lifecycle_note(&svc->life, "stop queued behind in-flight start");
+        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK,
+                              "stop queued behind in-flight start");
+        return NX_OK;
+    }
     dep_err = stop_dependents(mgr, name, visited);
     if (dep_err != NX_OK) {
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, dep_err,

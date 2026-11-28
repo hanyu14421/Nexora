@@ -57,6 +57,8 @@ nx_error nx_output_open(nx_service_output *out, int raw_fd, int *child_stdout,
 void nx_output_close(nx_service_output *out);
 unsigned nx_output_drain(nx_manager *mgr, nx_service_output *out,
                          const char *module, const char *unit, size_t budget);
+unsigned nx_output_flush(nx_manager *mgr, nx_service_output *out,
+                         const char *module, const char *unit, size_t max_bytes);
 void nx_mgr_drain_outputs(nx_manager *mgr);
 void nx_mgr_close_outputs(nx_manager *mgr);
 nx_error nx_mgr_stop_conflicts_units(nx_manager *mgr, const nx_unit *units, size_t count,

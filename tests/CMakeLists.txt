@@ -61,6 +61,7 @@ nx_add_test(test_service_manager integration/test_service_manager.c nexora_servi
 nx_add_test(test_conflicts integration/test_conflicts.c nexora_service)
 nx_add_test(test_stop_propagation integration/test_stop_propagation.c nexora_service)
 nx_add_test(test_instance_leases integration/test_instance_leases.c nexora_service)
+nx_add_test(test_lifecycle_target integration/test_lifecycle_target.c nexora_service)
 nx_add_test(test_exec_stop integration/test_exec_stop.c nexora_service)
 nx_add_test(test_exec_stop_cleanup integration/test_exec_stop_cleanup.c nexora_service)
 nx_add_test(test_restart_stress integration/test_restart_stress.c nexora_service)

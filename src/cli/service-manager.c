@@ -28,16 +28,53 @@ static void usage(const char *argv0)
                   argv0);
 }
 
+static void append_source(char *buf, size_t cap, const char *name)
+{
+    size_t used = strlen(buf);
+
+    if (used != 0 && used + 1 < cap) {
+        (void)snprintf(buf + used, cap - used, "|");
+        used++;
+    }
+    if (used < cap) {
+        (void)snprintf(buf + used, cap - used, "%s", name);
+    }
+}
+
 static void print_service(const nx_service *svc)
 {
     char reason[NX_LIFECYCLE_REASON_MAX];
+    char sources[96] = "";
 
     (void)nx_lifecycle_reason(&svc->life, reason, sizeof(reason));
-    (void)printf("%-16s %-8s phase=%-12s pid=%-7ld restarts=%u last_exit=%d reason=%s\n",
+    if (svc->activation_sources & NX_ACTIVATION_EXPLICIT) {
+        append_source(sources, sizeof(sources), "explicit");
+    }
+    if (svc->activation_sources & NX_ACTIVATION_SOCKET) {
+        append_source(sources, sizeof(sources), "socket");
+    }
+    if (svc->activation_sources & NX_ACTIVATION_TIMER) {
+        append_source(sources, sizeof(sources), "timer");
+    }
+    if (svc->activation_sources & NX_ACTIVATION_RESTART) {
+        append_source(sources, sizeof(sources), "restart");
+    }
+    if (svc->transient_leases > 0) {
+        append_source(sources, sizeof(sources), "instance-lease");
+    }
+    if (svc->owner != NULL && nx_manager_active_requires(svc->owner, svc->unit.name) > 0) {
+        append_source(sources, sizeof(sources), "required");
+    }
+    if (sources[0] == '\0') {
+        (void)snprintf(sources, sizeof(sources), "none");
+    }
+    (void)printf("%-16s %-8s target=%-8s phase=%-12s pid=%-7ld restarts=%u "
+                 "last_exit=%d active=%s reason=%s\n",
                  svc->unit.name, nx_service_state_name(nx_lifecycle_state(&svc->life)),
+                 nx_service_target_name(nx_lifecycle_target(&svc->life)),
                  nx_service_phase_name(nx_service_phase_of(svc)),
                  svc->has_proc ? (long)svc->proc.pid : -1L, svc->restart_count,
-                 svc->last_exit_code, reason);
+                 svc->last_exit_code, sources, reason);
 }
 
 static int supervise(nx_manager *mgr)

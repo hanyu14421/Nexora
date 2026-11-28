@@ -1,0 +1,74 @@
+# 第十二轮审查修复：Dinit 式目标状态与 §29 资源收尾
+
+基线：main `f2aff5e`（服务 stdout/stderr 接入结构化日志）。本轮处理 issue #1 第二十九节的
+B、C 两项确定缺陷，并按第十四节把统一生命周期扩展为“当前状态 + 目标状态 + 激活来源”的
+Dinit 参考模型。五值状态集合不变。
+
+## 1. 释放责任从实例数组移到 Manager
+
+第二十八节的反向释放顺序在正常路径正确，但失败路径把 `lease_deps` 中更早的所有条目都标记
+`release_pending`；这些条目可能属于另一条并行依赖分支。旧 `poll_once()` 只在服务已经
+`STOPPED` 时处理该标记，仍 `RUNNING` 的独立分支不会被主动停止。
+
+修复：
+
+- `poll_once()` 对 `release_pending` 分四种情况处理：
+  - `STOPPING`：让进行中的停止继续；
+  - 仍有 owner（显式 lease、实例租约、活跃 Requires）：清除过期标记；
+  - 已 `STOPPED`：释放其依赖闭包；
+  - `RUNNING/FAILED` 且无 owner：主动执行 `nx_mgr_stop_with_release(..., true)`。
+- 停止失败保留 `release_pending`，并记录 `release_retry_at_ms`，500ms 后重试；责任不再
+  依赖实例 `lease_deps` 数组，`close_instance()` 清空数组也不会丢失。
+- 新增 `test_instance_leases` 两个场景：并行分支 `handler -> {A->B, C->D}` 中 C 的停止首次
+  失败，恢复后 A/B/C/D 全部 `STOPPED`；显式启动 B 时 A/C/D 释放而 B 保持 `RUNNING`。
+
+## 2. 实例退出前完整排空 stdout/stderr
+
+旧 `close_instance()` 只再调用一次 `nx_output_drain(..., budget=0)`（64 KiB 总预算），随后关闭
+读端。管道容量可达每路 1 MiB，两次预算无法覆盖退出瞬间的积压，尾部记录静默丢失。
+
+修复：
+
+- 新增 `nx_output_flush()`：每轮仍以 64 KiB 保证公平，但持续循环到 EOF/EAGAIN；安全上限
+  8 MiB，达到上限仍可读时写入 `type="service-output-truncated"` 告警并计数，不再静默丢弃。
+- `close_instance()` 与 `nx_mgr_close_outputs()` 使用完整 flush；普通 poll 仍保留 64 KiB
+  单轮预算，避免单个高输出实例饿死其他实例。
+- `test_service_output` 新增真实 Accept=yes handler：退出前 stdout/stderr 各写 600 行、约
+  234 KiB，且首轮 poll 前不消费；断言两路各 600 条记录和 `out-599`/`err-599` 尾标记都进入
+  JSONL sink。
+
+## 3. Dinit 式当前状态与目标状态
+
+- `nx_lifecycle` 新增目标状态（`none/started/stopped`），当前五值状态不变；生命周期仍由
+  `src/service/state.c` 单一所有者维护。
+- `STOPPING` 中收到启动请求：保持当前状态，目标改为 `started`，`start_queued=true`，返回已接受；
+  `poll_once()` 在 `STOPPED` 后按完整依赖计划重新启动。
+- `STARTING` 中收到停止请求：记录 `target=stopped` 与 `stop_queued`，`STARTING -> RUNNING`
+  后由下一轮 poll 执行停止；不提前伪报 `STOPPED`。
+- 同向重复请求合并；停止请求清除排队启动，启动请求清除排队停止。目标状态是请求语义，
+  不构成第二状态机，也不改变合法迁移表。
+- 新增激活来源位：`explicit/socket/timer/restart`；`transient_leases` 与活跃 Requires 仍表示
+  实例/依赖来源。`explicit_active` 仍是唯一 owner 判定。`nx status/list` 输出 `target=` 与
+  `active=`。
+- 新增 `test_lifecycle_target`：停止中启动、启动中停止两个真实 manager 场景；
+  `test_service_state` 增加目标状态持久性断言。
+
+## 4. 验证
+
+- `ctest --test-dir build -j4`：72 项，71 通过、1 项既有 skip（`test_exec_stop_cleanup`，
+  编号 34）。
+- `test_instance_leases`：10 场景、138 checks。
+- `test_service_output`：5 场景、49 checks。
+- `test_lifecycle_target`：2 场景、34 checks。
+- `tools/check-file-size.sh`、`tools/check-core-boundary.sh`、`tools/check-gcc-analyzer.sh` 通过。
+- 为满足 600 行限制，`nx_manager_start/start_from/start_all` 从 `manager.c` 拆到
+  `manager-start.c`；没有新增公开状态值。
+
+## 5. 未处理
+
+- 第二十九节 D 仍是发行形态核对：`nx` 是统一入口但部分子命令 execv 到相邻 ELF；本轮不改变
+  安装集合。
+- 当前 `STARTING` 仍是 fork/exec 同步握手，目标状态队列用于处理短窗口和停止中的启动；
+  `Type=notify` 等就绪类型不在本轮范围。
+- shutdown 的安全上限是 8 MiB/输出；持续产生输出的后代会在上限后收到明确的
+  `service-output-truncated` 记录，而不是无限阻塞关机。

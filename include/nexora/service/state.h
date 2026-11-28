@@ -24,6 +24,18 @@ typedef enum {
 
 const char *nx_service_state_name(nx_service_state state);
 
+/* Dinit-style target state. The current state says what the service is doing
+ * now; the target says what the last accepted request wants it to become.
+ * They differ only during an opposite request (for example STOPPING with a
+ * queued start). NONE means no request has been accepted yet. */
+typedef enum {
+    NX_TARGET_NONE = 0,
+    NX_TARGET_STARTED,
+    NX_TARGET_STOPPED
+} nx_service_target;
+
+const char *nx_service_target_name(nx_service_target target);
+
 /* Legal transitions:
  *   STOPPED  -> STARTING | FAILED (dependency failure before first start)
  *   STARTING -> RUNNING | STOPPED | FAILED
@@ -73,6 +85,8 @@ bool nx_lifecycle_is(const nx_lifecycle *life, nx_service_state state);
 nx_service_state nx_lifecycle_state(const nx_lifecycle *life);
 uint64_t nx_lifecycle_since(const nx_lifecycle *life);
 bool nx_lifecycle_reason(const nx_lifecycle *life, char *out, size_t cap);
+nx_service_target nx_lifecycle_target(const nx_lifecycle *life);
+void nx_lifecycle_set_target(nx_lifecycle *life, nx_service_target target);
 
 #ifdef __cplusplus
 }

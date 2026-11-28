@@ -445,7 +445,7 @@ static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now)
             continue;
         }
         {
-            nx_error err = nx_manager_start(mgr, unit->service);
+            nx_error err = nx_manager_start_from(mgr, unit->service, NX_ACTIVATION_TIMER);
             if (err == NX_OK && nx_timer_stamp_write(timers, unit, rt->commit_wall)) {
                 rt->commit_pending = false;
                 rt->persistence_degraded = false;
@@ -547,7 +547,7 @@ nx_error nx_timers_poll(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
             (void)snprintf(event->service, sizeof(event->service), "%s", unit->service);
             consume_trigger(timers, unit, rt, trigger, now, wall_now);
             event->due = true;
-            start_err = nx_manager_start(mgr, unit->service);
+            start_err = nx_manager_start_from(mgr, unit->service, NX_ACTIVATION_TIMER);
             event->error = start_err;
             rt->last_state = nx_manager_state(mgr, unit->service);
             rt->have_service_state = true;

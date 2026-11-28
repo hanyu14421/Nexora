@@ -6,12 +6,26 @@
 
 typedef struct {
     nx_service_state state;
+    nx_service_target target;
     uint64_t since_ms;
     char reason[NX_LIFECYCLE_REASON_MAX];
 } lifecycle_impl;
 
 _Static_assert(sizeof(lifecycle_impl) <= sizeof(nx_lifecycle),
                "increase NX_LIFECYCLE_STORAGE");
+
+const char *nx_service_target_name(nx_service_target target)
+{
+    switch (target) {
+    case NX_TARGET_STARTED:
+        return "started";
+    case NX_TARGET_STOPPED:
+        return "stopped";
+    case NX_TARGET_NONE:
+    default:
+        return "none";
+    }
+}
 
 const char *nx_service_state_name(nx_service_state state)
 {
@@ -101,6 +115,10 @@ void nx_lifecycle_init(nx_lifecycle *life, nx_service_state initial, uint64_t no
     }
     memset(&impl, 0, sizeof(impl));
     impl.state = initial;
+    impl.target = (initial == NX_SERVICE_STARTING || initial == NX_SERVICE_RUNNING ||
+                   initial == NX_SERVICE_STOPPING)
+                      ? NX_TARGET_STARTED
+                      : NX_TARGET_STOPPED;
     impl.since_ms = now_ms;
     set_reason(impl.reason, sizeof(impl.reason), reason);
     write_life(life, &impl);
@@ -157,6 +175,32 @@ uint64_t nx_lifecycle_since(const nx_lifecycle *life)
 
     read_life(life, &impl);
     return impl.since_ms;
+}
+
+nx_service_target nx_lifecycle_target(const nx_lifecycle *life)
+{
+    lifecycle_impl impl;
+
+    read_life(life, &impl);
+    if (impl.target < NX_TARGET_NONE || impl.target > NX_TARGET_STOPPED) {
+        return NX_TARGET_NONE;
+    }
+    return impl.target;
+}
+
+void nx_lifecycle_set_target(nx_lifecycle *life, nx_service_target target)
+{
+    lifecycle_impl impl;
+
+    if (life == NULL) {
+        return;
+    }
+    read_life(life, &impl);
+    if (target < NX_TARGET_NONE || target > NX_TARGET_STOPPED) {
+        return;
+    }
+    impl.target = target;
+    write_life(life, &impl);
 }
 
 bool nx_lifecycle_reason(const nx_lifecycle *life, char *out, size_t cap)

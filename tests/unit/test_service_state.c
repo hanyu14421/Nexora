@@ -34,6 +34,25 @@ static void nx_test_names_and_activity(void)
     NX_CHECK(!nx_service_state_is_active(NX_SERVICE_FAILED));
 }
 
+static void nx_test_target_state(void)
+{
+    nx_lifecycle life;
+
+    NX_CHECK_STR(nx_service_target_name(NX_TARGET_STARTED), "started");
+    NX_CHECK_STR(nx_service_target_name(NX_TARGET_STOPPED), "stopped");
+    nx_lifecycle_init(&life, NX_SERVICE_STOPPED, 10, "loaded");
+    NX_CHECK_INT(nx_lifecycle_target(&life), NX_TARGET_STOPPED);
+    nx_lifecycle_set_target(&life, NX_TARGET_STARTED);
+    NX_CHECK_INT(nx_lifecycle_target(&life), NX_TARGET_STARTED);
+    NX_CHECK(nx_lifecycle_transition(&life, NX_SERVICE_STARTING, 20, "starting"));
+    NX_CHECK_INT(nx_lifecycle_target(&life), NX_TARGET_STARTED);
+    nx_lifecycle_set_target(&life, NX_TARGET_STOPPED);
+    NX_CHECK_INT(nx_lifecycle_target(&life), NX_TARGET_STOPPED);
+    NX_CHECK(nx_lifecycle_transition(&life, NX_SERVICE_RUNNING, 30, "running"));
+    /* The opposite request survives the in-flight transition. */
+    NX_CHECK_INT(nx_lifecycle_target(&life), NX_TARGET_STOPPED);
+}
+
 static void nx_test_lifecycle_engine(void)
 {
     nx_lifecycle life;
@@ -79,6 +98,7 @@ int main(void)
     NX_RUN(nx_test_legal_path);
     NX_RUN(nx_test_illegal_transitions);
     NX_RUN(nx_test_names_and_activity);
+    NX_RUN(nx_test_target_state);
     NX_RUN(nx_test_lifecycle_engine);
     NX_TEST_END();
 }

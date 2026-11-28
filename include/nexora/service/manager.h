@@ -30,6 +30,16 @@ extern "C" {
 
 typedef struct nx_manager nx_manager;
 
+/* Where a start request came from. These bits are shown in status output;
+ * explicit_active stays the single ownership decision. */
+typedef enum {
+    NX_ACTIVATION_EXPLICIT = 1u << 0,
+    NX_ACTIVATION_DEPENDENCY = 1u << 1,
+    NX_ACTIVATION_SOCKET = 1u << 2,
+    NX_ACTIVATION_TIMER = 1u << 3,
+    NX_ACTIVATION_RESTART = 1u << 4
+} nx_activation_reason;
+
 /* Bounded stdout/stderr capture for one supervised service or transient
  * instance. The manager owns the read end and drains it during poll; the child
  * owns only the write end. Lines become `service-output` records in the
@@ -86,9 +96,20 @@ typedef struct {
      * timer) rather than only pulled in as a dependency. Shared dependency
      * release never stops an explicitly activated unit. */
     bool explicit_active;
+    /* Dinit-style queued requests. STARTING/STOPPING are synchronous in the
+     * current supervisor loop, but an opposite request accepted during the
+     * window must survive as a target rather than be dropped. */
+    bool start_queued;
+    bool stop_queued;
+    /* Observational activation provenance; explicit_active remains the
+     * ownership decision. */
+    unsigned activation_sources;
     /* Set by an explicit stop; when the unit actually reaches STOPPED the
      * scheduler releases dependencies that no active unit still requires. */
     bool release_pending;
+    /* Backoff for a retried pending release. A failed stop must not spin the
+     * single-threaded poll loop or flood the log. */
+    uint64_t release_retry_at_ms;
     /* Count of live Accept=yes instances that pulled this unit in through
      * their dependency closure. A transient lease keeps the unit alive even
      * when no loaded service currently Requires it. */
@@ -203,6 +224,8 @@ bool nx_manager_is_explicit(const nx_manager *mgr, const char *name);
  * the unit is running afterwards; dependency/cycle/conflict failures are
  * reported, never masked. */
 nx_error nx_manager_start(nx_manager *mgr, const char *name);
+nx_error nx_manager_start_from(nx_manager *mgr, const char *name,
+                               nx_activation_reason source);
 
 /* The one activation entry point. The packet kind decides the lifecycle
  * class: SERVICE starts the long-running unit with a listener set, CONNECTION

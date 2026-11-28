@@ -40,7 +40,7 @@ static nx_error start_service_packet(nx_manager *mgr, const nx_activation_packet
     }
     svc->activation = *packet; /* ownership moves to the service */
     svc->activation.kind = NX_ACTIVATION_SERVICE;
-    err = nx_manager_start(mgr, packet->service);
+    err = nx_manager_start_from(mgr, packet->service, NX_ACTIVATION_SOCKET);
     /* start_one() consumed the packet on a successful spawn; anything left
      * here means startup failed before the spawn. */
     nx_mgr_clear_activation(svc);

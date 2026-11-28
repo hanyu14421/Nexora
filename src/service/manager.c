@@ -41,6 +41,14 @@ bool nx_mgr_set_state(nx_service *svc, nx_service_state to, const char *reason)
     from = nx_lifecycle_state(&svc->life);
     changed = nx_lifecycle_transition(&svc->life, to, nx_mgr_now_ms(), reason);
     if (changed) {
+        if (to == NX_SERVICE_RUNNING && !svc->stop_queued) {
+            nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
+        } else if (to == NX_SERVICE_STOPPED && !svc->start_queued) {
+            nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
+            svc->activation_sources = 0;
+        } else if (to == NX_SERVICE_FAILED && !svc->restart_pending) {
+            nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
+        }
         nx_mgr_emit_state_event(svc, from, to, reason);
     }
     return changed;
@@ -208,6 +216,8 @@ static void schedule_restart(nx_manager *mgr, nx_service *svc, const char *why)
     }
     svc->restart_pending = true;
     svc->restart_at_ms = now + (uint64_t)svc->unit.restart_sec * 1000u;
+    svc->activation_sources |= NX_ACTIVATION_RESTART;
+    nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
     if (!nx_mgr_set_state(svc, NX_SERVICE_FAILED, why)) {
         nx_mgr_set_reason(svc, why);
     }
@@ -281,86 +291,6 @@ void nx_mgr_clear_activation(nx_service *svc)
         return;
     }
     nx_activation_packet_close(&svc->activation);
-}
-
-nx_error nx_manager_start(nx_manager *mgr, const char *name)
-{
-    nx_start_plan plan;
-    nx_unit_diag diag;
-    nx_error err;
-    unsigned failed = 0;
-
-    if (mgr == NULL || name == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    /* Plan from the persistent runtime graph. */
-    err = nx_service_graph_plan(&mgr->graph, name, &plan, &diag);
-    if (err != NX_OK) {
-        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s", nx_unit_diag_message(&diag));
-        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, nx_unit_diag_message(&diag));
-        return err;
-    }
-    err = nx_mgr_stop_conflicts(mgr, &plan);
-    if (err != NX_OK) {
-        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, mgr->last_error);
-        return err;
-    }
-    {
-        nx_service *target = nx_mgr_find_service(mgr, name);
-        if (target != NULL) {
-            target->explicit_active = true;
-            target->release_pending = false;
-        }
-    }
-    err = nx_mgr_run_plan(mgr, &plan, mgr->count, name, true, &failed);
-    if (err != NX_OK) {
-        nx_service *target = nx_mgr_find_service(mgr, name);
-        if (target != NULL) {
-            target->explicit_active = false;
-            target->release_pending = true;
-            /* The failed target may have already brought dependencies up:
-             * releasing them must not wait for a later stop/poll cycle. */
-            nx_mgr_release_after_failed_start(mgr, name);
-        }
-    }
-    nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err,
-                          err == NX_OK ? "started" : mgr->last_error);
-    return err;
-}
-
-nx_error nx_manager_start_all(nx_manager *mgr)
-{
-    nx_start_plan plan;
-    nx_unit_diag diag;
-    size_t i;
-    unsigned failed = 0;
-    nx_error err;
-
-    if (mgr == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    if (mgr->count == 0) {
-        return NX_OK;
-    }
-    err = nx_service_graph_plan(&mgr->graph, NULL, &plan, &diag);
-    if (err != NX_OK) {
-        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s", nx_unit_diag_message(&diag));
-        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err, nx_unit_diag_message(&diag));
-        return err;
-    }
-    err = nx_mgr_stop_conflicts(mgr, &plan);
-    if (err != NX_OK) {
-        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err, mgr->last_error);
-        return err;
-    }
-    for (i = 0; i < mgr->count; i++) {
-        mgr->services[i].explicit_active = true;
-        mgr->services[i].release_pending = false;
-    }
-    err = nx_mgr_run_plan(mgr, &plan, mgr->count, NULL, false, &failed);
-    nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err,
-                          err == NX_OK ? "started all" : mgr->last_error);
-    return err;
 }
 
 static bool required_restart_pending(nx_manager *mgr, const nx_service *svc,
@@ -513,10 +443,42 @@ static unsigned poll_once(nx_manager *mgr)
                 changed++;
             }
         }
-        if (svc->release_pending && nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPED) {
-            svc->release_pending = false;
-            nx_mgr_release_unused_dependencies(mgr, svc->unit.name, NULL);
+        if (svc->stop_queued && nx_lifecycle_state(&svc->life) == NX_SERVICE_RUNNING) {
+            svc->stop_queued = false;
+            (void)nx_mgr_stop_with_release(mgr, svc->unit.name, true);
             changed++;
+        }
+        if (svc->start_queued && nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPED) {
+            svc->start_queued = false;
+            nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
+            (void)nx_manager_start_from(mgr, svc->unit.name,
+                                        (nx_activation_reason)svc->activation_sources);
+            changed++;
+        }
+        if (svc->release_pending) {
+            nx_service_state state = nx_lifecycle_state(&svc->life);
+
+            if (state == NX_SERVICE_STOPPING) {
+                /* The in-flight stop owns the resource transition. */
+            } else if (nx_mgr_dependency_needed(mgr, svc)) {
+                /* A new owner appeared; the dependency scheduler will decide
+                 * when this unit actually becomes unused. */
+                svc->release_pending = false;
+            } else if (state == NX_SERVICE_STOPPED) {
+                svc->release_pending = false;
+                nx_mgr_release_unused_dependencies(mgr, svc->unit.name, NULL);
+                changed++;
+            } else if (now >= svc->release_retry_at_ms) {
+                /* The release responsibility is manager-level and survives
+                 * the instance lease array that created it. Retry here even
+                 * when the node was only marked because an unrelated branch
+                 * failed; an ownerless RUNNING branch must be reclaimed. */
+                nx_error err = nx_mgr_stop_with_release(mgr, svc->unit.name, true);
+                if (err != NX_OK) {
+                    svc->release_retry_at_ms = now + 500u;
+                }
+                changed++;
+            }
         }
         if (svc->restart_pending && now >= svc->restart_at_ms) {
             restart_with_dependencies(mgr, svc);

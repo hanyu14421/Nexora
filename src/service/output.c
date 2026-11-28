@@ -182,7 +182,8 @@ static void feed_bytes(nx_manager *mgr, nx_service_output *out, unsigned stream,
 }
 
 static unsigned drain_stream(nx_manager *mgr, nx_service_output *out, unsigned stream,
-                             const char *module, const char *unit, size_t budget)
+                             const char *module, const char *unit, size_t budget,
+                             size_t *bytes_out)
 {
     unsigned records = 0;
     size_t used = 0;
@@ -200,6 +201,9 @@ static unsigned drain_stream(nx_manager *mgr, nx_service_output *out, unsigned s
             mirror_raw(out, buf, (size_t)n);
             feed_bytes(mgr, out, stream, module, unit, buf, (size_t)n);
             used += (size_t)n;
+            if (bytes_out != NULL) {
+                *bytes_out += (size_t)n;
+            }
             continue;
         }
         if (n == 0) {
@@ -222,8 +226,9 @@ static unsigned drain_stream(nx_manager *mgr, nx_service_output *out, unsigned s
     return records;
 }
 
-unsigned nx_output_drain(nx_manager *mgr, nx_service_output *out,
-                         const char *module, const char *unit, size_t budget)
+static unsigned output_drain_impl(nx_manager *mgr, nx_service_output *out,
+                                  const char *module, const char *unit, size_t budget,
+                                  size_t *bytes_out)
 {
     unsigned records = 0;
     size_t share;
@@ -235,10 +240,53 @@ unsigned nx_output_drain(nx_manager *mgr, nx_service_output *out,
         budget = NX_OUTPUT_POLL_BUDGET;
     }
     share = budget / 2u;
-    records += drain_stream(mgr, out, 0, module, unit, share);
-    records += drain_stream(mgr, out, 1, module, unit, budget - share);
+    records += drain_stream(mgr, out, 0, module, unit, share, bytes_out);
+    records += drain_stream(mgr, out, 1, module, unit, budget - share, bytes_out);
     if (out->fd[0] < 0 && out->fd[1] < 0) {
         close_fd(&out->raw_fd);
+    }
+    return records;
+}
+
+unsigned nx_output_drain(nx_manager *mgr, nx_service_output *out,
+                         const char *module, const char *unit, size_t budget)
+{
+    return output_drain_impl(mgr, out, module, unit, budget, NULL);
+}
+
+/* Drain everything already queued before an output owner is destroyed. The
+ * pipe can hold up to NX_OUTPUT_PIPE_BYTES per stream, far more than one poll
+ * budget. Loop until both streams hit EOF/EAGAIN or the safety ceiling; a
+ * writer that keeps producing after the process-group was confirmed dead must
+ * not pin the instance slot forever. */
+unsigned nx_output_flush(nx_manager *mgr, nx_service_output *out,
+                         const char *module, const char *unit, size_t max_bytes)
+{
+    unsigned records = 0;
+    size_t total = 0;
+
+    if (mgr == NULL || out == NULL) {
+        return 0;
+    }
+    while (total < max_bytes && (out->fd[0] >= 0 || out->fd[1] >= 0)) {
+        size_t got = 0;
+        records += output_drain_impl(mgr, out, module, unit, NX_OUTPUT_POLL_BUDGET, &got);
+        total += got;
+        if (got == 0) {
+            break;
+        }
+    }
+    if (total >= max_bytes && (out->fd[0] >= 0 || out->fd[1] >= 0)) {
+        nx_log_record record;
+        out->dropped_lines++;
+        memset(&record, 0, sizeof(record));
+        record.level = NX_LOG_WARN;
+        record.module = module;
+        record.unit = unit;
+        record.type = "service-output-truncated";
+        record.pid = out->pid > 0 ? out->pid : -1;
+        record.message = "output flush ceiling reached; remaining stream closed";
+        (void)nx_log_write(mgr->log, &record);
     }
     return records;
 }
@@ -279,9 +327,15 @@ void nx_mgr_close_outputs(nx_manager *mgr)
         return;
     }
     for (i = 0; i < mgr->count; i++) {
-        nx_output_close(&mgr->services[i].output);
+        nx_service *svc = &mgr->services[i];
+        (void)nx_output_flush(mgr, &svc->output, "service", svc->unit.name,
+                              8u * 1024u * 1024u);
+        nx_output_close(&svc->output);
     }
     for (i = 0; i < NX_INSTANCE_MAX; i++) {
-        nx_output_close(&mgr->instances[i].output);
+        nx_instance *inst = &mgr->instances[i];
+        (void)nx_output_flush(mgr, &inst->output, "instance", inst->name,
+                              8u * 1024u * 1024u);
+        nx_output_close(&inst->output);
     }
 }

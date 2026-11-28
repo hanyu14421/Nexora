@@ -220,7 +220,10 @@ static nx_error spawn_instance(nx_manager *mgr, nx_instance *inst)
 static void close_instance(nx_manager *mgr, nx_instance *inst)
 {
     inst->active = false;
-    (void)nx_output_drain(mgr, &inst->output, "instance", inst->name, 0);
+    /* An exiting handler can leave much more than one poll budget queued.
+     * Drain to EOF/EAGAIN before closing the read ends, otherwise the tail
+     * of stdout/stderr disappears with the instance slot. */
+    (void)nx_output_flush(mgr, &inst->output, "instance", inst->name, 8u * 1024u * 1024u);
     nx_mgr_release_instance_leases(mgr, inst);
     nx_activation_packet_close(&inst->connection);
     nx_output_close(&inst->output);

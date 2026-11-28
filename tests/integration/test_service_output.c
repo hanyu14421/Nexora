@@ -29,6 +29,45 @@ static bool file_contains(const char *path, const char *needle)
     return strstr(buf, needle) != NULL;
 }
 
+static bool file_contains_full(const char *path, const char *needle)
+{
+    char buf[65536];
+    FILE *f = fopen(path, "r");
+    bool found = false;
+
+    if (f == NULL) {
+        return false;
+    }
+    while (fgets(buf, sizeof(buf), f) != NULL) {
+        if (strstr(buf, needle) != NULL) {
+            found = true;
+            break;
+        }
+    }
+    (void)fclose(f);
+    return found;
+}
+
+static size_t count_occurrences_full(const char *path, const char *needle)
+{
+    char buf[65536];
+    FILE *f = fopen(path, "r");
+    size_t count = 0;
+
+    if (f == NULL) {
+        return 0;
+    }
+    while (fgets(buf, sizeof(buf), f) != NULL) {
+        const char *p = buf;
+        while ((p = strstr(p, needle)) != NULL) {
+            count++;
+            p += strlen(needle);
+        }
+    }
+    (void)fclose(f);
+    return count;
+}
+
 static bool wait_log(nx_manager *mgr, const char *path, const char *needle)
 {
     size_t i;
@@ -219,6 +258,62 @@ static void nx_test_instance_output_to_sink_and_raw_file(void)
     close(peer);
 }
 
+/* An exiting handler can leave hundreds of KiB queued in both pipes. Closing
+ * the read ends after one fixed 64 KiB drain loses the tail; every record up
+ * to the final marker must reach the sink. */
+static void nx_test_instance_exit_drains_queued_tail(void)
+{
+    char root[256];
+    char logs[300];
+    char log_path[320];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    nx_log_sink log;
+    int peer = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "output-tail")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(logs, sizeof(logs), "%s/logs", root);
+    NX_CHECK_INT(mkdir(logs, 0755), 0);
+    (void)snprintf(log_path, sizeof(log_path), "%s/manager.log", root);
+    NX_CHECK(nx_tmp_write(root, "handler@.service",
+                          "[Service]\nType=simple\n"
+                          "ExecStart=/bin/awk 'BEGIN{line=\"\"; for(i=0;i<380;i++) "
+                          "line=line \"o\"; for(i=0;i<600;i++) print line \" out-\" i; "
+                          "for(i=0;i<600;i++) print line \" err-\" i > \"/dev/stderr\"}'\n"
+                          "TimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    nx_log_init(&log);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(open_sink_for_tmp(&log, root), NX_OK);
+    nx_manager_set_log_sink(&mgr, &log);
+    NX_CHECK_INT(start_handler_packet(&mgr, logs, &peer), NX_OK);
+
+    /* Let both pipes fill and the handler exit before the first poll. */
+    {
+        struct timespec ts = {0, 120 * 1000 * 1000};
+        (void)nanosleep(&ts, NULL);
+    }
+    {
+        size_t i;
+        for (i = 0; i < 600 && nx_manager_instance_count(&mgr) > 0; i++) {
+            (void)nx_manager_poll(&mgr, 0);
+        }
+    }
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 0);
+    NX_CHECK(file_contains_full(log_path, "\"msg\":\""));
+    NX_CHECK(file_contains_full(log_path, "out-599"));
+    NX_CHECK(file_contains_full(log_path, "err-599"));
+    NX_CHECK_INT(count_occurrences_full(log_path, " out-"), 600);
+    NX_CHECK_INT(count_occurrences_full(log_path, " err-"), 600);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    nx_manager_close_outputs(&mgr);
+    nx_log_close(&log);
+    close(peer);
+}
+
 /* Runtime load is what attaches the sink in production; verify that wiring
  * rather than only calling the manager setter directly. */
 static void nx_test_runtime_wires_service_sink(void)
@@ -254,6 +349,7 @@ int main(void)
     NX_RUN(nx_test_service_stdout_stderr);
     NX_RUN(nx_test_overlong_line_does_not_poison_stream);
     NX_RUN(nx_test_instance_output_to_sink_and_raw_file);
+    NX_RUN(nx_test_instance_exit_drains_queued_tail);
     NX_RUN(nx_test_runtime_wires_service_sink);
     NX_TEST_END();
 }

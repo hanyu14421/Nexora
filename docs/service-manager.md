@@ -72,6 +72,16 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
    +--dependency fail--> FAILED          FAILED --start--> STARTING
 ```
 
+- **当前状态与目标状态分离（Dinit 参考模型）**：`nx_lifecycle` 在五值当前状态之外维护
+  `nx_service_target`（`none/started/stopped`）。一个仍在 `STOPPING` 的 Unit 收到启动请求时，
+  当前状态保持 `STOPPING`，目标改为 `started`，请求通过 `start_queued` 保留；停止完成后
+  `poll` 的第一轮重新按完整依赖计划启动。`STARTING` 中收到停止请求时记录
+  `target=stopped` 与 `stop_queued`，由 `STARTING -> RUNNING` 后的下一轮 poll 执行停止，
+  不伪报提前停止，也不丢失请求。重复的同向请求合并，不产生第二套状态机。
+- **激活来源可观察**：`activation_sources` 记录 `explicit/socket/timer/restart`，
+  `transient_leases` 与活跃 `Requires` 数量表示实例租约和依赖激活；`explicit_active` 仍是唯一
+  的 owner 决策，来源位只用于展示，不参与停止判定。`nx status` 同时输出
+  `target=` 和 `active=`。
 - `STARTING` 只覆盖 fork/exec 握手，非常短。
 - `RUNNING` 表示进程已成功 exec；立即崩溃会被事件循环发现并进入重启或 `FAILED`；`Restart=no` 时正常退出（exit 0）直接回到 `STOPPED`。
 - `FAILED` 表示未成功启动、异常退出且不再重启，或触发启动次数限制。等待自动重启期间服务保持 `FAILED` 且 `restart_pending=true`，避免把“计划重启”伪装成运行中。
@@ -197,7 +207,12 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
 - 释放沿 `Requires/Wants` 递归进行，但使用 visited 集防止环；仍在活跃强依赖中的中间节点会截断
   该条释放链。`Wants=` 是弱激活提示，不阻止释放，也不参与失败传播。
 - 释放失败不会伪报成功：被释放依赖进入 `STOPPING` 但未确认退出时保持监督，`release_pending`
-  保留；不会覆盖或删除旧 PID/PGID/containment。
+  保留；不会覆盖或删除旧 PID/PGID/containment。释放责任保存在 Manager 级 `release_pending`
+  标记，而不是即将清空的实例 lease 数组。即使并行分支中某个停止失败，其他已经无 owner 的
+  `RUNNING` 分支也会由后续 poll 主动停止；失败节点按 500ms 退避重试，不会忙转或丢责任。
+- 每个 `STARTING/RUNNING` Unit 的 stdout/stderr 由 `nx_output_drain()` 按行采集；实例退出
+  关闭输出读端前执行 `nx_output_flush()`，持续非阻塞读取到 EOF/EAGAIN，而不是只排空一个
+  64 KiB poll 预算，因此退出瞬间积压的尾部日志不会随槽位关闭而丢失。
 - 反向停止强依赖时同样 fail closed：任一 `Requires` 依赖方未达到 `STOPPED` 且释放全部资源，
   `nx_manager_stop()` 返回错误并保持被依赖目标运行；不允许出现“依赖服务已停、依赖方仍受监督”
   的顺序。嵌套链按 C→A→B 从最深依赖方开始，失败即截断后续停止。

@@ -46,6 +46,11 @@ nx_error nx_mgr_start_unit(nx_manager *mgr, nx_service *svc)
     if (!nx_mgr_set_state(svc, NX_SERVICE_STARTING, "starting")) {
         return NX_ERR_INTERNAL;
     }
+    svc->start_queued = false;
+    svc->stop_queued = false;
+    svc->release_pending = false;
+    svc->release_retry_at_ms = 0;
+    nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
     svc->restart_pending = false;
     svc->stop_timeout_hit = false;
     svc->fail_after_stop = false;
