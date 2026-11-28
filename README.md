@@ -21,6 +21,7 @@
 | 核心环境 API | 自包含环境快照、provider 适配、运行模式与能力策略 |
 | Service Manager | 生命周期状态机、进程监督、依赖关系与并行启动 |
 | Unit 配置 | systemd Unit 风格配置子集；不支持的指令应明确报错 |
+| 配置检查 | `nx verify` 只读检查语法与语义（依赖目标、顺序环、Socket/Timer 引用）、批量汇总、稳定退出码；详情见 [配置检查](docs/verify.md) |
 | Socket Activation | TCP/UDP、Unix socket、多个 socket 关联服务、连接 handler 和 fd handoff 子集 |
 | 日志 | JSON Lines 结构化日志、大小轮转与保留、`nx-log` 过滤查询与 follow；详情见 [日志子系统](docs/logging.md) |
 | Timer | 相对时间、OnCalendar、随机延迟、持久化触发与时钟变化处理子集 |
@@ -29,6 +30,7 @@
 ### 尚未完成的工作
 
 - 日志子系统已支持 Manager 事件的结构化记录与查询；受管服务 stdout/stderr 尚未统一汇入该日志（仍写入实例独立 log 文件）。
+- `nx` 已是统一入口，但只有 `help` 与 `verify` 内建；其余子命令委派给各模块前端程序（保留原参数与退出码），按子命令分层的帮助内容仍是部分实现。
 - cgroup 资源限制与统计尚未实现。
 - PID 1 bootstrap、reaper、shutdown 等接口目前属于预留范围。
 - Unit 指令、Socket 和 Timer 的支持范围并不等同于完整 systemd 兼容性。
@@ -81,6 +83,12 @@ ctest --test-dir build --output-on-failure
 ### 常用程序
 
 ```bash
+# 统一入口（列出子命令与帮助）
+./build/nx help
+
+# 只读检查 Unit 配置（目录或单个文件）
+./build/nx verify units/
+
 # 环境报告
 ./build/nx-envinfo
 
@@ -237,6 +245,7 @@ src/                  各模块实现
   log/                结构化日志、格式化与查询
   service/            生命周期、进程监督与调度
   config/             Unit 配置解析
+  check/              只读配置检查（语法 + 语义 + 跨 Unit 关系）
 tests/
   unit/               单元测试
   integration/        集成与真实环境行为测试
@@ -252,6 +261,7 @@ tools/                开发和质量检查脚本
 - [PID 1 预留边界](docs/pid1-reserved.md)
 - [Service Manager 设计与支持范围](docs/service-manager.md)
 - [日志子系统](docs/logging.md)
+- [配置检查](docs/verify.md)
 
 ---
 
