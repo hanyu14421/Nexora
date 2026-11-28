@@ -29,7 +29,7 @@ extern "C" {
 #endif
 
 #define NX_PROC_FD_MAX 8
-#define NX_PROC_ENV_MAX 16
+#define NX_PROC_ENV_MAX 20
 #define NX_PROC_CWD_MAX 256
 
 /* Execution context applied in the child after fork and before exec.

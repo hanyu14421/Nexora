@@ -148,3 +148,31 @@ CRLF 归一，整行注释规则一致，section/key 名称、控制字符、行
 prepared 节点先 RUNNING、服务随后启动，服务停止后节点 STOPPED 且 runtime 级 listener/timer 不关闭；
 `nx_runtime_service_count()` 不计 prepared 节点。
 全量 74 项通过，1 项既有 skip；ASan/UBSan `test_runtime` 通过；文件大小、核心边界通过。
+
+## 9. Environment 变量展开与默认 PATH
+
+Service 的 `Environment=` value 以前是字面文本，`WorkingDirectory=` 也只接受写死的绝对路径。
+本轮加入**解析期受控展开**，范围限定在这两项；`ExecStart/ExecStop/ExecReload` 仍交给
+`/bin/sh -c`，由 shell 做自己的展开，避免双重语义。
+
+- 语法：`$NAME`、`${NAME}`、`${NAME:-default}`、`$$`（字面 `$`）。不做递归展开、命令替换或
+  反引号求值。`$` 后不是名称/`{`/`$` 时保持字面。
+- 解析顺序：先查本 Unit 前面已展开的 `Environment` 条目（后写覆盖先写），再查解析进程环境；
+  `PATH` 固定解析为 `NX_DEFAULT_PATH`，不依赖调用者的 PATH。
+- 未定义且没有 `:-default` 的变量是解析错误，错误定位到行号；`WorkingDirectory=` 展开后仍必须
+  是绝对路径并落入 `NX_UNIT_CWD_MAX`。
+- `nx verify` 与运行时共用同一个解析函数，因此检查期展开和运行期解析同源；使用宿主环境变量的
+  配置仍会依赖启动环境，文档建议写成 `${VAR:-default}`。
+
+默认 PATH：
+
+- `nx_mgr_exec_options()` 在 Unit 没有显式 `PATH=` 时追加
+  `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`；显式 `Environment=PATH=`
+  按行序覆盖默认值。
+- 默认 PATH 作为一条普通 spawn 环境传入，`NX_PROC_ENV_MAX` 由 16 调到 20，仍能容纳 16 条
+  Unit 环境加默认项；`nx_proc_apply_options()` 的 `LISTEN_*` 拒绝逻辑不变。
+
+验证：`test_unit_config` 130 checks，新增 `$VAR`/`${VAR}`/`$$`/`:-default`/`${PATH}` 默认值、
+行序引用、`WorkingDirectory` 展开和未定义变量失败；`test_service_manager` 113 checks，真实子进程
+回读 `$CTX_ENV`、默认 `$PATH`、展开后的 `WorkingDirectory` 和 `umask`。
+全量 74 项通过，1 项既有 skip；文件大小、核心边界、`gcc -fanalyzer` 通过。

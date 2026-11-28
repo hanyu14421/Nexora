@@ -135,6 +135,7 @@ set(NEXORA_SERVICE_SOURCES
     src/config/unit.c
     src/config/unit-service.c
     src/config/unit-syntax.c
+    src/config/env-expand.c
     src/service/state.c
     src/service/process.c
     src/service/process-spawn.c

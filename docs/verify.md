@@ -2,6 +2,8 @@
 
 `nx verify` 只读检查 Unit 配置，不启动、不停止、不激活任何服务，也不创建运行时目录或状态。词法、section、key 与值的正式定义见 [Unit 语法规范](unit-syntax.md)。它读取的解析器与运行时完全相同（`src/config`、`src/activation`、`src/timer`），因此**检查通过的含义就是运行时能解析**，不会出现“检查器接受、管理器拒绝”的漂移。
 
+`Environment=` 与 `WorkingDirectory=` 的变量展开发生在解析期，使用检查进程的环境；未定义变量会让检查失败。这意味着使用宿主环境变量的配置依赖启动环境，建议写成 `${VAR:-default}`。`nx verify` 与运行时使用同一个解析函数，环境相同则结论相同；它不会替服务补默认 `PATH`，默认 PATH 只在 spawn 时注入。
+
 Service 的依赖列表可以写 `db`、`db.service`、`web.socket`、`job.timer`：裸名按 Service 解析，带后缀的 socket/timer 保留后缀并与目录中的对应文件匹配。`nx verify` 只验证这些文件存在、类型一致；`Requires=web.socket` 在 `nx-runtime` 里由 prepared 节点满足，独立 `nx service` 管理器没有外部激活引擎，启动时会报缺失目标。
 
 ## 用法

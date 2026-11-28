@@ -43,8 +43,8 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 | | `TimeoutStopSec` | 停止宽限，超时后 SIGKILL 进程组，默认 5；0 表示立即升级 |
 | | `StartLimitBurst` / `StartLimitIntervalSec` | 重启次数限制，默认 5 次 / 10 秒；Burst=0 表示不限制 |
 | | `RunInCgroup` | 可选，对齐 dinit 的有限 cgroup 放置：把进程写入**已存在**的 cgroup，不创建、不清理、不跟踪 |
-| | `Environment` | 可选，可重复；每行一个 `KEY=VALUE`，最多 16 项；继承环境后覆盖 |
-| | `WorkingDirectory` | 可选，绝对路径；exec 前 `chdir`，失败即启动失败 |
+| | `Environment` | 可选，可重复；每行一个 `KEY=VALUE`，最多 16 项；value 支持受控展开，未设置 `PATH` 时子进程得到 Nexora 默认 PATH |
+| | `WorkingDirectory` | 可选，绝对路径；支持变量展开，exec 前 `chdir`，失败即启动失败 |
 | | `Umask` | 可选，八进制 `0000..0777`；exec 前应用 |
 
 语法约束：
@@ -70,9 +70,10 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 
 `Environment=`、`WorkingDirectory=`、`Umask=` 和 fd plan 在同一段 exec 前握手中应用：任何一项失败都会让子进程通过 handshake 报错，service 进入 `FAILED`，不会被误报为 `RUNNING`。
 
-- `Environment=` 每行只接受一个 `KEY=VALUE`，最多 16 行；key 必须是 `[A-Za-z_][A-Za-z0-9_]*`。value 是字面值，不做 shell 展开、变量替换或反引号求值；引号语法不支持，含引号会解析失败。重复 key 按行序后者覆盖前者。
+- `Environment=` 每行只接受一个 `KEY=VALUE`，最多 16 行；key 必须是 `[A-Za-z_][A-Za-z0-9_]*`。value 在解析期做受控展开：`$NAME`、`${NAME}` 引用本 Unit 前面的已展开条目或宿主环境，`${NAME:-default}` 在未设置/为空时使用字面默认值，`$$` 表示字面 `$`；不做递归展开、命令替换或反引号求值。未定义变量直接解析失败。引号语法不支持，含引号会解析失败。重复 key 按行序后者覆盖前者。
+- 子进程不会无条件继承 Manager 的 `PATH`：未写 `Environment=PATH=` 时注入 `NX_DEFAULT_PATH`（`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`）；显式 `Environment=PATH=` 优先。`${PATH}` 在解析期同样先解析为这个默认值，保证检查与运行一致。
 - `LISTEN_FDS`、`LISTEN_FDNAMES`、`LISTEN_PID` 由 activation fd plan 拥有，`Environment=` 设置这些 key 会被拒绝，避免覆盖 fd 交付语义。
-- `WorkingDirectory=` 必须是绝对路径，并且在 exec 前 `chdir` 成功；不存在的目录直接失败。当前不支持 `-` 前缀的“可缺失”语义。
+- `WorkingDirectory=` 支持变量展开，展开结果必须是绝对路径，并且在 exec 前 `chdir` 成功；不存在的目录直接失败。当前不支持 `-` 前缀的“可缺失”语义。
 - `Umask=` 只接受八进制数字，范围 `0000..0777`，在 exec 前应用。
 - 这些上下文同时适用于长驻 Service、`ExecStop`、`ExecReload` 和 `Accept=yes` 的 per-connection handler；它们都走同一个 spawn 实现。
 - 未实现 `EnvironmentFile=`、`User/Group=`、`Nice=`、`StandardOutput/StandardError` 和 `WorkingDirectory=-`。

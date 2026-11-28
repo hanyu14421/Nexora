@@ -31,6 +31,8 @@ extern "C" {
 #define NX_UNIT_ENV_ITEM_MAX 256
 #define NX_UNIT_CWD_MAX 256
 #define NX_UNIT_DEPS_MAX 8
+/* FHS-style service PATH; sbin included because unit commands often need it. */
+#define NX_DEFAULT_PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 #define NX_UNIT_MAX 32
 
 typedef enum {

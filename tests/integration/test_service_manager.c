@@ -483,11 +483,12 @@ static void nx_test_execution_context_reaches_child(void)
     (void)snprintf(result, sizeof(result), "%s/result", root);
     NX_CHECK(mkdir(cwd, 0700) == 0);
     (void)snprintf(cmd, sizeof(cmd),
-                   "printf '%%s|%%s|%%s' \"$CTX_ENV\" \"$PWD\" \"$(umask)\" > '%s'",
+                   "printf '%%s|%%s|%%s|%%s' \"$CTX_ENV\" \"$PATH\" \"$PWD\" \"$(umask)\" > '%s'",
                    result);
     (void)snprintf(body, sizeof(body),
-                   "[Service]\nType=simple\nExecStart=%s\nEnvironment=CTX_ENV=manager\n"
-                   "WorkingDirectory=%s\nUmask=0027\nTimeoutStopSec=2\n", cmd, cwd);
+                   "[Service]\nType=simple\nExecStart=%s\nEnvironment=CTX_SEED=manager\n"
+                   "Environment=CTX_ENV=$CTX_SEED\nEnvironment=CTX_CWD=%s\n"
+                   "WorkingDirectory=${CTX_CWD}\nUmask=0027\nTimeoutStopSec=2\n", cmd, cwd);
     NX_CHECK(load_one(&mgr, root, "context", body, &diag));
     NX_CHECK_INT(nx_manager_start(&mgr, "context"), NX_OK);
     NX_CHECK(wait_file(result, 2000));
@@ -497,7 +498,7 @@ static void nx_test_execution_context_reaches_child(void)
         size_t n = fread(text, 1, sizeof(text) - 1, fp);
         fclose(fp);
         text[n] = '\0';
-        NX_CHECK(strstr(text, "manager|") == text);
+        NX_CHECK(strstr(text, "manager|" NX_DEFAULT_PATH "|") == text);
         NX_CHECK(strstr(text, cwd) != NULL);
         NX_CHECK(strstr(text, "|0027") != NULL);
     }

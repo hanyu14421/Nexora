@@ -2,6 +2,7 @@
 
 #include "unit-internal.h"
 #include "nexora/config/unit_syntax.h"
+#include "nexora/config/env_expand.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -136,17 +137,37 @@ static nx_error add_environment(nx_unit *unit, const char *value, int line, nx_u
         diag_set(diag, line, "Environment= quoting is not supported; use a literal KEY=VALUE");
         return NX_ERR_PARSE;
     }
-    len = strlen(value);
-    if (len >= NX_UNIT_ENV_ITEM_MAX) {
-        diag_set(diag, line, "Environment= entry is too long");
-        return NX_ERR_PARSE;
+    {
+        char expanded[NX_UNIT_ENV_ITEM_MAX];
+        char item[NX_UNIT_ENV_ITEM_MAX];
+        const char *entries[NX_UNIT_ENV_MAX];
+        size_t key_len = (size_t)(eq - value);
+        size_t value_len;
+        size_t i;
+
+        for (i = 0; i < unit->environment_count; i++) {
+            entries[i] = unit->environment[i];
+        }
+        if (nx_env_expand(eq + 1, expanded, sizeof(expanded), line, entries,
+                          unit->environment_count, diag) != NX_OK) {
+            return NX_ERR_PARSE;
+        }
+        value_len = strlen(expanded);
+        if (key_len + 1u + value_len >= sizeof(item)) {
+            diag_set(diag, line, "Environment= entry is too long after expansion");
+            return NX_ERR_PARSE;
+        }
+        memcpy(item, value, key_len);
+        item[key_len] = '=';
+        memcpy(item + key_len + 1u, expanded, value_len + 1u);
+        len = key_len + 1u + value_len;
+        if (unit->environment_count >= NX_UNIT_ENV_MAX) {
+            diag_set(diag, line, "too many Environment= entries");
+            return NX_ERR_PARSE;
+        }
+        memcpy(unit->environment[unit->environment_count], item, len + 1);
+        unit->environment_count++;
     }
-    if (unit->environment_count >= NX_UNIT_ENV_MAX) {
-        diag_set(diag, line, "too many Environment= entries");
-        return NX_ERR_PARSE;
-    }
-    memcpy(unit->environment[unit->environment_count], value, len + 1);
-    unit->environment_count++;
     return NX_OK;
 }
 
@@ -209,14 +230,28 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
             diag_set(diag, line, "duplicate WorkingDirectory");
             return NX_ERR_PARSE;
         }
-        if (value[0] != '/' || strlen(value) >= NX_UNIT_CWD_MAX ||
-            strchr(value, '\n') != NULL || strchr(value, '\r') != NULL) {
-            diag_set(diag, line, "WorkingDirectory= must be an absolute path shorter than 256 bytes");
-            return NX_ERR_PARSE;
+        {
+            char expanded[NX_UNIT_CWD_MAX];
+            const char *entries[NX_UNIT_ENV_MAX];
+            size_t i;
+            for (i = 0; i < unit->environment_count; i++) {
+                entries[i] = unit->environment[i];
+            }
+            if (nx_env_expand(value, expanded, sizeof(expanded), line, entries,
+                              unit->environment_count, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
+            if (expanded[0] != '/' || strchr(expanded, '\n') != NULL ||
+                strchr(expanded, '\r') != NULL) {
+                diag_set(diag, line,
+                         "WorkingDirectory= must expand to an absolute path shorter than 256 bytes");
+                return NX_ERR_PARSE;
+            }
+            seen->working_directory = true;
+            unit->has_working_directory = true;
+            nx_syntax_copy_value(unit->working_directory, sizeof(unit->working_directory),
+                                 expanded);
         }
-        seen->working_directory = true;
-        unit->has_working_directory = true;
-        nx_syntax_copy_value(unit->working_directory, sizeof(unit->working_directory), value);
         return NX_OK;
     }
     if (strcmp(key, "Umask") == 0) {

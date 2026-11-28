@@ -5,6 +5,8 @@
 
 #include "nexora/config/unit.h"
 
+#include <stdlib.h>
+
 static int parse_text_as(const char *name, const char *text, nx_unit *unit, nx_unit_diag *diag)
 {
     char dir[256];
@@ -87,6 +89,47 @@ static void nx_test_good_unit(void)
     NX_CHECK(unit.has_umask);
     NX_CHECK_INT(unit.umask, 0027u);
     NX_CHECK_STR(nx_restart_policy_name(unit.restart), "on-failure");
+}
+
+static void nx_test_environment_expansion(void)
+{
+    nx_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK_INT(setenv("NX_TEST_ENV_BASE", "/srv", 1), 0);
+    NX_CHECK_INT(setenv("NX_TEST_ENV_EMPTY", "", 1), 0);
+    NX_CHECK(parse_text_as("expand",
+                           "[Service]\nExecStart=/bin/true\n"
+                           "Environment=BASE=${NX_TEST_ENV_BASE}\n"
+                           "Environment=APPDIR=$BASE/app\n"
+                           "Environment=LITERAL=$$HOME\n"
+                           "Environment=OPT=${NX_TEST_ENV_MISSING:-fallback}\n"
+                           "Environment=EMPTY=${NX_TEST_ENV_EMPTY:-fallback}\n"
+                           "Environment=SYSPATH=${PATH}\n"
+                           "WorkingDirectory=${BASE}\n",
+                           &unit, &diag));
+    NX_CHECK_INT(unit.environment_count, 6);
+    NX_CHECK_STR(unit.environment[0], "BASE=/srv");
+    NX_CHECK_STR(unit.environment[1], "APPDIR=/srv/app");
+    NX_CHECK_STR(unit.environment[2], "LITERAL=$HOME");
+    NX_CHECK_STR(unit.environment[3], "OPT=fallback");
+    NX_CHECK_STR(unit.environment[4], "EMPTY=fallback");
+    NX_CHECK_STR(unit.environment[5], "SYSPATH=" NX_DEFAULT_PATH);
+    NX_CHECK(unit.has_working_directory);
+    NX_CHECK_STR(unit.working_directory, "/srv");
+
+    NX_CHECK(!parse_text_as("expand_missing",
+                            "[Service]\nExecStart=/bin/true\nEnvironment=A=$NX_TEST_ENV_MISSING\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "undefined environment variable") != NULL);
+    NX_CHECK(!parse_text_as("expand_bad_form",
+                            "[Service]\nExecStart=/bin/true\nEnvironment=A=${BASE:+x}\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "unsupported ${...}") != NULL);
+    NX_CHECK(!parse_text_as("expand_cwd",
+                            "[Service]\nExecStart=/bin/true\nWorkingDirectory=$NX_TEST_ENV_MISSING\n",
+                            &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "undefined environment variable") != NULL);
 }
 
 static void nx_test_unknown_directive_is_rejected(void)
@@ -310,6 +353,7 @@ int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_good_unit);
+    NX_RUN(nx_test_environment_expansion);
     NX_RUN(nx_test_unknown_directive_is_rejected);
     NX_RUN(nx_test_duplicate_and_missing_keys);
     NX_RUN(nx_test_run_in_cgroup_paths_are_validated);
