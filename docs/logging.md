@@ -67,7 +67,13 @@ Manager 在加载到结构化 sink 后，为每个受管服务建立两组匿名
 nx-log --file /run/nexora/logs/manager.log [--unit web] [--source socket] \
        [--level warn] [--since 2026-11-28T00:00:00] [--until ...] \
        [-n 20] [--follow] [--json]
+
+nx logs [--unit-dir=DIR | --state-dir=DIR] [same options]
 ```
+
+`nx-runtime` 的默认日志是 `<state>/runtime.log`；`nx logs` 在没有 `--file` 时按
+`DIR/.nexora-state/runtime.log`（`--unit-dir`）或 `DIR/runtime.log`（`--state-dir`）解析，
+默认 `./.nexora-state/runtime.log`。显式 `--file` 仍具有最高优先级。
 
 - 过滤维度：Unit、来源组件、最低级别、时间范围；多个条件同时生效。
 - `-n N` 输出最后 N 条匹配记录。

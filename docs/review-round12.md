@@ -212,3 +212,16 @@ Service 的 `Environment=` value 以前是字面文本，`WorkingDirectory=` 也
 - 新增 `test_nx_ctl`：真实启动 `nx-runtime`，用 `nx ctl` 完成 ping/list/start/status/stop，
   并验证未知 Unit 返回 1；`test_nx_cli` 增加 `ctl` 帮助与缺参用例。
 - 全部本地测试与 CI 结果见提交记录；`nx ctl` 不改变既有 Manager 状态机与 IPC 服务端语义。
+
+## 12. 事件流与日志入口联动
+
+在 `nx ctl` 基础上补齐两个自然联动点：
+
+- `nx ctl subscribe [since=N]`：消费 NXIPC/1 的 `EVENT`/`EVENT gap` 流，Ctrl-C/SIGTERM
+  干净退出；`--once` 输出下一条事件后退出。事件仍由 runtime 事件环产生，客户端只读。
+- `nx-runtime` 默认日志改为 `<state>/runtime.log`（`--log=-` 回 stdout，`--log=none` 关闭），
+  `nx logs` 按 `--unit-dir`/`--state-dir` 自动补 `--file`，查询语法仍完全复用 `nx-log`。
+- `nx logs` 是 `nx` 内建包装，不复制过滤/跟随逻辑；显式 `--file` 或 `nx log` 保持原行为。
+
+验证：`test_nx_ctl` 真实 runtime 上增加 `--once subscribe since=0` 和 `nx logs` 默认路径断言；
+`test_nx_cli` 增加 `nx logs`/`nx ctl` 帮助与用法检查。全量测试与 CI 结果见提交记录。

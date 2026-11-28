@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +25,14 @@
 #define NX_CTL_PATH_MAX 4096
 #define NX_CTL_LINE_MAX 1024
 #define NX_CTL_TIMEOUT_MS 2000
+
+static volatile sig_atomic_t g_stop;
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    g_stop = 1;
+}
 
 static void usage(FILE *out, const char *argv0)
 {
@@ -38,6 +47,8 @@ static void usage(FILE *out, const char *argv0)
                   "  stop UNIT            ask the runtime to stop a Unit\n"
                   "  restart UNIT         ask the runtime to restart a Unit\n"
                   "  reload UNIT          ask the runtime to reload a Unit\n"
+                  "  subscribe [since=N]  follow runtime events (Ctrl-C to stop)\n"
+                  "          --once      print one event, then exit\n"
                   "\n"
                   "The default is ./.nexora-state/control.sock. With --unit-dir=DIR it\n"
                   "becomes DIR/.nexora-state/control.sock, matching nx-runtime's state\n"
@@ -95,6 +106,9 @@ static int wait_fd(int fd, short events, int timeout_ms)
         }
         if (rc == 0 || errno != EINTR) {
             return rc == 0 ? 0 : -1;
+        }
+        if (g_stop) {
+            return -1;
         }
     }
 }
@@ -298,6 +312,7 @@ int nx_ctl_cli(int argc, char **argv)
     const char *unit_dir = NULL;
     const char *command = NULL;
     const char *unit = NULL;
+    bool once = false;
     char path[NX_CTL_PATH_MAX];
     char request[NX_CTL_LINE_MAX];
     char line[NX_CTL_LINE_MAX];
@@ -315,6 +330,10 @@ int nx_ctl_cli(int argc, char **argv)
         if (option(argv[i], "--control=", &control) ||
             option(argv[i], "--state-dir=", &state_dir) ||
             option(argv[i], "--unit-dir=", &unit_dir)) {
+            continue;
+        }
+        if (strcmp(argv[i], "--once") == 0) {
+            once = true;
             continue;
         }
         if (argv[i][0] == '-') {
@@ -338,7 +357,7 @@ int nx_ctl_cli(int argc, char **argv)
         return 0;
     }
     if (strcmp(command, "ping") != 0 && strcmp(command, "list") != 0 &&
-        !command_needs_unit(command)) {
+        strcmp(command, "subscribe") != 0 && !command_needs_unit(command)) {
         (void)fprintf(stderr, "nx ctl: unknown command '%s'\n", command);
         usage(stderr, argv[0]);
         return 2;
@@ -348,8 +367,28 @@ int nx_ctl_cli(int argc, char **argv)
             (void)fprintf(stderr, "nx ctl: %s needs a Unit name\n", command);
             return 2;
         }
+    } else if (strcmp(command, "subscribe") == 0) {
+        if (unit != NULL) {
+            const char *p;
+
+            if (strncmp(unit, "since=", 6) != 0) {
+                (void)fprintf(stderr, "nx ctl: subscribe only accepts since=N\n");
+                return 2;
+            }
+            p = unit + 6;
+            for (; *p != '\0'; p++) {
+                if (!isdigit((unsigned char)*p)) {
+                    (void)fprintf(stderr, "nx ctl: since= needs a non-negative integer\n");
+                    return 2;
+                }
+            }
+        }
     } else if (unit != NULL) {
         (void)fprintf(stderr, "nx ctl: %s does not take an argument\n", command);
+        return 2;
+    }
+    if (once && strcmp(command, "subscribe") != 0) {
+        (void)fprintf(stderr, "nx ctl: --once is only valid with subscribe\n");
         return 2;
     }
     if ((control != NULL) + (state_dir != NULL) + (unit_dir != NULL) > 1) {
@@ -373,7 +412,9 @@ int nx_ctl_cli(int argc, char **argv)
         }
         control = path;
     }
-    if (command_needs_unit(command)) {
+    if (strcmp(command, "subscribe") == 0 && unit != NULL) {
+        (void)snprintf(request, sizeof(request), "subscribe %s", unit);
+    } else if (command_needs_unit(command)) {
         (void)snprintf(request, sizeof(request), "%s %s", command, unit);
     } else {
         (void)snprintf(request, sizeof(request), "%s", command);
@@ -416,6 +457,37 @@ int nx_ctl_cli(int argc, char **argv)
             (void)printf("%s\n", line);
             if (is_error(line)) {
                 result = 1;
+            }
+        }
+    }
+    if (strcmp(command, "subscribe") == 0 && result == 0) {
+        struct sigaction sa;
+
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = on_signal;
+        (void)sigaction(SIGINT, &sa, NULL);
+        (void)sigaction(SIGTERM, &sa, NULL);
+        for (;;) {
+            if (!read_line(fd, &reader, line, sizeof(line), err, sizeof(err))) {
+                if (g_stop) {
+                    break;
+                }
+                if (strstr(err, "timeout") != NULL && !once) {
+                    continue;
+                }
+                if (strstr(err, "timeout") != NULL) {
+                    (void)fprintf(stderr, "nx ctl: timed out waiting for an event\n");
+                } else {
+                    (void)fprintf(stderr, "nx ctl: %s: %s\n", control, err);
+                }
+                result = 1;
+                break;
+            }
+            (void)printf("%s\n", line);
+            (void)fflush(stdout);
+            if (once || is_error(line)) {
+                result = is_error(line) ? 1 : 0;
+                break;
             }
         }
     }

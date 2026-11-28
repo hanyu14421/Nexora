@@ -827,7 +827,8 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
 ```
 
 默认 state 目录是 `<unit-dir>/.nexora-state`，控制 socket 是 `<state>/control.sock`；日志默认写
-stdout。`SIGINT`/`SIGTERM` 会调用 `nx_runtime_stop()` 再关闭 listener。
+`<state>/runtime.log`，`--log=-` 写 stdout，`--log=none` 关闭结构化日志。`SIGINT`/`SIGTERM`
+会调用 `nx_runtime_stop()` 再关闭 listener。
 
 ### 11.1 运行时结构
 
@@ -987,6 +988,8 @@ ERR start req=8 unit=web result=io msg="unit 'web' is not running"
 ./build/nx ctl --control=./units/.nexora-state/control.sock status web
 ./build/nx ctl --control=./units/.nexora-state/control.sock start web
 ./build/nx ctl --state-dir=./units/.nexora-state stop web
+./build/nx ctl --state-dir=./units/.nexora-state subscribe since=0
+./build/nx ctl --state-dir=./units/.nexora-state --once subscribe since=0
 ```
 
 默认控制路径是当前目录下的 `./.nexora-state/control.sock`；`--unit-dir=DIR` 使用
@@ -995,8 +998,32 @@ ERR start req=8 unit=web result=io msg="unit 'web' is not running"
 再输出本次请求的原始 `OK`/`ERR` 行；`list` 会持续读到 `END`。`ERR` 与服务端断连均返回 1，
 用法错误返回 2。连接和收发各有 2 秒超时。
 
-已支持：`ping`、`list`、`status`、`start`、`stop`、`restart`、`reload`。
+已支持：`ping`、`list`、`status`、`start`、`stop`、`restart`、`reload`、`subscribe`。
 
-未支持：`subscribe`/事件流、日志查询（继续用 `nx-log`）、启动/停止 runtime 本身、认证代理
-（仍由 runtime 的 `SO_PEERCRED` 与 `0600` socket 负责）。`nx ctl` 不格式化或重写 Unit 状态，
-只透传控制面响应，避免在客户端引入第二套状态解释。
+`subscribe [since=N]` 持续输出 `EVENT ...`（以及 `EVENT gap`），Ctrl-C/SIGTERM 结束并返回 0；
+`--once` 只输出下一条事件后退出，适合脚本。`since=N` 可重放事件环内的记录，`since=0` 从环中
+最旧一条开始。客户端只消费欢迎帧和事件行，不把事件写回 Manager。
+
+未支持：日志查询（用 `nx logs`/`nx-log`）、启动/停止 runtime 本身、认证代理（仍由 runtime 的
+`SO_PEERCRED` 与 `0600` socket 负责）。`nx ctl` 不格式化或重写 Unit 状态，只透传控制面响应，
+避免在客户端引入第二套状态解释。
+
+### 11.7 `nx logs` 与 runtime 默认日志
+
+`nx-runtime` 默认把结构化日志写到 `<state>/runtime.log`，所以 `nx logs` 不需要再手写
+`--file`：
+
+```bash
+./build/nx logs --unit-dir=./units -n 20
+./build/nx logs --state-dir=./units/.nexora-state --follow
+./build/nx logs --unit-dir=./units --json -n 5
+```
+
+- `--unit-dir=DIR` 解析为 `DIR/.nexora-state/runtime.log`；
+- `--state-dir=DIR` 解析为 `DIR/runtime.log`；
+- 两者都不给时读取 `./.nexora-state/runtime.log`；
+- 显式 `-f/--file` 优先，仍走 `nx-log` 的完整过滤、跟随和 JSON 输出；
+- 自定义 `--log=FILE` 的 runtime 需用 `nx log --file FILE`（`nx logs` 不知道自定义路径）。
+
+`nx logs` 只是给 `nx-log` 补默认路径的包装，不复制查询语法；日志查询仍保持只读，不接触
+Manager 或控制面。

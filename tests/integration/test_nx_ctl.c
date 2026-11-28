@@ -50,7 +50,7 @@ static int wait_for_path(const char *path, unsigned tries)
     return 0;
 }
 
-static pid_t start_runtime(const char *root, const char *state, const char *log)
+static pid_t start_runtime(const char *root, const char *state)
 {
     pid_t pid = fork();
 
@@ -60,12 +60,10 @@ static pid_t start_runtime(const char *root, const char *state, const char *log)
     if (pid == 0) {
         char unit_arg[320];
         char state_arg[384];
-        char log_arg[448];
 
         (void)snprintf(unit_arg, sizeof(unit_arg), "--unit-dir=%s", root);
         (void)snprintf(state_arg, sizeof(state_arg), "--state-dir=%s", state);
-        (void)snprintf(log_arg, sizeof(log_arg), "--log=%s", log);
-        execl(NX_RUNTIME, "nx-runtime", unit_arg, state_arg, log_arg, (char *)NULL);
+        execl(NX_RUNTIME, "nx-runtime", unit_arg, state_arg, (char *)NULL);
         _exit(127);
     }
     return pid;
@@ -101,13 +99,37 @@ static int run_ctl(const char *control, const char *extra, char *out, size_t cap
     return WIFEXITED(status) ? WEXITSTATUS(status) : -2;
 }
 
+static int run_nx(const char *args, char *out, size_t cap)
+{
+    char command[1024];
+    char path[256];
+    FILE *f;
+    int status;
+    size_t n = 0;
+
+    (void)snprintf(path, sizeof(path), "/tmp/nx-ctl-out-%ld.txt", (long)getpid());
+    (void)snprintf(command, sizeof(command), "%s %s > %s 2>&1", NX_CLI, args, path);
+    status = system(command);
+    f = fopen(path, "r");
+    if (f != NULL) {
+        n = fread(out, 1, cap - 1u, f);
+        (void)fclose(f);
+    }
+    out[n] = '\0';
+    (void)remove(path);
+    if (status == -1) {
+        return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -2;
+}
+
 static void nx_test_ctl_drives_runtime(void)
 {
     char root[256];
     char state[320];
     char control[384];
-    char log[384];
     char out[2048];
+    char args[768];
     pid_t pid;
 
     if (!nx_tmp_make(root, sizeof(root), "nx-ctl")) {
@@ -116,10 +138,9 @@ static void nx_test_ctl_drives_runtime(void)
     }
     (void)snprintf(state, sizeof(state), "%s/state", root);
     (void)snprintf(control, sizeof(control), "%s/control.sock", state);
-    (void)snprintf(log, sizeof(log), "%s/runtime.log", root);
     NX_CHECK(write_web(root));
     NX_CHECK(mkdir(state, 0700) == 0 || access(state, F_OK) == 0);
-    pid = start_runtime(root, state, log);
+    pid = start_runtime(root, state);
     NX_CHECK(pid > 0);
     if (pid <= 0) {
         return;
@@ -144,6 +165,11 @@ static void nx_test_ctl_drives_runtime(void)
     NX_CHECK(strstr(out, "state=stopped") != NULL);
     NX_CHECK_INT(run_ctl(control, "status ghost", out, sizeof(out)), 1);
     NX_CHECK(strstr(out, "ERR not-found") != NULL);
+    NX_CHECK_INT(run_ctl(control, "--once subscribe since=0", out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "EVENT seq=") != NULL);
+    (void)snprintf(args, sizeof(args), "logs --state-dir=%s -n 20", state);
+    NX_CHECK_INT(run_nx(args, out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "runtime started") != NULL);
 
     (void)kill(pid, SIGTERM);
     {

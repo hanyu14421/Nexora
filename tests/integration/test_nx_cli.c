@@ -45,6 +45,7 @@ static void nx_test_help_is_discoverable(void)
     bool saw_verify = false;
     bool saw_service = false;
     bool saw_ctl = false;
+    bool saw_logs = false;
     bool saw_exit_codes = false;
 
     (void)snprintf(path, sizeof(path), "/tmp/nx-cli-help-%ld.txt", (long)getpid());
@@ -64,6 +65,9 @@ static void nx_test_help_is_discoverable(void)
             if (strstr(line, "ctl") != NULL) {
                 saw_ctl = true;
             }
+            if (strstr(line, "logs") != NULL) {
+                saw_logs = true;
+            }
             if (strstr(line, "exit codes") != NULL) {
                 saw_exit_codes = true;
             }
@@ -73,6 +77,7 @@ static void nx_test_help_is_discoverable(void)
     NX_CHECK(saw_verify);
     NX_CHECK(saw_service);
     NX_CHECK(saw_ctl);
+    NX_CHECK(saw_logs);
     NX_CHECK(saw_exit_codes);
     (void)remove(path);
 
@@ -87,6 +92,8 @@ static void nx_test_help_is_discoverable(void)
     NX_CHECK_INT(run_quiet(command), 0);
     (void)snprintf(command, sizeof(command), "%s ctl start > /dev/null 2>&1", NX_CLI);
     NX_CHECK_INT(run_quiet(command), 2);
+    (void)snprintf(command, sizeof(command), "%s logs --help > /dev/null 2>&1", NX_CLI);
+    NX_CHECK_INT(run_quiet(command), 0);
 }
 
 static void nx_test_verify_exit_codes(void)

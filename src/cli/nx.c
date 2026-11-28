@@ -53,13 +53,15 @@ static void nx_overview(FILE *out)
                   "  help              show this overview\n"
                   "  verify PATH...    read-only Unit configuration check (syntax + semantics)\n"
                   "          --fix      apply safe syntax repairs before checking\n"
-                  "  ctl COMMAND       drive a running nx-runtime (ping/list/status/start/stop/...)\n");
+                  "  ctl COMMAND       drive a running nx-runtime (ping/list/status/start/stop/...)\n"
+                  "  logs [OPTIONS]    nx-log with the runtime's default log file\n");
     for (i = 0; i < sizeof(nx_commands) / sizeof(nx_commands[0]); i++) {
         (void)fprintf(out, "  %-16s  %s\n", nx_commands[i].command,
                       nx_commands[i].summary);
     }
     (void)fprintf(out,
-                  "\nEach command accepts -h/--help. `nx verify` and `nx ctl` are built in;\n"
+                  "\nEach command accepts -h/--help. `nx verify`, `nx ctl` and `nx logs` are\n"
+                  "built in;\n"
                   "the other commands delegate to their module front end, which keeps\n"
                   "its own arguments, output and exit codes. Long running daemons stay\n"
                   "separate binaries because they need their own process identity.\n"
@@ -86,6 +88,114 @@ static bool nx_sibling_path(const char *name, char *out, size_t cap)
     }
     (void)snprintf(out, cap, "%s%s", self, name);
     return true;
+}
+
+static bool nx_join_path(char *out, size_t cap, const char *base, const char *suffix)
+{
+    size_t base_len = strlen(base);
+    size_t suffix_len = strlen(suffix);
+
+    if (base_len + suffix_len >= cap) {
+        return false;
+    }
+    memcpy(out, base, base_len);
+    memcpy(out + base_len, suffix, suffix_len + 1u);
+    return true;
+}
+
+/* `nx logs` is a thin convenience wrapper: nx-log owns the query language,
+ * while this command only supplies the runtime's default log path. Keeping
+ * the parser in one place avoids a second, subtly different query syntax. */
+static int nx_logs_cli(int argc, char **argv)
+{
+    const char *state_dir = NULL;
+    const char *unit_dir = NULL;
+    const char *file = NULL;
+    const char *safe_argv[40];
+    char default_file[2u * NX_PATH_MAX];
+    char path[NX_PATH_MAX];
+    int safe_n = 0;
+    int i;
+
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            (void)fprintf(stdout,
+                          "usage: %s [--unit-dir=DIR | --state-dir=DIR] [nx-log options]\n"
+                          "\n"
+                          "Reads the runtime log through nx-log. Without --file, the path is\n"
+                          "DIR/.nexora-state/runtime.log for --unit-dir, DIR/runtime.log for\n"
+                          "--state-dir, or ./.nexora-state/runtime.log by default.\n"
+                          "Run `nx log --help` for filters, --follow and --json.\n",
+                          argv[0]);
+            return 0;
+        }
+        if (strncmp(argv[i], "--unit-dir=", 11) == 0) {
+            unit_dir = argv[i] + 11;
+            continue;
+        }
+        if (strncmp(argv[i], "--state-dir=", 12) == 0) {
+            state_dir = argv[i] + 12;
+            continue;
+        }
+        if (strcmp(argv[i], "-f") == 0 || strcmp(argv[i], "--file") == 0) {
+            file = (i + 1 < argc) ? argv[i + 1] : "";
+        }
+        if (safe_n >= (int)(sizeof(safe_argv) / sizeof(safe_argv[0]) - 4)) {
+            (void)fprintf(stderr, "nx logs: too many arguments\n");
+            return 2;
+        }
+        safe_argv[safe_n++] = argv[i];
+    }
+    if (state_dir != NULL && unit_dir != NULL) {
+        (void)fprintf(stderr,
+                      "nx logs: use only one of --unit-dir or --state-dir\n");
+        return 2;
+    }
+    safe_argv[safe_n] = NULL;
+    if (file == NULL) {
+        if (state_dir != NULL) {
+            if (!nx_join_path(default_file, sizeof(default_file), state_dir, "/runtime.log")) {
+                (void)fprintf(stderr, "nx logs: state directory path is too long\n");
+                return 2;
+            }
+        } else if (unit_dir != NULL) {
+            if (!nx_join_path(default_file, sizeof(default_file), unit_dir,
+                              "/.nexora-state/runtime.log")) {
+                (void)fprintf(stderr, "nx logs: unit directory path is too long\n");
+                return 2;
+            }
+        } else {
+            (void)snprintf(default_file, sizeof(default_file), "%s",
+                           "./.nexora-state/runtime.log");
+        }
+        /* Prepend the default before the caller's options. */
+        if (safe_n + 2 >= (int)(sizeof(safe_argv) / sizeof(safe_argv[0]))) {
+            (void)fprintf(stderr, "nx logs: too many arguments\n");
+            return 2;
+        }
+        memmove(&safe_argv[2], &safe_argv[0], (size_t)safe_n * sizeof(safe_argv[0]));
+        safe_argv[0] = "--file";
+        safe_argv[1] = default_file;
+        safe_n += 2;
+        safe_argv[safe_n] = NULL;
+    }
+    if (!nx_sibling_path("nx-log", path, sizeof(path)) || access(path, X_OK) != 0) {
+        (void)fprintf(stderr, "nx: logs needs 'nx-log' next to the nx binary\n");
+        return 127;
+    }
+    {
+        char *child_argv[40];
+        int n = 0;
+
+        child_argv[n++] = (char *)"nx-log";
+        for (i = 0; i < safe_n; i++) {
+            child_argv[n++] = (char *)safe_argv[i];
+        }
+        child_argv[n] = NULL;
+        (void)execv(path, child_argv);
+    }
+    (void)fprintf(stderr, "nx: cannot execute '%s'\n", path);
+    return 127;
 }
 
 static int nx_delegate(const nx_subcommand *command, int argc, char **argv)
@@ -135,6 +245,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(argv[1], "ctl") == 0) {
         return nx_ctl_cli(argc - 1, argv + 1);
+    }
+    if (strcmp(argv[1], "logs") == 0) {
+        return nx_logs_cli(argc - 1, argv + 1);
     }
     for (i = 0; i < sizeof(nx_commands) / sizeof(nx_commands[0]); i++) {
         if (strcmp(argv[1], nx_commands[i].command) == 0) {

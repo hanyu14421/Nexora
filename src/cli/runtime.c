@@ -2,10 +2,12 @@
 
 #include "nexora/runtime/runtime.h"
 
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t g_stop = 0;
@@ -24,7 +26,8 @@ static void usage(const char *argv0)
                   "          [--log-level=debug|info|notice|warn|error] [--log-unit=UNIT]\n"
                   "          [--log-module=MODULE]\n"
                   "Runs Service, Socket and Timer units in one loop. The control socket "
-                  "is an Unix stream (NXIPC/1).\n",
+                  "is an Unix stream (NXIPC/1). Logs default to <state>/runtime.log; "
+                  "--log=- writes to stdout and --log=none disables them.\n",
                   argv0, argv0);
 }
 
@@ -59,12 +62,13 @@ int main(int argc, char **argv)
     const char *unit_dir = NULL;
     const char *control = NULL;
     const char *state_dir = NULL;
-    const char *log_path = "-";
+    const char *log_path = NULL;
     const char *log_unit = NULL;
     const char *log_module = NULL;
     nx_log_level log_level = NX_LOG_INFO;
     char default_control[640];
     char default_state[640];
+    char default_log[640];
     int positional = 0;
     int i;
     nx_error err;
@@ -126,6 +130,20 @@ int main(int argc, char **argv)
             return 2;
         }
         state_dir = default_state;
+    }
+    /* The default log lives inside the state directory. Create it before
+     * nx_runtime_load() opens the sink; nx_runtime_start() accepts EEXIST. */
+    if (mkdir(state_dir, 0700) != 0 && errno != EEXIST) {
+        (void)fprintf(stderr, "cannot create state directory '%s': %s\n", state_dir,
+                      strerror(errno));
+        return 1;
+    }
+    if (log_path == NULL) {
+        if (!join_path(default_log, sizeof(default_log), state_dir, "/runtime.log")) {
+            (void)fprintf(stderr, "state directory path is too long\n");
+            return 2;
+        }
+        log_path = default_log;
     }
     if (control == NULL) {
         if (!join_path(default_control, sizeof(default_control), state_dir, "/control.sock")) {
