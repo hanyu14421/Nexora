@@ -57,6 +57,9 @@ typedef struct {
      * dirfd plus the basename, never a re-resolved absolute path. */
     int dir_fd;
     char path[NX_FDHOLDER_PATH_MAX];
+    /* Authoritative basename under dir_fd; never re-derived from path at
+     * cleanup time (bare relative paths have no '/'). */
+    char base[NX_FDHOLDER_PATH_MAX];
     bool unlink_on_close;
     /* dev/ino of the socket node created by the successful bind; cleanup only
      * unlinks the pathname while it still refers to this identity. */

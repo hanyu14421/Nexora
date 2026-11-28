@@ -330,10 +330,13 @@ systemd 与 s6 对“每连接程序”的 fd 约定不同，但两者只是同�
   只在 `src/activation/socket-internal.h` 中声明，不属于公开 activation API，且以 C11
   atomic 存取；生产调用者无法关闭 CLOEXEC/非阻塞不变量。
 - pathname 安全性依赖可信父目录：打开时用 `open(O_NOFOLLOW)` 打开父目录并 `fstat` 验证
-  真实目录、owner 为当前 euid、group/other 不可写；不满足直接 `NX_ERR_PERMISSION`。之后所有
-  身份核对与 unlink 都使用同一 dirfd + basename（`fstatat` / `unlinkat`），不再重新解析绝对路径。
-  Linux 没有“inode 仍匹配才 unlink”的原子操作，真正关闭替换窗口的是这个目录写权限边界；
-  dev/ino 复核是额外的一致性检查。bind 后若目录项已不是 socket，则关闭 listener 并失败。
+  真实目录、owner 为当前 euid、group/other 不可写；不满足直接 `NX_ERR_PERMISSION`。basename
+  单独保存在 Holder 对象中，cleanup 阶段不再从原始路径反推（裸相对路径 `holder.sock` 因此也能
+  正确清理）。所有身份核对与 unlink 都使用同一 dirfd + basename（`fstatat` / `unlinkat`）。
+- Linux 没有 `bindat()` / “inode 仍匹配才 unlink”的原子操作：bind 与 stale 探活通过
+  `/proc/self/fd/<dirfd>/<basename>` 进行，使创建/探测绑定到打开时验证过的目录对象，祖先
+  目录被重命名也不会把 socket 创建到别的目录；unlink 仍依赖目录写权限边界，dev/ino 复核是
+  一致性检查。运行环境需要挂载 `/proc`。bind 后若目录项已不是 socket，关闭 listener 并失败。
 - pathname 所有权按 inode 绑定：`bind()` 成功后立即记录 socket 节点的 `dev/ino`，正常 close
   只在路径仍指向该 inode 时 unlink；启动时清理 stale socket 会在探测“已死”后重新 `lstat`
   核对同一 inode 才 unlink，若 `bind()` 输掉竞争（`EADDRINUSE`）只允许对新的死 socket 再试一次。

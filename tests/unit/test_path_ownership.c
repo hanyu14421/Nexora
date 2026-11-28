@@ -159,6 +159,61 @@ static void nx_test_fdholder_rejects_untrusted_parent(void)
     NX_CHECK(access(path, F_OK) != 0);
 }
 
+
+/* Bare relative names have no '/' to re-derive a basename at cleanup time;
+ * close must still remove exactly the socket it created, and the same name
+ * must be immediately reusable. */
+static void nx_test_fdholder_bare_relative_cleanup(void)
+{
+    char root[256];
+    char old_cwd[512];
+    nx_fdholder holder;
+    nx_fdholder again;
+
+    NX_CHECK(nx_tmp_make(root, sizeof(root), "pathown-relative"));
+    NX_CHECK(getcwd(old_cwd, sizeof(old_cwd)) != NULL);
+    NX_CHECK_INT(chdir(root), 0);
+    NX_CHECK_INT(nx_fdholder_open(&holder, "holder.sock"), NX_OK);
+    NX_CHECK(access("holder.sock", F_OK) == 0);
+    nx_fdholder_close(&holder);
+    NX_CHECK(access("holder.sock", F_OK) != 0);
+    NX_CHECK_INT(nx_fdholder_open(&again, "holder.sock"), NX_OK);
+    nx_fdholder_close(&again);
+    NX_CHECK(access("holder.sock", F_OK) != 0);
+
+    /* "./name" must behave the same as the bare form. */
+    NX_CHECK_INT(nx_fdholder_open(&holder, "./holder.sock"), NX_OK);
+    NX_CHECK(access("./holder.sock", F_OK) == 0);
+    nx_fdholder_close(&holder);
+    NX_CHECK(access("./holder.sock", F_OK) != 0);
+    NX_CHECK_INT(chdir(old_cwd), 0);
+}
+
+/* Renaming an ancestor directory after open must not break cleanup: the
+ * dirfd still names the original directory object, so the socket disappears
+ * with it. */
+static void nx_test_fdholder_cleanup_survives_parent_rename(void)
+{
+    char root[256];
+    char sub[320];
+    char moved[320];
+    char path[400];
+    char moved_path[400];
+    nx_fdholder holder;
+
+    NX_CHECK(nx_tmp_make(root, sizeof(root), "pathown-rename"));
+    (void)snprintf(sub, sizeof(sub), "%s/sub", root);
+    (void)snprintf(moved, sizeof(moved), "%s/moved", root);
+    NX_CHECK_INT(mkdir(sub, 0700), 0);
+    (void)snprintf(path, sizeof(path), "%s/h.sock", sub);
+    (void)snprintf(moved_path, sizeof(moved_path), "%s/h.sock", moved);
+    NX_CHECK_INT(nx_fdholder_open(&holder, path), NX_OK);
+    NX_CHECK_INT(rename(sub, moved), 0);
+    nx_fdholder_close(&holder);
+    NX_CHECK(access(moved_path, F_OK) != 0);
+    NX_CHECK(access(sub, F_OK) != 0);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -167,5 +222,7 @@ int main(void)
     NX_RUN(nx_test_fdholder_close_keeps_replacement);
     NX_RUN(nx_test_fdholder_stale_probe_keeps_replacement);
     NX_RUN(nx_test_fdholder_rejects_untrusted_parent);
+    NX_RUN(nx_test_fdholder_bare_relative_cleanup);
+    NX_RUN(nx_test_fdholder_cleanup_survives_parent_rename);
     NX_TEST_END();
 }

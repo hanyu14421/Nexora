@@ -69,6 +69,16 @@ static int open_trusted_parent(const char *path, char *base, size_t base_cap)
     return fd;
 }
 
+/* Bind/connect through /proc/self/fd/<dirfd>/<base> so the operation is tied
+ * to the directory object opened at validation time. Linux AF_UNIX has no
+ * bindat(); a plain pathname would re-resolve ancestors and could land in a
+ * different directory after a concurrent rename. /proc must be mounted. */
+static int proc_dir_path(int dirfd, const char *base, char *out, size_t cap)
+{
+    (void)snprintf(out, cap, "/proc/self/fd/%d/%s", dirfd, base);
+    return strlen(out) < cap ? 0 : -1;
+}
+
 static int socket_is_live(const char *path)
 {
     struct sockaddr_un addr;
@@ -117,11 +127,10 @@ static bool holder_path_is_owned(const nx_fdholder *holder)
 {
     struct stat st;
 
-    const char *base = strrchr(holder->path, '/');
-    if (!holder->path_identity_valid || holder->dir_fd < 0 || base == NULL) {
+    if (!holder->path_identity_valid || holder->dir_fd < 0 || holder->base[0] == '\0') {
         return false;
     }
-    if (fstatat(holder->dir_fd, base + 1, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+    if (fstatat(holder->dir_fd, holder->base, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
         !S_ISSOCK(st.st_mode)) {
         return false;
     }
@@ -133,6 +142,7 @@ nx_error nx_fdholder_open_rules(nx_fdholder *holder, const char *path, const cha
     struct sockaddr_un addr;
     struct stat st;
     char base[NX_FDHOLDER_PATH_MAX];
+    char sock_path[sizeof(addr.sun_path)];
     int dirfd;
     int fd;
 
@@ -163,9 +173,15 @@ nx_error nx_fdholder_open_rules(nx_fdholder *holder, const char *path, const cha
         owner_error(holder, "cannot create fdholder socket");
         return NX_ERR_IO;
     }
+    if (proc_dir_path(dirfd, base, sock_path, sizeof(sock_path)) != 0) {
+        (void)close(fd);
+        (void)close(dirfd);
+        owner_error(holder, "fdholder path is too long for /proc dirfd lookup");
+        return NX_ERR_INVALID_ARGUMENT;
+    }
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    (void)snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+    (void)snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_path);
     if (fstatat(dirfd, base, &st, AT_SYMLINK_NOFOLLOW) == 0) {
         int live;
         if (!S_ISSOCK(st.st_mode)) {
@@ -174,7 +190,7 @@ nx_error nx_fdholder_open_rules(nx_fdholder *holder, const char *path, const cha
             owner_error(holder, "fdholder path exists and is not a socket");
             return NX_ERR_CONFLICT;
         }
-        live = socket_is_live(path);
+        live = socket_is_live(sock_path);
         if (live != 0) {
             (void)close(fd);
             (void)close(dirfd);
@@ -182,15 +198,15 @@ nx_error nx_fdholder_open_rules(nx_fdholder *holder, const char *path, const cha
                                                 : "cannot probe existing fdholder socket");
             return NX_ERR_CONFLICT;
         }
-        (void)unlink_stale_socket(dirfd, base, path, &st);
+        (void)unlink_stale_socket(dirfd, base, sock_path, &st);
     }
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         /* Lost the race to another creator after the stale probe. Re-probe and
          * retry at most once, only when the winner is a dead socket. */
         struct stat raced;
         if (errno == EADDRINUSE && fstatat(dirfd, base, &raced, AT_SYMLINK_NOFOLLOW) == 0 &&
-            S_ISSOCK(raced.st_mode) && socket_is_live(path) == 0 &&
-            unlink_stale_socket(dirfd, base, path, &raced) == 1 &&
+            S_ISSOCK(raced.st_mode) && socket_is_live(sock_path) == 0 &&
+            unlink_stale_socket(dirfd, base, sock_path, &raced) == 1 &&
             bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
             /* retried successfully */
         } else {
@@ -213,10 +229,11 @@ nx_error nx_fdholder_open_rules(nx_fdholder *holder, const char *path, const cha
     holder->path_ino = st.st_ino;
     holder->dir_fd = dirfd;
     (void)snprintf(holder->path, sizeof(holder->path), "%s", path);
+    (void)snprintf(holder->base, sizeof(holder->base), "%s", base);
     if (listen(fd, 32) != 0) {
         (void)close(fd);
         if (holder_path_is_owned(holder)) {
-            (void)unlinkat(dirfd, base, 0);
+            (void)unlinkat(dirfd, holder->base, 0);
         }
         (void)close(dirfd);
         nx_fdholder_init(holder);
@@ -239,7 +256,6 @@ nx_error nx_fdholder_open(nx_fdholder *holder, const char *path)
 
 void nx_fdholder_close(nx_fdholder *holder)
 {
-    const char *base;
     size_t i;
 
     if (holder == NULL) {
@@ -254,10 +270,9 @@ void nx_fdholder_close(nx_fdholder *holder)
         close(holder->listen_fd);
         /* Only the inode this holder created is removed; a pathname replaced
          * by another process is left alone. */
-        base = strrchr(holder->path, '/');
-        if (holder->unlink_on_close && holder->dir_fd >= 0 && base != NULL &&
+        if (holder->unlink_on_close && holder->dir_fd >= 0 && holder->base[0] != '\0' &&
             holder_path_is_owned(holder)) {
-            (void)unlinkat(holder->dir_fd, base + 1, 0);
+            (void)unlinkat(holder->dir_fd, holder->base, 0);
         }
     }
     if (holder->dir_fd >= 0) {
