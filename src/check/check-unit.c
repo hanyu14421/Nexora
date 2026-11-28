@@ -156,7 +156,10 @@ static void check_service(nx_check_report *report, const char *file, const nx_un
     if (unit->has_exec_reload) {
         check_exec_program(report, file, unit->name, "ExecReload", unit->exec_reload);
     }
-    if (unit->restart == NX_RESTART_NO && unit->restart_sec != 1) {
+    /* Only an explicitly written RestartSec is worth a warning: the parser
+     * default cannot be told apart from `RestartSec=` otherwise, and warning
+     * about a value the file never contained would be noise. */
+    if (unit->has_restart_sec && unit->restart == NX_RESTART_NO) {
         (void)nx_check_add(report, NX_CHECK_WARNING, file, 0, unit->name, "Service",
                            "RestartSec",
                            "RestartSec is set while Restart=no makes it inactive",
