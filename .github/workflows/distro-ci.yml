@@ -104,15 +104,16 @@ jobs:
             -v "$GITHUB_WORKSPACE:/src" -w /src \
             chimeralinux/chimera:latest sh -euxc '
               apk update
-              apk add build-base gmake cmake ninja linux-headers
+              apk add clang gmake cmake ninja linux-headers
               echo "architecture=$(uname -m)"
               test "$(uname -m)" = "$EXPECTED_ARCH"
               ldd --version 2>&1 | grep -i musl
+              clang --version
               gmake --version
               cmake --version
               cmake -S /src -B /tmp/nexora-build -G Ninja \
                 -DCMAKE_BUILD_TYPE=Debug \
-                -DCMAKE_C_COMPILER=gcc \
+                -DCMAKE_C_COMPILER=clang \
                 -DNEXORA_WERROR=ON \
                 -DNEXORA_LTO=OFF \
                 -DNEXORA_BUILD_TESTS=ON
