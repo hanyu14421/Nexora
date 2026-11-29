@@ -28,6 +28,14 @@ static long elapsed_us(const struct timespec *before, const struct timespec *aft
            (after->tv_nsec - before->tv_nsec) / 1000L;
 }
 
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 14
+/* GCC 14's analyzer follows earlier NX_CHECK failure paths and then reports
+ * a non-existent leak at this socket creation. The helper is only test setup;
+ * keep the suppression local instead of weakening product analysis. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
+#pragma GCC diagnostic ignored "-Wanalyzer-fd-phase-mismatch"
+#endif
 static int unix_connect(const char *path, int *out)
 {
     struct sockaddr_un addr;
@@ -46,6 +54,9 @@ static int unix_connect(const char *path, int *out)
     *out = fd;
     return 0;
 }
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 14
+#pragma GCC diagnostic pop
+#endif
 
 static int wait_running(nx_runtime *runtime, const char *name, unsigned timeout_ms,
                         long *max_poll_us)
