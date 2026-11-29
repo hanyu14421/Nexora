@@ -44,6 +44,32 @@ static const char *nx_skip_reason __attribute__((unused)) = "";
         }                                                                               \
     } while (0)
 
+/* Preconditions such as pipe()/fork() that make later descriptors valid.
+ * Unlike NX_CHECK, these stop the process so static analyzers can see that
+ * the failure path never falls through into descriptor use. */
+#define NX_REQUIRE(cond)                                                                \
+    do {                                                                                \
+        nx_test_checks++;                                                               \
+        if (!(cond)) {                                                                  \
+            nx_test_failures++;                                                         \
+            fprintf(stderr, "FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);             \
+            exit(1);                                                                    \
+        }                                                                               \
+    } while (0)
+
+#define NX_REQUIRE_INT(actual, expected)                                                \
+    do {                                                                                \
+        long long nx_a = (long long)(actual);                                           \
+        long long nx_e = (long long)(expected);                                         \
+        nx_test_checks++;                                                               \
+        if (nx_a != nx_e) {                                                             \
+            nx_test_failures++;                                                         \
+            fprintf(stderr, "FAIL %s:%d  %s == %s (%lld != %lld)\n", __FILE__,          \
+                    __LINE__, #actual, #expected, nx_a, nx_e);                          \
+            exit(1);                                                                    \
+        }                                                                               \
+    } while (0)
+
 #define NX_CHECK_STR(actual, expected)                                                  \
     do {                                                                                \
         const char *nx_s = (actual);                                                    \

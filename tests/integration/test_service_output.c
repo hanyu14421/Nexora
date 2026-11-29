@@ -512,8 +512,8 @@ static void nx_test_flush_single_stream_eof_is_bounded(void)
     nx_log_init(&log);
     NX_CHECK_INT(open_sink_for_tmp(&log, root), NX_OK);
     nx_manager_set_log_sink(&mgr, &log);
-    NX_CHECK_INT(pipe(outpipe), 0);
-    NX_CHECK_INT(pipe(errpipe), 0);
+    NX_REQUIRE_INT(pipe(outpipe), 0);
+    NX_REQUIRE_INT(pipe(errpipe), 0);
     (void)fcntl(outpipe[0], F_SETFL, fcntl(outpipe[0], F_GETFL, 0) | O_NONBLOCK);
     (void)fcntl(errpipe[0], F_SETFL, fcntl(errpipe[0], F_GETFL, 0) | O_NONBLOCK);
     nx_output_init(&out);

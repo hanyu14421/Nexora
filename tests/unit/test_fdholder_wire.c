@@ -153,7 +153,7 @@ static void nx_test_frame_roundtrip(void)
     int fds[2] = {-1, -1};
 
     NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     memset(payload, 'x', sizeof(payload));
     NX_CHECK_INT(nx_fdh_frame_send(sv[0], payload, sizeof(payload), &pipefd[0], 1), 0);
     NX_CHECK_INT(nx_fdh_frame_recv(sv[1], got, sizeof(got), &len, fds, &nfds), 0);
@@ -181,7 +181,7 @@ static void nx_test_short_header_closes_fd(void)
 
     for (i = 0; i < 16; i++) fds[i] = -1;
     NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     before = count_fds();
     NX_CHECK_INT(raw_send_header(sv[0], header, 3, pipefd[0], 1, 1), 3);
     close(sv[0]);
@@ -207,7 +207,7 @@ static void nx_test_header_count_mismatch(void)
 
     for (i = 0; i < 16; i++) fds[i] = -1;
     NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     before = count_fds();
     NX_CHECK_INT(raw_send_header(sv[0], header, 6, pipefd[0], 1, 2), 6);
     NX_CHECK_INT(nx_fdh_frame_recv(sv[1], NULL, 0, &got_len, fds, &nfds), -1);
@@ -235,7 +235,7 @@ static void nx_test_no_deadline_blocks(void)
     if (payload == NULL) return;
     memset(payload, 'b', 4096);
     NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     {
         int small = 1024;
         (void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small));
@@ -281,7 +281,7 @@ static void nx_test_short_send_loop(void)
     if (payload == NULL) return;
     memset(payload, 's', 4096);
     NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     {
         int small = 1024;
         (void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small));
@@ -325,7 +325,7 @@ static void nx_test_fd_count_boundaries(void)
         fds[i] = -1;
     }
     NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
         many[i] = pipefd[0];
     }
@@ -365,7 +365,7 @@ static void nx_test_entry_id_boundaries(void)
     char raw[NX_FDHOLDER_ID_MAX];
 
     memset(&holder, 0, sizeof(holder));
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     memset(maxid, 'a', NX_FDHOLDER_ID_MAX - 1);
     maxid[NX_FDHOLDER_ID_MAX - 1] = '\0';
     NX_CHECK_INT(nx_fdh_put_entry(&holder, maxid, pipefd[0], 0, false), 0);
@@ -375,7 +375,7 @@ static void nx_test_entry_id_boundaries(void)
     close(pipefd[1]);
 
     memset(&holder, 0, sizeof(holder));
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     memset(longid, 'b', NX_FDHOLDER_ID_MAX);
     longid[NX_FDHOLDER_ID_MAX] = '\0';
     NX_CHECK_INT(nx_fdh_put_entry(&holder, longid, pipefd[0], 0, false), EINVAL);
@@ -385,7 +385,7 @@ static void nx_test_entry_id_boundaries(void)
     close(pipefd[1]);
 
     memset(&holder, 0, sizeof(holder));
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     memset(raw, 'c', sizeof(raw));
     NX_CHECK_INT(nx_fdh_put_entry_n(&holder, raw, sizeof(raw), pipefd[0], 0,
                                     false), EINVAL);
@@ -397,7 +397,7 @@ static void nx_test_entry_id_boundaries(void)
     /* Embedded NUL with an explicit length must be rejected before lookup or
      * replacement, leaving an existing entry byte-for-byte untouched. */
     memset(&holder, 0, sizeof(holder));
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     NX_CHECK_INT(nx_fdh_put_entry(&holder, "keep", pipefd[0], 123, false), 0);
     {
         const char nulid[4] = {'a', 'b', '\0', 'c'};
@@ -406,7 +406,7 @@ static void nx_test_entry_id_boundaries(void)
         nx_fdholder before = holder;
         size_t i;
 
-        NX_CHECK_INT(pipe(rejectfd), 0);
+        NX_REQUIRE_INT(pipe(rejectfd), 0);
         NX_CHECK_INT(nx_fdh_put_entry_n(&holder, nulid, 4, rejectfd[0], 0, true), EINVAL);
         NX_CHECK(memcmp(&holder, &before, sizeof(holder)) == 0);
         NX_CHECK(holder.entries[0].used);
@@ -512,8 +512,8 @@ static void nx_test_setdump_frame_is_atomic(void)
     int p2[2];
 
     memset(&holder, 0, sizeof(holder));
-    NX_CHECK(pipe(p1) == 0);
-    NX_CHECK(pipe(p2) == 0);
+    NX_REQUIRE(pipe(p1) == 0);
+    NX_REQUIRE(pipe(p2) == 0);
     fds[0] = p1[0];
     fds[1] = p2[0];
 
@@ -554,7 +554,7 @@ static void nx_test_consume_retrieve_failure_keeps_fd(void)
     memset(&holder, 0, sizeof(holder));
     memset(&auth, 0, sizeof(auth));
     auth.permissive = true;
-    NX_CHECK(pipe(data) == 0);
+    NX_REQUIRE(pipe(data) == 0);
     entry_fd = data[0];
     NX_CHECK_INT(nx_fdh_put_entry(&holder, "x", entry_fd, 0, false), 0);
 

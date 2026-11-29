@@ -208,7 +208,7 @@ static void nx_test_stale_listen_pid_is_cleared(void)
     NX_CHECK(read_text(no_fd_result, text, sizeof(text)));
     NX_CHECK_STR(text, "unset|unset|unset");
 
-    NX_CHECK_INT(pipe(pipe_fds), 0);
+    NX_REQUIRE_INT(pipe(pipe_fds), 0);
     memset(&plan, 0, sizeof(plan));
     plan.count = 1;
     plan.listen_count = 1;
