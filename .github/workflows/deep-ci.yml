@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04]
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
         cc: [gcc, clang]
         build_type: [Debug, Release]
     steps:
@@ -47,6 +47,10 @@ jobs:
           echo "commit_sha=$(git rev-parse HEAD)" | tee -a evidence/environment.txt
           uname -a | tee -a evidence/environment.txt
           cat /etc/os-release | tee -a evidence/environment.txt
+          if [[ "${{ matrix.os }}" == *-arm ]]; then
+            test "$(uname -m)" = aarch64
+            echo "architecture_check=PASS (native aarch64)" | tee -a evidence/environment.txt
+          fi
       - name: Install compiler and build tools
         shell: bash
         run: |
@@ -54,6 +58,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build make ${{ matrix.cc }}
           ${{ matrix.cc }} --version | tee -a evidence/environment.txt
+          if [[ "${{ matrix.os }}" == *-arm ]]; then
+            target="$(${{ matrix.cc }} -dumpmachine)"
+            echo "compiler_target=$target" | tee -a evidence/environment.txt
+            [[ "$target" == aarch64* ]]
+          fi
           cmake --version | tee -a evidence/environment.txt
       - name: Configure
         shell: bash
@@ -142,6 +151,54 @@ jobs:
           TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
         run: ctest --test-dir build --output-on-failure --parallel 2
 
+  arm64-sanitizer:
+    name: ARM64 / GCC ASan + UBSan
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - name: Checkout requested ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Verify native ARM64 environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          mkdir -p evidence
+          uname -a | tee evidence/environment.txt
+          gcc -dumpmachine | tee -a evidence/environment.txt
+          gcc -dumpmachine | grep -Eq '^aarch64'
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build gcc
+      - name: Configure ASan + UBSan
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=gcc \
+            -DNEXORA_WERROR=ON \
+            -DNEXORA_LTO=OFF \
+            -DNEXORA_BUILD_TESTS=ON \
+            -DNEXORA_SANITIZE=address,undefined
+      - name: Build
+        run: cmake --build build --parallel "$(nproc)"
+      - name: Run complete test suite under sanitizers
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:strict_string_checks=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: ctest --test-dir build --output-on-failure --parallel 2
+      - name: Upload ARM64 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-arm64-sanitizer
+          path: evidence/
+          if-no-files-found: warn
   static-analysis:
     name: Clang Static Analyzer and clang-tidy
     runs-on: ubuntu-24.04
