@@ -7,6 +7,8 @@
 #include <unistd.h>
 
 /* Exercise the public pathname-based parser using a private temporary file. */
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     char path[] = "/tmp/nexora-unit-fuzz-XXXXXX";
