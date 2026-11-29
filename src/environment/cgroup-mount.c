@@ -118,6 +118,7 @@ nx_error nx_cgroup_parse_mounts(const char *text, nx_cgroup_info *info)
         char *tokens[64];
         size_t count = 0;
         size_t dash = SIZE_MAX;
+        bool token_overflow = false;
         char *p;
 
         while (text[line_end] != '\0' && text[line_end] != '\n') {
@@ -141,15 +142,30 @@ nx_error nx_cgroup_parse_mounts(const char *text, nx_cgroup_info *info)
         pos = line_end + 1u;
 
         p = line;
-        while (*p != '\0' && count < sizeof(tokens) / sizeof(tokens[0])) {
+        while (*p != '\0') {
             while (*p == ' ') {
                 p++;
             }
             if (*p == '\0') {
                 break;
             }
+            if (count >= sizeof(tokens) / sizeof(tokens[0])) {
+                token_overflow = true;
+                break;
+            }
             tokens[count++] = p;
+            /* mountinfo octal escapes (\040) are part of the token, not a
+             * field separator. Skip a backslash and its following octal
+             * digits so an escaped field can never split into two tokens. */
             while (*p != '\0' && *p != ' ') {
+                if (*p == '\\') {
+                    size_t esc = 1;
+                    while (esc < 4 && p[esc] != '\0') {
+                        esc++;
+                    }
+                    p += esc;
+                    continue;
+                }
                 p++;
             }
             if (*p == ' ') {
@@ -157,7 +173,7 @@ nx_error nx_cgroup_parse_mounts(const char *text, nx_cgroup_info *info)
                 p++;
             }
         }
-        if (count < 7) {
+        if (token_overflow || count < 7) {
             info->mountinfo_malformed = true;
             continue;
         }

@@ -330,6 +330,38 @@ static void nx_test_exec_stop_spawn_failure_not_silent(void)
     (void)nx_manager_shutdown(&mgr);
 }
 
+static void nx_test_stop_uninterruptible_converges_to_failed(void)
+{
+    char root[256];
+    char body[512];
+    char reason[160];
+    nx_manager mgr;
+    nx_unit_diag diag;
+    nx_service *svc;
+    bool done = false;
+
+    if (!nx_tmp_make(root, sizeof(root), "stuckstop")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(body, sizeof(body), "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
+                   "TimeoutStopSec=1\n");
+    NX_CHECK(load_one(&mgr, root, "stuck", body, &diag));
+    NX_CHECK_INT(nx_manager_start(&mgr, "stuck"), NX_OK);
+    svc = nx_manager_find(&mgr, "stuck");
+    NX_CHECK(svc != NULL);
+    (void)nx_lifecycle_transition(&svc->life, NX_SERVICE_STOPPING, nx_mgr_now_ms(),
+                                  "test stuck stop");
+    svc->stop_deadline_ms = nx_mgr_now_ms() - 5000u;
+    NX_CHECK_INT(nx_mgr_stop_step(&mgr, svc, &done), NX_ERR_IO);
+    NX_CHECK(done);
+    NX_CHECK_INT(nx_lifecycle_state(&svc->life), NX_SERVICE_FAILED);
+    NX_CHECK(svc->has_proc);
+    NX_CHECK(nx_lifecycle_reason(&svc->life, reason, sizeof(reason)));
+    NX_CHECK(strstr(reason, "unkillable") != NULL);
+    (void)nx_manager_shutdown(&mgr);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -340,5 +372,6 @@ int main(void)
     NX_RUN(nx_test_exec_stop_kill_failure_retries);
     NX_RUN(nx_test_exec_stop_does_not_starve_peer);
     NX_RUN(nx_test_exec_stop_spawn_failure_not_silent);
+    NX_RUN(nx_test_stop_uninterruptible_converges_to_failed);
     NX_TEST_END();
 }

@@ -107,6 +107,9 @@ int nx_fdh_decode_deadline(const char *p, uint64_t *expires_ms)
             return -1;
         }
         delta = deadline - wall;
+        if (delta > NX_FDHOLDER_TTL_MAX_MS) {
+            return -1;
+        }
         {
             uint64_t now = now_ms();
             if (delta > UINT64_MAX - now) {
@@ -477,6 +480,10 @@ static void serve_client_inner(nx_fdholder *holder, int client)
             if (nx_fdh_frame_recv(client, payload, sizeof(payload), &data_len, data_fds,
                                   &data_nfds) != 0) {
                 nx_fdh_close_fds(data_fds, data_nfds);
+                /* The handshake promised more frames; a truncated or broken
+                 * final frame must get an explicit failure reply. A closed
+                 * peer makes the write fail harmlessly. */
+                (void)nx_fdh_reply(client, EIO);
                 nx_fdh_authorize_free(&auth);
                 return;
             }

@@ -65,7 +65,8 @@ mount namespace 隔离无法从容器内部证明，只有根挂载呈现容器�
 ### 2.4 cgroup
 
 - 版本：`/proc/self/mountinfo` 中出现 `cgroup2` / `cgroup` 挂载 → v2 / v1；两者都有 → hybrid。
-- 挂载发现：mountinfo 字段按八进制转义解码，最多各保存 16 个 cgroup2 mountpoint/root 与 v1
+- 挂载发现：mountinfo 字段按八进制转义解码；tokenizer 跳过 `\040` 等转义序列，不会把转义空格拆成新字段，
+  超长记录整行跳过而不是解析前缀；最多各保存 16 个 cgroup2 mountpoint/root 与 v1
   挂载；超容量置 `v2_mount_overflow` / `v1_mount_overflow`，self 条目超容量置
   `v1_self_overflow`，控制器或 self 字段超长置 `controller_field_truncated` /
   `self_field_truncated`。缺失换行、超长行、字段不足或非法转义会标记 `mountinfo_truncated` /

@@ -26,7 +26,10 @@ int nx_fdh_reply(int fd, int error);
 void nx_fdh_close_fds(int fds[], size_t nfds);
 
 /* Absolute tain deadline encoders. expires_ms is monotonic; 0 means never.
- * decode returns 1 for a valid future deadline, 0 for never, -1 for expiry. */
+ * decode returns 1 for a valid future deadline, 0 for never, -1 for expiry.
+ * A wire deadline farther than NX_FDHOLDER_TTL_MAX_MS is rejected so a wall
+ * clock rollback between encode and decode cannot extend a lease arbitrarily. */
+#define NX_FDHOLDER_TTL_MAX_MS (24ULL * 60ULL * 60ULL * 1000ULL)
 int nx_fdh_decode_deadline(const char *p, uint64_t *expires_ms);
 void nx_fdh_encode_deadline(uint64_t expires_ms, char out[12]);
 

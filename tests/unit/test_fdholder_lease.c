@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 /* Consume-with-ACK: the entry is leased, not deleted, until the client
@@ -123,10 +124,29 @@ static void nx_test_consume_lease_expiry_rolls_back(void)
 }
 
 
+static void nx_test_deadline_rejects_unbounded_ttl(void)
+{
+    char deadline[12] = {0};
+    uint64_t expires = 0;
+    uint64_t sec = (uint64_t)time(NULL) + NX_FDHOLDER_TTL_MAX_MS / 1000ULL + 60ULL;
+    size_t i;
+
+    for (i = 0; i < 8; i++) {
+        deadline[i] = (char)(sec >> (56 - 8 * i));
+    }
+    NX_CHECK_INT(nx_fdh_decode_deadline(deadline, &expires), -1);
+    sec = (uint64_t)time(NULL) + 60ULL;
+    for (i = 0; i < 8; i++) {
+        deadline[i] = (char)(sec >> (56 - 8 * i));
+    }
+    NX_CHECK_INT(nx_fdh_decode_deadline(deadline, &expires), 1);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_consume_ack_commits_on_confirmation);
     NX_RUN(nx_test_consume_lease_expiry_rolls_back);
+    NX_RUN(nx_test_deadline_rejects_unbounded_ttl);
     NX_TEST_END();
 }

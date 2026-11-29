@@ -317,8 +317,20 @@ nx_error nx_mgr_stop_step(nx_manager *mgr, nx_service *svc, bool *done)
     }
     if (svc->has_proc) {
         if (now >= svc->stop_deadline_ms + 3000u) {
-            nx_mgr_set_reason(svc, "stop did not quiesce after SIGKILL window");
-            return NX_ERR_IO;
+            /* The group still has a live member after SIGKILL. This is the
+             * uninterruptible (D-state) or otherwise unkillable case: keeping
+             * the service in STOPPING forever hides a terminal stop failure
+             * and blocks every stop job. Converge the lifecycle to FAILED,
+             * retain the process/containment ownership and let the normal
+             * poll reap it if the kernel eventually releases it. */
+            nx_mgr_set_reason(svc, "stop did not quiesce; process unkillable; "
+                                   "retaining supervision");
+            if (nx_mgr_set_state(svc, NX_SERVICE_FAILED,
+                                 "stop failed: process remains unkillable")) {
+                svc->fail_after_stop = true;
+                *done = true;
+                return NX_ERR_IO;
+            }
         }
         return NX_OK;
     }

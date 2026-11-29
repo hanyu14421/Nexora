@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define NX_MI_LINE_MAX 2048
+#define NX_MI_LINE_MAX 4096
 #define NX_MI_TOKENS 16
 
 void nx_mountinfo_info_init(nx_mountinfo_info *info)
@@ -29,6 +29,14 @@ static size_t nx_split_tokens(char *line, char *tokens[], size_t max)
         }
         tokens[count++] = p;
         while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\n') {
+            if (*p == '\\') {
+                size_t esc = 1;
+                while (esc < 4 && p[esc] != '\0') {
+                    esc++;
+                }
+                p += esc;
+                continue;
+            }
             p++;
         }
         if (*p != '\0') {
@@ -117,15 +125,18 @@ nx_error nx_mountinfo_parse(const char *text, nx_mountinfo_info *info)
     while (text[pos] != '\0') {
         char line[NX_MI_LINE_MAX];
         size_t line_len = 0;
+        bool truncated = false;
 
         while (text[pos] != '\0' && text[pos] != '\n') {
             if (line_len + 1u < sizeof(line)) {
                 line[line_len++] = text[pos];
+            } else {
+                truncated = true;
             }
             pos++;
         }
         line[line_len] = '\0';
-        if (line_len > 0) {
+        if (line_len > 0 && !truncated) {
             nx_handle_line(line, info);
         }
         if (text[pos] == '\n') {

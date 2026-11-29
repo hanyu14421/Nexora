@@ -186,15 +186,18 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
 - 两者也共用同一个停止执行器 `nx_mgr_stop_process()`：SIGTERM、按 `TimeoutStopSec` 等待、
   组长退出后继续监督进程组、超时 SIGKILL 进程组的规则完全一致。长驻服务额外执行 `ExecStop=`。
 - 停止结果明确区分 `NO_PROCESS`、`EXITED`、`STILL_ALIVE`。只有 `NO_PROCESS` / `EXITED` 才能
-  迁移到 `STOPPED`；SIGKILL 后仍未确认退出时保持 `STOPPING`，保留 `has_proc`、PID/PGID 和
-  Instance 的连接 fd/槽位，并向调用方返回 `NX_ERR_IO`。下一次停止请求会重试，确认退出后才清理。
+  迁移到 `STOPPED`；SIGKILL 后仍未确认退出时，超过 `TimeoutStopSec + 3s` 会把生命周期收敛为
+  `FAILED`（原因 `stop did not quiesce; process unkillable`），保留 `has_proc`、PID/PGID 和
+  Instance 的连接 fd/槽位，并向调用方返回 `NX_ERR_IO`。进程若随后被内核释放，仍由正常 poll 回收，
+  不再永久卡在 `STOPPING`。
 - **异步 poll 使用同一确认规则**：`nx_manager_poll()` 发现组长退出后，若进程组仍存活，只发送一次
   SIGKILL，把长驻服务标为 `FAILED`（原因 `leader exited, group still alive`），保留 PID/PGID 和
   `has_proc`；Handler 保持槽位与连接 fd。后续 poll 在进程组真正消失后才结算退出码、执行重启策略或
   关闭 Instance。异步路径和同步 stop 都不把“已发 SIGKILL”当作退出证明；确认退出前
   `nx_manager_start()` 也拒绝为同一 Unit 创建新进程，避免旧组被覆盖后失去监督。
 - SIGKILL 只有在 `nx_proc_signal()` 成功后才会标记为已发送；权限或其它投递失败会保留
-  `has_proc`、PID/PGID 与槽位，记录 `SIGKILL failed`，由后续 poll 再次尝试。
+  `has_proc`、PID/PGID 与槽位，记录 `SIGKILL failed`，按每次 stop 最多 3 次重试；耗尽后停止
+  重复投递并记录 `retry budget exhausted`，由 shutdown/状态查询暴露卡住的组。
 - 子进程继承管理器的 stdout/stderr；P0 不做日志收集或重定向（P1）。
 
 ## 5. 依赖与并行启动
@@ -274,7 +277,8 @@ nx_manager_shutdown(&mgr);
 `nx_manager_start` 只在目标最终处于 `running` 时返回 `NX_OK`；循环依赖返回 `NX_ERR_CYCLE`，冲突返回 `NX_ERR_CONFLICT`，缺失强依赖返回 `NX_ERR_NOT_FOUND`，启动失败返回 `NX_ERR_IO`（超时原因保留在 `last_error` / 服务 `reason` 中）。诊断文本在 `nx_manager_error_message()`。
 
 `nx_manager_stop` / `nx_manager_shutdown` 只有在进程（及进程组）确认退出后才报告成功。若
-`TimeoutStopSec` 到期、SIGKILL 后仍无法确认退出，返回 `NX_ERR_IO`，服务保持 `STOPPING`，
+`TimeoutStopSec` 到期、SIGKILL 后仍无法确认退出，返回 `NX_ERR_IO`；超过额外 3 秒宽限后服务收敛为
+`FAILED` 并保留进程/containment，而不是永久保持 `STOPPING`，
 handler 保持 active 槽位和连接 fd，不做“伪停止”。
 
 CLI（前台监督，收到 SIGINT/SIGTERM 后停止全部服务）：
@@ -371,7 +375,9 @@ systemd 与 s6 对“每连接程序”的 fd 约定不同，但两者只是同�
 
 - Unix socket 上使用 s6 的 `unixmessage` 帧：6 字节头（4 字节 payload 长度、2 字节 fd 数，
   big endian）+ payload；fd 通过 `SCM_RIGHTS` 传递。
-- 命令字节与 payload 布局与 `s6-fdholderd` 对齐：`S` + 12 字节 tain deadline + idlen + id + NUL
+- 命令字节与 payload 布局与 `s6-fdholderd` 对齐：`S` + 12 字节 tain deadline + idlen + id + NUL；
+  deadline 解码会拒绝超过 24h 的未来 TTL，避免 wall clock 回拨把 lease 无限延长；
+  `SETDUMP` 握手后若后续帧截断/损坏，会补一个 `EIO` 回复而不是静默断开
   （store）、`R` + delete 标志 + idlen + id + NUL（retrieve）、`D` + idlen + id + NUL（delete）、
   `L`（list）、`?`（getdump）、`!` + 4 字节总数（setdump 开始）、`.` + 多条目（setdump data）。
 - `S` 在单帧内可携带多个 fd 和对应条目（最多 16），这是本实现的扩展；原生 `s6-fdholderd`

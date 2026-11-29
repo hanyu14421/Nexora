@@ -93,6 +93,18 @@ static void nx_test_malformed(void)
     NX_CHECK(info.root_overlay);
 }
 
+static void nx_test_escaped_space_mountpoint(void)
+{
+    nx_mountinfo_info info;
+    const char *text =
+        "700 254 0:60 / /var/lib/docker\040overlay rw,relatime - ext4 /dev/vdb rw\n";
+
+    nx_mountinfo_info_init(&info);
+    NX_CHECK_INT(nx_mountinfo_parse(text, &info), NX_OK);
+    NX_CHECK_INT(info.entry_count, 1);
+    NX_CHECK(info.container_storage_paths);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -103,5 +115,6 @@ int main(void)
     NX_RUN(nx_test_cgroup_mounts);
     NX_RUN(nx_test_storage_path_mount);
     NX_RUN(nx_test_malformed);
+    NX_RUN(nx_test_escaped_space_mountpoint);
     NX_TEST_END();
 }
