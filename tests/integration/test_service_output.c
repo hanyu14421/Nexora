@@ -15,6 +15,7 @@
 #include "nexora/log/log.h"
 #include "nexora/runtime/runtime.h"
 #include "nexora/service/manager.h"
+#include "../../src/service/manager_internal.h"
 
 static bool file_contains(const char *path, const char *needle)
 {
@@ -409,6 +410,128 @@ static void nx_test_instance_external_writer_closes_across_polls(void)
     close(peer);
 }
 
+/* Real setsid descendant: without containment it escapes the process group
+ * and keeps the pipe write end; with cooperative cgroup containment it stays
+ * in the cgroup and is killed before it can write. Both paths must keep the
+ * runtime poll bounded and close the instance without a lost-tail ambiguity. */
+static void nx_test_instance_setsid_descendant_bounded(void)
+{
+    char root[256];
+    char logs[300];
+    char log_path[320];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    nx_log_sink log;
+    nx_instance *inst;
+    int peer = -1;
+    long max_poll_us = 0;
+    bool contained;
+
+    if (!nx_tmp_make(root, sizeof(root), "output-setsid")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(logs, sizeof(logs), "%s/logs", root);
+    NX_CHECK_INT(mkdir(logs, 0755), 0);
+    (void)snprintf(log_path, sizeof(log_path), "%s/manager.log", root);
+    NX_CHECK(nx_tmp_write(root, "handler@.service",
+                          "[Service]\nType=simple\n"
+                          "ExecStart=/bin/sh -c 'setsid sh -c \"sleep 1; echo setsid-tail\" & "
+                          "echo leader-done'\n"
+                          "TimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    nx_log_init(&log);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(open_sink_for_tmp(&log, root), NX_OK);
+    nx_manager_set_log_sink(&mgr, &log);
+    NX_CHECK_INT(start_handler_packet(&mgr, logs, &peer), NX_OK);
+    NX_CHECK(wait_log(&mgr, log_path, "\"msg\":\"leader-done\""));
+    inst = &mgr.instances[0];
+    contained = inst->proc.containment != NULL;
+
+    {
+        size_t i;
+        for (i = 0; i < 400 && nx_manager_instance_count(&mgr) > 0; i++) {
+            struct timespec before;
+            struct timespec after;
+            long us;
+            struct timespec ts = {0, 10 * 1000 * 1000};
+            (void)clock_gettime(CLOCK_MONOTONIC, &before);
+            (void)nx_manager_poll(&mgr, 0);
+            (void)clock_gettime(CLOCK_MONOTONIC, &after);
+            us = (after.tv_sec - before.tv_sec) * 1000000L +
+                 (after.tv_nsec - before.tv_nsec) / 1000L;
+            if (us > max_poll_us) {
+                max_poll_us = us;
+            }
+            (void)nanosleep(&ts, NULL);
+        }
+    }
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 0);
+    NX_CHECK(max_poll_us < 600000L);
+    if (contained) {
+        NX_CHECK(!file_contains(log_path, "\"msg\":\"setsid-tail\""));
+    } else {
+        NX_CHECK(file_contains(log_path, "\"msg\":\"setsid-tail\""));
+        NX_CHECK(!file_contains(log_path, "service-output-abandoned"));
+    }
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    nx_manager_close_outputs(&mgr);
+    nx_log_close(&log);
+    close(peer);
+}
+
+/* One stream reaches EOF while the other still has a silent live writer.
+ * The bounded close path must observe EOF on the first stream without
+ * treating it as progress for the EAGAIN stream, or it spins until the
+ * process exits. */
+static void nx_test_flush_single_stream_eof_is_bounded(void)
+{
+    char root[256];
+    char log_path[320];
+    nx_manager mgr;
+    nx_log_sink log;
+    nx_service_output out;
+    int outpipe[2] = {-1, -1};
+    int errpipe[2] = {-1, -1};
+    struct timespec before;
+    struct timespec after;
+
+    if (!nx_tmp_make(root, sizeof(root), "output-eof-flush")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(log_path, sizeof(log_path), "%s/manager.log", root);
+    nx_manager_init(&mgr);
+    nx_log_init(&log);
+    NX_CHECK_INT(open_sink_for_tmp(&log, root), NX_OK);
+    nx_manager_set_log_sink(&mgr, &log);
+    NX_CHECK_INT(pipe(outpipe), 0);
+    NX_CHECK_INT(pipe(errpipe), 0);
+    (void)fcntl(outpipe[0], F_SETFL, fcntl(outpipe[0], F_GETFL, 0) | O_NONBLOCK);
+    (void)fcntl(errpipe[0], F_SETFL, fcntl(errpipe[0], F_GETFL, 0) | O_NONBLOCK);
+    nx_output_init(&out);
+    out.fd[0] = outpipe[0];
+    out.fd[1] = errpipe[0];
+    out.pid = 12345;
+    (void)close(outpipe[1]); /* stdout reaches EOF immediately. */
+    outpipe[1] = -1;
+    nx_output_set_flush_grace_ms(50);
+
+    (void)clock_gettime(CLOCK_MONOTONIC, &before);
+    (void)nx_output_flush(&mgr, &out, "service", "eof-stream", 1024u * 1024u);
+    (void)clock_gettime(CLOCK_MONOTONIC, &after);
+    NX_CHECK((after.tv_sec - before.tv_sec) * 1000000L +
+             (after.tv_nsec - before.tv_nsec) / 1000L < 500000L);
+    NX_CHECK(file_contains(log_path, "service-output-abandoned"));
+
+    nx_output_set_flush_grace_ms(2000);
+    (void)close(errpipe[1]);
+    errpipe[1] = -1;
+    nx_output_close(&out);
+    nx_log_close(&log);
+}
+
 /* Runtime load is what attaches the sink in production; verify that wiring
  * rather than only calling the manager setter directly. */
 static void nx_test_runtime_wires_service_sink(void)
@@ -446,6 +569,8 @@ int main(void)
     NX_RUN(nx_test_instance_output_to_sink_and_raw_file);
     NX_RUN(nx_test_instance_exit_drains_queued_tail);
     NX_RUN(nx_test_instance_external_writer_closes_across_polls);
+    NX_RUN(nx_test_instance_setsid_descendant_bounded);
+    NX_RUN(nx_test_flush_single_stream_eof_is_bounded);
     NX_RUN(nx_test_runtime_wires_service_sink);
     NX_TEST_END();
 }

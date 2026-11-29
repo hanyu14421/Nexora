@@ -50,6 +50,11 @@ typedef struct {
     unsigned socket_activations;
     unsigned timer_fires;
     unsigned duplicate_suppressed;
+    /* Listener must stay paused while the unit accepted for this activation
+     * is still starting; otherwise another connection would be accepted and
+     * dropped as a duplicate before the service can consume it. */
+    bool activation_rearm_pending;
+    char activation_rearm_service[NX_UNIT_NAME_MAX];
 } nx_runtime;
 
 void nx_runtime_init(nx_runtime *runtime);

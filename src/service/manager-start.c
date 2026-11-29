@@ -20,7 +20,7 @@ static void start_failed_target(nx_manager *mgr, const char *name)
 }
 
 static nx_error start_async_internal(nx_manager *mgr, const char *name,
-                                     nx_activation_reason source)
+                                     nx_activation_reason source, bool runtime_context)
 {
     nx_start_plan plan;
     nx_unit_diag diag;
@@ -73,7 +73,7 @@ static nx_error start_async_internal(nx_manager *mgr, const char *name,
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, nx_unit_diag_message(&diag));
         return err;
     }
-    if (mgr->in_poll && nx_mgr_stop_conflicts_async(mgr, &plan)) {
+    if (runtime_context && nx_mgr_stop_conflicts_async(mgr, &plan)) {
         if (requested != NULL) {
             requested->conflict_start_pending = true;
             requested->explicit_active = true;
@@ -156,7 +156,13 @@ unsigned nx_mgr_pending_starts_step(nx_manager *mgr)
 nx_error nx_manager_start_async(nx_manager *mgr, const char *name,
                                 nx_activation_reason source)
 {
-    return start_async_internal(mgr, name, source);
+    return start_async_internal(mgr, name, source, mgr->in_poll);
+}
+
+nx_error nx_manager_start_runtime_async(nx_manager *mgr, const char *name,
+                                        nx_activation_reason source)
+{
+    return start_async_internal(mgr, name, source, true);
 }
 
 nx_error nx_manager_start_from(nx_manager *mgr, const char *name,
@@ -165,7 +171,7 @@ nx_error nx_manager_start_from(nx_manager *mgr, const char *name,
     nx_error err;
     nx_service_state state;
 
-    err = start_async_internal(mgr, name, source);
+    err = start_async_internal(mgr, name, source, false);
     if (err != NX_OK || mgr->in_poll) {
         return err;
     }

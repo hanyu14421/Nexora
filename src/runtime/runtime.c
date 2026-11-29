@@ -345,6 +345,18 @@ static void dispatch_activation(nx_runtime *runtime)
     bool ready = false;
     nx_error err;
 
+    if (runtime->activation_rearm_pending) {
+        nx_service_state state = nx_manager_state(&runtime->manager,
+                                                  runtime->activation_rearm_service);
+        if (state == NX_SERVICE_STARTING ||
+            (state == NX_SERVICE_STOPPED &&
+             nx_manager_service_busy(&runtime->manager, runtime->activation_rearm_service))) {
+            return;
+        }
+        nx_activation_rearm(&runtime->activation, runtime->activation_rearm_service);
+        runtime->activation_rearm_pending = false;
+        runtime->activation_rearm_service[0] = '\0';
+    }
     nx_manager_set_request_id(&runtime->manager, 0);
     err = nx_activation_wait(&runtime->activation, 0, &request, &ready);
     if (err != NX_OK) {
@@ -369,11 +381,18 @@ static void dispatch_activation(nx_runtime *runtime)
             return;
         }
         runtime->socket_activations++;
-        err = nx_manager_start_activation(&runtime->manager, &request);
+        err = nx_manager_start_activation_async(&runtime->manager, &request);
         runtime_emit(runtime, NX_EVENT_ACTIVATION, "socket", service, err,
                      err == NX_OK ? "socket activation accepted"
                                   : nx_manager_error_message(&runtime->manager));
-        nx_activation_rearm(&runtime->activation, service);
+        if (err == NX_OK &&
+            nx_manager_state(&runtime->manager, service) != NX_SERVICE_RUNNING) {
+            runtime->activation_rearm_pending = true;
+            (void)snprintf(runtime->activation_rearm_service,
+                           sizeof(runtime->activation_rearm_service), "%s", service);
+        } else {
+            nx_activation_rearm(&runtime->activation, service);
+        }
     }
 }
 
@@ -383,7 +402,7 @@ static void dispatch_timer(nx_runtime *runtime)
     nx_error err;
 
     nx_manager_set_request_id(&runtime->manager, 0);
-    err = nx_timers_poll(&runtime->timers, &runtime->manager, 0, &event);
+    err = nx_timers_poll_async(&runtime->timers, &runtime->manager, 0, &event);
     if (err != NX_OK) {
         runtime_emit(runtime, NX_EVENT_TIMER, "timer", NULL, err,
                      nx_timers_error(&runtime->timers));

@@ -433,7 +433,8 @@ int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer
 /* Commit pending persistent triggers: re-submit the start and only then write
  * the stamp. Retries are throttled to NX_TIMER_COMMIT_RETRY_US so a service
  * that keeps failing cannot spin the poll loop. */
-static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now)
+static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now,
+                         bool async_start)
 {
     size_t i;
 
@@ -445,7 +446,11 @@ static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now)
             continue;
         }
         {
-            nx_error err = nx_manager_start_from(mgr, unit->service, NX_ACTIVATION_TIMER);
+            nx_error err = async_start
+                               ? nx_manager_start_runtime_async(
+                                     mgr, unit->service, NX_ACTIVATION_TIMER)
+                               : nx_manager_start_from(
+                                     mgr, unit->service, NX_ACTIVATION_TIMER);
             if (err == NX_OK && nx_timer_stamp_write(timers, unit, rt->commit_wall)) {
                 rt->commit_pending = false;
                 rt->persistence_degraded = false;
@@ -502,8 +507,8 @@ unsigned nx_timers_next_delay_ms(const nx_timers *timers, unsigned cap_ms)
     return (unsigned)delay;
 }
 
-nx_error nx_timers_poll(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
-                        nx_timer_event *event)
+static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
+                                 nx_timer_event *event, bool async_start)
 {
     uint64_t started_at;
     uint64_t deadline;
@@ -532,7 +537,7 @@ nx_error nx_timers_poll(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
         uint64_t due = 0;
         unsigned wait_ms;
         unsigned remaining_ms;
-        retry_commit(timers, mgr, now);
+        retry_commit(timers, mgr, now, async_start);
         for (i = 0; i < timers->unit_count; i++) {
             nx_timer_unit *unit = &timers->units[i];
             nx_timer_runtime *rt = &timers->runtimes[i];
@@ -547,7 +552,11 @@ nx_error nx_timers_poll(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
             (void)snprintf(event->service, sizeof(event->service), "%s", unit->service);
             consume_trigger(timers, unit, rt, trigger, now, wall_now);
             event->due = true;
-            start_err = nx_manager_start_from(mgr, unit->service, NX_ACTIVATION_TIMER);
+            start_err = async_start
+                            ? nx_manager_start_runtime_async(
+                                  mgr, unit->service, NX_ACTIVATION_TIMER)
+                            : nx_manager_start_from(
+                                  mgr, unit->service, NX_ACTIVATION_TIMER);
             event->error = start_err;
             rt->last_state = nx_manager_state(mgr, unit->service);
             rt->have_service_state = true;
@@ -583,3 +592,9 @@ nx_error nx_timers_poll(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
         (void)poll(NULL, 0, (int)wait_ms);
     }
 }
+
+nx_error nx_timers_poll(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
+                        nx_timer_event *event)
+{ return timers_poll_impl(timers, mgr, timeout_ms, event, false); }
+nx_error nx_timers_poll_async(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms, nx_timer_event *event)
+{ return timers_poll_impl(timers, mgr, timeout_ms, event, true); }

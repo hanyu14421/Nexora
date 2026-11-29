@@ -75,6 +75,7 @@ unsigned nx_output_drain(nx_manager *mgr, nx_service_output *out,
 unsigned nx_output_flush(nx_manager *mgr, nx_service_output *out,
                          const char *module, const char *unit, size_t max_bytes);
 void nx_mgr_drain_outputs(nx_manager *mgr);
+void nx_output_set_flush_grace_ms(unsigned ms);
 void nx_output_abandon(nx_manager *mgr, nx_service_output *out,
                        const char *module, const char *unit, const char *message);
 void nx_mgr_close_outputs(nx_manager *mgr);

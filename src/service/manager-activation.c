@@ -5,7 +5,8 @@
 #include <stdio.h>
 #include <unistd.h>
 
-static nx_error start_service_packet(nx_manager *mgr, const nx_activation_packet *packet)
+static nx_error start_service_packet(nx_manager *mgr, const nx_activation_packet *packet,
+                                     bool async_start)
 {
     nx_service *svc;
     size_t i;
@@ -40,10 +41,15 @@ static nx_error start_service_packet(nx_manager *mgr, const nx_activation_packet
     }
     svc->activation = *packet; /* ownership moves to the service */
     svc->activation.kind = NX_ACTIVATION_SERVICE;
-    err = nx_manager_start_from(mgr, packet->service, NX_ACTIVATION_SOCKET);
-    /* start_one() consumed the packet on a successful spawn; anything left
-     * here means startup failed before the spawn. */
-    nx_mgr_clear_activation(svc);
+    err = async_start
+              ? nx_manager_start_runtime_async(mgr, packet->service, NX_ACTIVATION_SOCKET)
+              : nx_manager_start_from(mgr, packet->service, NX_ACTIVATION_SOCKET);
+    if (!async_start || err != NX_OK) {
+        /* Synchronous start_one() consumed the packet on a successful spawn.
+         * An async job owns it until spawn; an early enqueue failure leaves it
+         * here and must close it. */
+        nx_mgr_clear_activation(svc);
+    }
     return err;
 }
 
@@ -53,8 +59,26 @@ nx_error nx_manager_start_activation(nx_manager *mgr, const nx_activation_packet
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (packet->kind == NX_ACTIVATION_SERVICE) {
-        return start_service_packet(mgr, packet);
+        return start_service_packet(mgr, packet, false);
     }
+    if (packet->kind == NX_ACTIVATION_CONNECTION) {
+        return nx_mgr_start_connection_packet(mgr, packet);
+    }
+    nx_activation_packet_close((nx_activation_packet *)packet);
+    return NX_ERR_INVALID_ARGUMENT;
+}
+
+nx_error nx_manager_start_activation_async(nx_manager *mgr,
+                                           const nx_activation_packet *packet)
+{
+    if (mgr == NULL || packet == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (packet->kind == NX_ACTIVATION_SERVICE) {
+        return start_service_packet(mgr, packet, true);
+    }
+    /* Connection handlers spawn synchronously inside the manager;
+     * nx_mgr_start_connection_packet() is already bounded by the spawn path. */
     if (packet->kind == NX_ACTIVATION_CONNECTION) {
         return nx_mgr_start_connection_packet(mgr, packet);
     }

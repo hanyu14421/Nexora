@@ -17,6 +17,13 @@
 #define NX_OUTPUT_POLL_BUDGET (64u * 1024u)
 #define NX_OUTPUT_FLUSH_GRACE_MS 2000u
 
+static unsigned output_flush_grace_ms = NX_OUTPUT_FLUSH_GRACE_MS;
+
+void nx_output_set_flush_grace_ms(unsigned ms)
+{
+    output_flush_grace_ms = ms == 0 ? NX_OUTPUT_FLUSH_GRACE_MS : ms;
+}
+
 void nx_output_init(nx_service_output *out)
 {
     if (out == NULL) {
@@ -287,7 +294,7 @@ unsigned nx_output_flush(nx_manager *mgr, nx_service_output *out,
     if (mgr == NULL || out == NULL) {
         return 0;
     }
-    deadline = nx_mgr_now_ms() + NX_OUTPUT_FLUSH_GRACE_MS;
+    deadline = nx_mgr_now_ms() + output_flush_grace_ms;
     while (total < max_bytes && (out->fd[0] >= 0 || out->fd[1] >= 0)) {
         size_t got = 0;
         uint64_t now;
@@ -297,8 +304,11 @@ unsigned nx_output_flush(nx_manager *mgr, nx_service_output *out,
 
         records += output_drain_impl(mgr, out, module, unit, NX_OUTPUT_POLL_BUDGET, &got);
         total += got;
-        if (got > 0 || out->fd[0] < 0 || out->fd[1] < 0) {
+        if (got > 0) {
             continue;
+        }
+        if (out->fd[0] < 0 && out->fd[1] < 0) {
+            break;
         }
         /* EAGAIN is not EOF: a descendant that escaped the original process
          * group can still own the write end. Keep the read end briefly and

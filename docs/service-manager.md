@@ -943,6 +943,11 @@ socket/timer/IPC 循环。
 冲突停止先异步入队，目标标记为 `conflict_start_pending`，由后续正常 poll 在冲突释放后继续
 启动。外部同步 API 仍保留“等待到终态”的语义。
 
+Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有权先移交给目标 Service，
+`nx_runtime_poll()` 立即返回，由正常 Manager poll 推进 start job。Socket 监听在目标进入
+`running`（或启动失败结算）前保持暂停，避免慢启动期间把新连接当成重复激活关闭；Timer 的
+持久化游标在“启动请求已被接受”后提交，不再等待进程真正 ready。
+
 `list` 返回 `OK list ...`、若干 `SVC`/`SOCKET`/`TIMER` 行和 `END`。`subscribe` 后服务端按
 `EVENT seq=... type=... unit=... old=... new=... phase=... result=... pid=... req=... msg="..."`
 推送；`since=` 可重放环内记录，环外记录以 `EVENT gap` 声明，不伪造完整历史。
