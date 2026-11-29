@@ -22,7 +22,7 @@
 | Service Manager | Dinit 式当前/目标状态、事件驱动 job 队列、原生 process/scripted/internal/group、进程监督、依赖关系与并行启动 |
 | Unit 配置 | systemd Unit 风格配置子集；不支持的指令应明确报错 |
 | 配置检查 | `nx verify` 检查语法与语义（依赖目标、顺序环、Socket/Timer 引用）、批量汇总、稳定退出码；`--fix` 可安全修正大小写/拼写/分隔符等词法问题；详情见 [配置检查](docs/verify.md) |
-| 控制面 | `nx ctl` 通过 NXIPC/1 驱动运行中的 `nx-runtime`：`ping`/`list`/`status`/`start`/`stop`/`restart`/`reload`/`subscribe`；详情见 [Service Manager](docs/service-manager.md) 第 11.6 节 |
+| 控制面 | `nx ctl` 通过 NXIPC/1 驱动运行中的 `nx-runtime`：`ping`/`list`/`status`/`start`/`stop`/`restart`/`reload`/`shutdown`/`subscribe`；详情见 [Service Manager](docs/service-manager.md) 第 11.6 节 |
 | Socket Activation | TCP/UDP、Unix socket、多个 socket 关联服务、连接 handler 和 fd handoff 子集 |
 | 日志 | JSON Lines 结构化日志、大小轮转与保留、`nx logs` 过滤查询与 follow，默认读取 runtime 的 `<state>/runtime.log`；详情见 [日志子系统](docs/logging.md) |
 | Timer | 相对时间、OnCalendar、随机延迟、持久化触发与时钟变化处理子集 |
@@ -175,6 +175,7 @@ bash tools/check-core-boundary.sh
 ./build/nx-init --unit-dir=units --state-dir=units/.nexora-state --shutdown=poweroff
 ./build/nx ctl --control=units/.nexora-state/control.sock list
 ./build/nx ctl --control=units/.nexora-state/control.sock start web
+./build/nx ctl --control=units/.nexora-state/control.sock shutdown poweroff
 ./build/nx-monitor --state-dir=units/.nexora-state --once since=0
 ./build/nx logs --unit-dir=units -n 20
 ```

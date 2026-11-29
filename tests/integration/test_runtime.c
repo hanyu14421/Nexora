@@ -268,6 +268,16 @@ static void nx_test_ipc_restart_and_event_stream(void)
             ok = command(&runtime, &c2, "status app", line, sizeof(line), NULL);
             NX_CHECK(ok);
             NX_CHECK(strstr(line, "OK status") != NULL);
+            NX_CHECK_INT(nx_runtime_request_shutdown(&runtime, "sleep"),
+                         NX_ERR_INVALID_ARGUMENT);
+            ok = command(&runtime, &c2, "shutdown reboot", line, sizeof(line), NULL);
+            NX_CHECK(ok);
+            NX_CHECK(strstr(line, "OK shutdown") != NULL);
+            NX_CHECK(strstr(line, "action=reboot") != NULL);
+            NX_CHECK(runtime.shutdown_requested);
+            NX_CHECK_STR(runtime.shutdown_action, "reboot");
+            NX_CHECK_INT(nx_runtime_request_shutdown(&runtime, "halt"),
+                         NX_ERR_CONFLICT);
             (void)close(c2.fd);
         }
     }

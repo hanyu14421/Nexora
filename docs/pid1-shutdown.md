@@ -65,6 +65,10 @@ Nexora 不复刻两套完整实现，原因是现有架构已经不同：
 
 默认动作是 `poweroff`；`nx-init` / `nx-runtime` 的 `--shutdown=poweroff|reboot|halt` 可覆盖。PID 1 下 SIGTERM 使用配置动作，SIGINT 在未显式配置时映射为 `reboot`，对应 OpenRC 的交互语义。
 
+外部也可以不依赖信号：NXIPC/1 的 `shutdown [poweroff|reboot|halt]`（客户端为
+`nx ctl shutdown ...`）只设置 runtime 的待停机动作，由主循环完成服务停止和最终动作。这样
+OpenRC 的 `openrc-shutdown` 式入口被收敛到同一生命周期所有权，不增加第二个关机执行者。
+
 ### 为什么不默认 `kill(-1)`
 
 OpenRC 的全局广播适合“init 拥有整台机器”的模型。Nexora 仍有未纳入 manager 的进程和未来的 cgroup 边界；默认广播会越过管理域，并可能把日志、控制面或测试进程一起杀掉。当前约定是：

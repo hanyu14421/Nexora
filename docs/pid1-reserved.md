@@ -126,6 +126,7 @@ PID 1 模式启动时按阶段打印：
 - 调用前 runtime 已停止服务并关闭控制面；该函数只做带超时的 `sync()` 和最终 `reboot()`。
 - 容器 PID namespace init 缺少权限时返回 `NX_OK`，让 runtime 退出、容器结束；host init 失败时打印原因并 `pause()`，绝不从 PID 1 返回。
 - `nx-init` / `nx-runtime` 增加 `--shutdown=poweroff|reboot|halt`；默认 `poweroff`，PID 1 下 SIGINT 在未显式配置时映射为 `reboot`。
+- NXIPC/1 增加 `shutdown [poweroff|reboot|halt]`，`nx ctl shutdown` 只提交待停机动作；服务停止与最终动作仍由 runtime/PID 1 完成，不引入第二个关机执行者。
 
 更完整的 systemd / OpenRC 行为对照与取舍见 [PID 1 信号与关机设计](pid1-shutdown.md)。
 

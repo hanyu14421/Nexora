@@ -314,7 +314,8 @@ static void nx_test_ctl_drives_runtime(void)
     NX_CHECK_INT(run_ctl(control, "restart web", out, sizeof(out)), 0);
     NX_CHECK(strstr(out, "state=running") != NULL);
 
-    (void)kill(pid, SIGTERM);
+    NX_CHECK_INT(run_ctl(control, "shutdown poweroff", out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "OK shutdown") != NULL);
     {
         int i;
         int st = 0;
@@ -326,6 +327,7 @@ static void nx_test_ctl_drives_runtime(void)
             wait_ms(100);
         }
     }
+    (void)kill(pid, SIGTERM);
     (void)kill(pid, SIGKILL);
     (void)waitpid(pid, NULL, 0);
 }
@@ -337,6 +339,7 @@ static void nx_test_ctl_bad_invocation(void)
     NX_CHECK_INT(run_ctl("/nonexistent/control.sock", "ping", out, sizeof(out)), 1);
     NX_CHECK(strstr(out, "connect:") != NULL);
     NX_CHECK_INT(run_ctl("/nonexistent/control.sock", "start web", out, sizeof(out)), 1);
+    NX_CHECK_INT(run_ctl("/nonexistent/control.sock", "shutdown bogus", out, sizeof(out)), 2);
 }
 
 int main(void)

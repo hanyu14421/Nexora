@@ -277,6 +277,9 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
                               nx_runtime_service_count(&runtime), control);
     }
     while (!g_stop) {
+        if (runtime.shutdown_requested) {
+            break;
+        }
         if (pid1_mode) {
             int sig = nx_pid1_signal_take();
 
@@ -314,8 +317,15 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
     }
     (void)nx_runtime_stop(&runtime);
     nx_runtime_close(&runtime);
-    if (pid1_mode && g_stop_signal != 0) {
-        if (g_stop_signal == SIGINT && !shutdown_explicit) {
+    if (pid1_mode && (g_stop_signal != 0 || runtime.shutdown_requested)) {
+        if (runtime.shutdown_requested) {
+            nx_pid1_shutdown_mode requested_mode = NX_PID1_SHUTDOWN_POWEROFF;
+
+            if (nx_pid1_shutdown_mode_parse(runtime.shutdown_action, &requested_mode) ==
+                NX_OK) {
+                shutdown_mode = requested_mode;
+            }
+        } else if (g_stop_signal == SIGINT && !shutdown_explicit) {
             shutdown_mode = NX_PID1_SHUTDOWN_REBOOT;
         }
         nx_pid1_console_write(&boot_console, "[shutdown] services stopped; action=%s\n",

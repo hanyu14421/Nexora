@@ -9,7 +9,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 ## 1. 边界与非目标
 
 - 普通用户态进程即可运行，**不要求 PID 1**，不安装全局 `SIGCHLD` handler，不回收与本管理器无关的子进程。组长退出先用 `waitid(P_PID, ..., WEXITED|WNOHANG|WNOWAIT)` 观察，保留 zombie 钉住原 PGID；确认组内无其它成员后才 `waitpid` 回收。推荐宿主保持默认可等待的 `SIGCHLD` 处置，并不要用宽泛的 `waitpid(-1, ...)` 抢收本管理器的子进程；这不是启动前提，若宿主违反该契约，管理器会进入下面的 fail-closed 身份丢失路径。
-- 不提供 `reboot` / `poweroff` / 系统级 shutdown；`nx_manager_shutdown` 只停止本管理器加载并启动的服务。
+- Manager 本身不提供 `reboot` / `poweroff` / 系统级 shutdown；`nx_manager_shutdown` 只停止本管理器加载并启动的服务。PID 1 模式下的 `nx ctl shutdown` 把最终动作交给 `nx_pid1_shutdown_request()`，Manager 仍只负责服务停止。
 - 不做 PID 1 专属逻辑（信号转发给所有进程、孤儿收养、系统挂载）——这些仍属于 `src/pid1/` 预留接口的范围。
 - 单线程事件循环，不支持并发调用同一个 manager。
 
@@ -735,8 +735,8 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
   listener，补齐目录后重试成功；停止后 listener/timer/IPC 全部释放，同一对象可再次启动。
 - `test_ipc_protocol`：空命令、缺 unit、未知命令、未知 unit 均返回对应 `ERR` 且请求号递增；
   超长行返回 `ERR line-too-long` 并断开；并发连接超过 8 个时多出的连接被拒绝。
-- `test_runtime`（真实 Manager/Socket/Timer/IPC，93 checks）：NXIPC/1 welcome/hello/list/
-  status/start/subscribe/restart/stop/quit；start/stop/restart 先返回异步受理，测试轮询
+- `test_runtime`（真实 Manager/Socket/Timer/IPC，100 checks）：NXIPC/1 welcome/hello/list/
+  status/start/subscribe/restart/stop/quit，以及 `shutdown reboot` 只记录待停机动作、重复请求返回冲突；start/stop/restart 先返回异步受理，测试轮询
   `status` 的 `busy`/终态后再断言；事件序列包含 app；订阅后断连不破坏下一客户端；
   Unix socket 首次连接触发服务、第二次连接在 RUNNING 时去重且 listener 继续；OnActiveSec
   到期时已运行服务 PID 不变；`tmpl@` 模板 Socket 的交叉校验。
@@ -926,6 +926,7 @@ restart <unit>
 reload <unit>
 subscribe [since=<seq>]
 unsubscribe
+shutdown [poweroff|reboot|halt]
 ping
 quit
 ```
@@ -960,7 +961,8 @@ Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有
 
 - **IPC 只提交请求**：`start/stop/restart` 只调用异步 manager API 并入队，立即返回；
   `reload` 启动 helper 后返回。IPC 不直接写 `nx_lifecycle`、不 fork、不 `kill`，也不在
-  `nx_ipc_poll()` 内等待 job 完成。
+  `nx_ipc_poll()` 内等待 job 完成。`shutdown` 只设置 runtime 的待停机动作，真正的
+  `nx_runtime_stop()` 与 PID 1 最终 `reboot()` 由运行循环完成。
 - 每个客户端输出上限 8192 字节。慢订阅者写满后不再追加，事件留在环里等待下一轮；超过环保留
   窗口的记录以 gap 告知。输出溢出只影响该客户端，不阻塞 manager。
 - 客户端断连、`quit`、读错误、行超长或响应溢出都会关闭该客户端槽位；其它客户端和生命周期
@@ -1027,13 +1029,15 @@ Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有
 到达终态的 status。`list` 会持续读到 `END`。`ERR`、超时与服务端断连均返回 1，
 用法错误返回 2。连接和收发各有 2 秒超时。
 
-已支持：`ping`、`list`、`status`、`start`、`stop`、`restart`、`reload`、`subscribe`。
+已支持：`ping`、`list`、`status`、`start`、`stop`、`restart`、`reload`、`shutdown`、`subscribe`。
+`shutdown [poweroff|reboot|halt]` 请求有序停机；普通 `nx-runtime` 只停止服务并退出，PID 1
+入口才会按动作执行最终 `sync()` 与 `reboot()`。
 
 `subscribe [since=N]` 持续输出 `EVENT ...`（以及 `EVENT gap`），Ctrl-C/SIGTERM 结束并返回 0；
 `--once` 只输出下一条事件后退出，适合脚本。`since=N` 可重放事件环内的记录，`since=0` 从环中
 最旧一条开始。客户端只消费欢迎帧和事件行，不把事件写回 Manager。
 
-未支持：日志查询（用 `nx logs`）、启动/停止 runtime 本身、认证代理（仍由 runtime 的
+未支持：日志查询（用 `nx logs`）、从客户端启动 runtime 本身、认证代理（仍由 runtime 的
 `SO_PEERCRED` 与 `0600` socket 负责）。`nx ctl` 不格式化或重写 Unit 状态，只透传控制面响应，
 避免在客户端引入第二套状态解释。
 

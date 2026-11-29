@@ -47,6 +47,8 @@ typedef struct {
     bool loaded;
     bool started;
     bool stopping;
+    bool shutdown_requested;
+    char shutdown_action[16];
     unsigned socket_activations;
     unsigned timer_fires;
     unsigned duplicate_suppressed;
@@ -71,6 +73,12 @@ nx_error nx_runtime_start(nx_runtime *runtime);
 /* One non-blocking turn; sleeps at most `timeout_ms` when nothing is ready. */
 nx_error nx_runtime_step(nx_runtime *runtime, unsigned timeout_ms);
 unsigned nx_runtime_poll(nx_runtime *runtime, unsigned timeout_ms);
+
+/* Request an orderly stop from the control plane. `action` is
+ * poweroff|reboot|halt (NULL/empty means poweroff); the final reboot is only
+ * performed by the PID 1 entry point. Returns NX_ERR_CONFLICT when a stop is
+ * already requested or in progress. */
+nx_error nx_runtime_request_shutdown(nx_runtime *runtime, const char *action);
 
 /* Stop accepting new activations, then stop every service. */
 nx_error nx_runtime_stop(nx_runtime *runtime);

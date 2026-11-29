@@ -294,6 +294,37 @@ static nx_error rollback_start(nx_runtime *runtime, const char *stage, nx_error 
     return cause;
 }
 
+static nx_error runtime_ipc_shutdown(const char *action, void *ctx)
+{
+    return nx_runtime_request_shutdown(ctx, action);
+}
+
+nx_error nx_runtime_request_shutdown(nx_runtime *runtime, const char *action)
+{
+    const char *requested = action;
+
+    if (runtime == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (!runtime->started || runtime->stopping) {
+        return NX_ERR_CONFLICT;
+    }
+    if (runtime->shutdown_requested) {
+        return NX_ERR_CONFLICT;
+    }
+    if (requested == NULL || requested[0] == '\0') {
+        requested = "poweroff";
+    }
+    if (strcmp(requested, "poweroff") != 0 && strcmp(requested, "reboot") != 0 &&
+        strcmp(requested, "halt") != 0) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    (void)snprintf(runtime->shutdown_action, sizeof(runtime->shutdown_action), "%s",
+                   requested);
+    runtime->shutdown_requested = true;
+    return NX_OK;
+}
+
 nx_error nx_runtime_start(nx_runtime *runtime)
 {
     nx_error err;
@@ -332,6 +363,8 @@ nx_error nx_runtime_start(nx_runtime *runtime)
             return rollback_start(runtime, "control socket start", err,
                                   nx_ipc_error(&runtime->ipc));
         }
+        runtime->ipc.shutdown_request = runtime_ipc_shutdown;
+        runtime->ipc.shutdown_ctx = runtime;
     }
     runtime->started = true;
     runtime_emit(runtime, NX_EVENT_OPERATION, "runtime", NULL, NX_OK,

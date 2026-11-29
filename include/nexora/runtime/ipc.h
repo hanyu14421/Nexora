@@ -9,6 +9,7 @@
  *   start|stop|restart|reload <unit>
  *   subscribe [since=<seq>]
  *   unsubscribe
+ *   shutdown [poweroff|reboot|halt]
  *   ping
  *   quit
  *
@@ -64,6 +65,9 @@ typedef struct {
 
 typedef int (*nx_ipc_unlink_hook)(const char *path);
 
+/* The runtime owns the actual stop; IPC only records the request. */
+typedef nx_error (*nx_ipc_shutdown_request)(const char *action, void *ctx);
+
 typedef struct {
     int fd;
     char path[NX_IPC_PATH_MAX];
@@ -78,6 +82,8 @@ typedef struct {
     nx_event_bus *events;
     nx_ipc_peercred_reader peercred_reader; /* NULL uses SO_PEERCRED */
     nx_ipc_unlink_hook unlink_hook;         /* NULL uses unlink() */
+    nx_ipc_shutdown_request shutdown_request; /* NULL rejects shutdown */
+    void *shutdown_ctx;
     nx_ipc_client clients[NX_IPC_MAX_CLIENTS];
     unsigned accepted;
     unsigned rejected;

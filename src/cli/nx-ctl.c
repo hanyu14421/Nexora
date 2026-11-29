@@ -50,6 +50,7 @@ static void usage(FILE *out, const char *argv0)
                   "  stop UNIT            ask the runtime to stop a Unit\n"
                   "  restart UNIT         ask the runtime to restart a Unit\n"
                   "  reload UNIT          ask the runtime to reload a Unit\n"
+                  "  shutdown [ACTION]    orderly stop; ACTION=poweroff|reboot|halt\n"
                   "  subscribe [since=N]  follow runtime events (Ctrl-C to stop)\n"
                   "          --once      print one event, then exit\n"
                   "\n"
@@ -440,7 +441,8 @@ int nx_ctl_cli(int argc, char **argv)
         return 0;
     }
     if (strcmp(command, "ping") != 0 && strcmp(command, "list") != 0 &&
-        strcmp(command, "subscribe") != 0 && !command_needs_unit(command)) {
+        strcmp(command, "shutdown") != 0 && strcmp(command, "subscribe") != 0 &&
+        !command_needs_unit(command)) {
         (void)fprintf(stderr, "nx ctl: unknown command '%s'\n", command);
         usage(stderr, argv[0]);
         return 2;
@@ -448,6 +450,13 @@ int nx_ctl_cli(int argc, char **argv)
     if (command_needs_unit(command)) {
         if (unit == NULL || !unit_arg_ok(unit)) {
             (void)fprintf(stderr, "nx ctl: %s needs a Unit name\n", command);
+            return 2;
+        }
+    } else if (strcmp(command, "shutdown") == 0) {
+        if (unit != NULL && (strcmp(unit, "poweroff") != 0 &&
+                             strcmp(unit, "reboot") != 0 &&
+                             strcmp(unit, "halt") != 0)) {
+            (void)fprintf(stderr, "nx ctl: shutdown ACTION must be poweroff|reboot|halt\n");
             return 2;
         }
     } else if (strcmp(command, "subscribe") == 0) {
@@ -497,6 +506,8 @@ int nx_ctl_cli(int argc, char **argv)
     }
     if (strcmp(command, "subscribe") == 0 && unit != NULL) {
         (void)snprintf(request, sizeof(request), "subscribe %s", unit);
+    } else if (strcmp(command, "shutdown") == 0 && unit != NULL) {
+        (void)snprintf(request, sizeof(request), "shutdown %s", unit);
     } else if (command_needs_unit(command)) {
         (void)snprintf(request, sizeof(request), "%s %s", command, unit);
     } else {

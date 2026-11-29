@@ -227,6 +227,21 @@ void nx_ipc_handle_command(nx_ipc_server *ipc, nx_ipc_client *client, char *line
         } else {
             cmd_control(ipc, client, cmd, arg, req);
         }
+    } else if (strcmp(cmd, "shutdown") == 0) {
+        const char *action = (arg == NULL || arg[0] == '\0') ? "poweroff" : arg;
+        nx_error err = NX_ERR_UNSUPPORTED;
+
+        if (ipc->shutdown_request != NULL) {
+            err = ipc->shutdown_request(action, ipc->shutdown_ctx);
+        }
+        if (err == NX_OK) {
+            (void)nx_ipc_appendf(client, "OK shutdown req=%" PRIu64 " action=%s\n", req,
+                          action);
+        } else {
+            (void)nx_ipc_appendf(client,
+                          "ERR shutdown req=%" PRIu64 " result=%s action=%s\n", req,
+                          nx_error_name(err), action);
+        }
     } else if (strcmp(cmd, "subscribe") == 0) {
         uint64_t since = nx_event_bus_latest(ipc->events);
         client->subscribed = true;
