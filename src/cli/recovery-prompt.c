@@ -92,6 +92,11 @@ static int read_choice(int fd)
         if (ready == 0) {
             continue;
         }
+        /* The signal may have arrived after poll() returned but before we
+         * consume the user's choice; lifecycle shutdown still wins. */
+        if (nx_pid1_signal_peek() != 0) {
+            return NX_RECOVERY_PROMPT_ABORTED;
+        }
         if ((pfd.revents & (POLLIN | POLLHUP | POLLERR)) == 0) {
             continue;
         }

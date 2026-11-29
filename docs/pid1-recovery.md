@@ -51,6 +51,8 @@ OpenRC 的 `single` runlevel；后者仍可作为运维人员的手动入口，�
   recovery/`poweroff` 回退；`poll()` 被 `EINTR` 中断后重算剩余时间，不会延长等待；
 - PID 1 生命周期信号到达时，prompt 通过 `nx_pid1_signal_peek()` 放弃读取并返回
   `NX_RECOVERY_PROMPT_ABORTED`，主循环优先处理 shutdown/reboot，而不是继续阻塞菜单；
+- `poll()` 返回可读事件后、消费用户输入前会再次检查 pending signal，覆盖“信号与按键同时到达”
+  的竞争窗口；
 - 回调只能返回一个字符，不能直接执行命令；runtime 再走 `nx_runtime_request_recovery()` 或
   `nx_runtime_request_shutdown()`，保持单一生命周期所有者。
 - `nx ctl recovery` 是同一入口的控制面命令，用于 OpenRC 式手动进入 recovery。

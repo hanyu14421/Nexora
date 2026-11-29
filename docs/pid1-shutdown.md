@@ -63,9 +63,9 @@ Nexora 不复刻两套完整实现，原因是现有架构已经不同：
   - `reboot` → `RB_AUTOBOOT`
   - `halt` → `RB_HALT_SYSTEM`
 - 若 host init 的 `reboot()` 失败，打印原因并 `pause()` 停住，**绝不从 PID 1 返回**，否则内核会 panic。
-- `nx_runtime_main()` 在 host PID 1 上还有最后一层返回护栏：无论 bootstrap、加载、reaper 或
-  runtime start 的哪条错误路径让实现返回，都会重新检测 host PID 1 并 `pause()` 停驻，避免早期
-  失败直接退出触发内核 panic。namespace init 和普通进程保持正常返回契约。
+- `nx_runtime_main()` 在 PID 1 上还有最后一层返回护栏：入口和返回各保存一次作用域快照，
+  **只有两次都明确是 `NAMESPACE_INIT`** 才允许按容器退出契约返回；`HOST_INIT` 和 `UNKNOWN`
+  都 `pause()` 停驻，避免身份暂不可读时把真实 host init 放行后触发内核 panic。普通进程不受影响。
 
 默认动作是 `poweroff`；`nx-init` / `nx-runtime` 的 `--shutdown=poweroff|reboot|halt` 可覆盖。PID 1 下 SIGTERM 使用配置动作，SIGINT 在未显式配置时映射为 `reboot`，对应 OpenRC 的交互语义。
 
@@ -94,9 +94,14 @@ OpenRC 的全局广播适合“init 拥有整台机器”的模型。Nexora 吸�
 - `/proc/1/task/1/children` 读取失败返回 `-1`，与“成功读到零个 child”严格区分；只有
   `live == 0 && children == 0` 才确认收敛，读取失败转入保守等待和独立存活探测，不会把错误
   当成空集。
+- 收敛超时后仍继续最终 shutdown 是**有意的 best-effort**：SIGTERM/SIGKILL 已发出，继续停住
+  PID 1 可能让不可杀任务永久占用机器；失败原因会通过 console/log 保留，不能被当成成功收敛。
+- `sync_with_timeout()` 在 fork 失败时跳过本次 `sync` 并记录原因，不再回退到无界 `sync()`；
+  PID 1 的关机路径不接受新的无限阻塞分支。
 
-PID namespace init 在 `nx_pid1_shutdown_request()` 中先判定作用域，再决定是否 `sync()`；
-namespace init 不执行系统级 `sync`，直接退出容器，避免容器关机触发宿主范围 I/O。
+`nx_pid1_shutdown_request()` 使用显式三态作用域：只有可信 `HOST_INIT` 才执行 `sync()` 和
+`reboot(2)`；`NAMESPACE_INIT` 直接退出容器，不执行宿主级 `sync`；`UNKNOWN` 拒绝危险动作并
+返回 `NX_ERR_UNSUPPORTED`，不再默认按 Host 处理。
 
 控制面 `shutdown` 只负责提交动作，不直接广播，也不创建第二个关机执行者。
 

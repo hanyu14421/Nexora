@@ -494,21 +494,43 @@ static int runtime_main_impl(int argc, char **argv, bool require_pid1)
     return err == NX_OK ? 0 : 1;
 }
 
+static nx_pid_scope runtime_scope_snapshot(void)
+{
+    nx_pid1_identity identity;
+
+    nx_pid1_identity_init(&identity);
+    if (nx_pid1_identity_detect(NULL, NULL, &identity) != NX_OK) {
+        return NX_PID_SCOPE_UNKNOWN;
+    }
+    return identity.scope;
+}
+
 /* Keep the last-resort guard next to the CLI entry point rather than trusting
- * every bootstrap/load/start error path to remember the host PID 1 rule. If
- * the implementation returns for any reason while this process is the host
- * init, parking is safer than letting the kernel panic on PID 1 exit. */
+ * every bootstrap/load/start error path to remember the host PID 1 rule.
+ *
+ * Only a scope that was clearly NAMESPACE_INIT at both entry and return may
+ * use the container-exit contract. HOST_INIT must park, and UNKNOWN must also
+ * park: treating an unreadable namespace as an ordinary process could let the
+ * real host init exit and panic the kernel. */
 int nx_runtime_main(int argc, char **argv, bool require_pid1)
 {
-    int result = runtime_main_impl(argc, argv, require_pid1);
+    nx_pid_scope entry_scope = NX_PID_SCOPE_UNKNOWN;
+    int result;
 
     if (getpid() == 1) {
-        nx_pid1_identity identity;
+        entry_scope = runtime_scope_snapshot();
+    }
+    result = runtime_main_impl(argc, argv, require_pid1);
+    if (getpid() == 1) {
+        nx_pid_scope return_scope = runtime_scope_snapshot();
 
-        nx_pid1_identity_init(&identity);
-        if (nx_pid1_identity_detect(NULL, NULL, &identity) == NX_OK &&
-            identity.scope == NX_PID_SCOPE_HOST_INIT) {
-            (void)fprintf(stderr, "pid1: runtime returned unexpectedly; parking host PID 1\n");
+        if (entry_scope != NX_PID_SCOPE_NAMESPACE_INIT ||
+            return_scope != NX_PID_SCOPE_NAMESPACE_INIT) {
+            (void)fprintf(stderr,
+                          "pid1: runtime returned unexpectedly; scope entry=%s return=%s; "
+                          "parking PID 1\n",
+                          nx_pid_scope_name(entry_scope),
+                          nx_pid_scope_name(return_scope));
             for (;;) {
                 (void)pause();
             }

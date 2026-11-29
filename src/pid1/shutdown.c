@@ -15,15 +15,27 @@
 
 #include "nexora/pid1/environment.h"
 
-static bool namespace_init(void)
+typedef enum {
+    INIT_SCOPE_UNKNOWN = 0,
+    INIT_SCOPE_HOST,
+    INIT_SCOPE_NAMESPACE
+} init_scope;
+
+static init_scope shutdown_scope(void)
 {
     nx_pid1_identity identity;
 
     nx_pid1_identity_init(&identity);
     if (nx_pid1_identity_detect(NULL, NULL, &identity) != NX_OK) {
-        return false; /* unknown is host-like: never return from PID 1 */
+        return INIT_SCOPE_UNKNOWN;
     }
-    return identity.scope == NX_PID_SCOPE_NAMESPACE_INIT;
+    if (identity.scope == NX_PID_SCOPE_HOST_INIT) {
+        return INIT_SCOPE_HOST;
+    }
+    if (identity.scope == NX_PID_SCOPE_NAMESPACE_INIT) {
+        return INIT_SCOPE_NAMESPACE;
+    }
+    return INIT_SCOPE_UNKNOWN;
 }
 
 nx_error nx_pid1_shutdown_mode_parse(const char *text, nx_pid1_shutdown_mode *mode)
@@ -73,7 +85,10 @@ static void sync_with_timeout(unsigned timeout_ms)
         _exit(0);
     }
     if (child < 0) {
-        (void)sync();
+        /* A PID 1 shutdown must not gain an unbounded blocking path merely
+         * because fork failed. Skip the flush and let reboot proceed. */
+        (void)fprintf(stderr, "pid1: sync fork failed: %s; skipping sync\n",
+                      strerror(errno));
         return;
     }
     for (;;) {
@@ -125,15 +140,22 @@ nx_error nx_pid1_shutdown_request(nx_pid1_shutdown_mode mode, unsigned timeout_m
         return NX_ERR_INVALID_ARGUMENT;
     }
 
-    /* A PID namespace init is a container's init, not the host's. Even when a
-     * nested user namespace happens to grant CAP_SYS_BOOT, reboot() would
-     * target the host kernel; never issue it from a namespace init. Exit
-     * before sync too: sync() is system-wide and must not turn a container
-     * shutdown into host-wide I/O. */
-    if (namespace_init()) {
+    /* Only a positively identified host init may run sync() or reboot(2).
+     * A PID namespace init exits before either; an unknown scope refuses the
+     * host-wide action rather than guessing that it is the host. */
+    switch (shutdown_scope()) {
+    case INIT_SCOPE_NAMESPACE:
         (void)fprintf(stderr, "pid1: %s in PID namespace; exiting container\n",
                       nx_pid1_shutdown_mode_name(mode));
         return NX_OK;
+    case INIT_SCOPE_HOST:
+        break;
+    case INIT_SCOPE_UNKNOWN:
+    default:
+        (void)fprintf(stderr,
+                      "pid1: cannot confirm host PID 1 scope; refusing %s\n",
+                      nx_pid1_shutdown_mode_name(mode));
+        return NX_ERR_UNSUPPORTED;
     }
 
     /* Filesystems need an explicit flush before reboot(). Bound it: a stuck
