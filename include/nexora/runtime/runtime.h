@@ -49,6 +49,25 @@ typedef struct {
     bool stopping;
     bool shutdown_requested;
     char shutdown_action[16];
+
+    /* Boot transaction and Dinit-style recovery fallback. A boot unit is
+     * started explicitly after nx_runtime_start(); a terminal failure before
+     * it reaches RUNNING, or a later FAILED, switches to the recovery service.
+     * Recovery is only an entry point into a configured service, never an
+     * implicit shell. */
+    bool boot_requested;
+    bool boot_reached_running;
+    bool boot_failed;
+    bool recovery_requested;
+    bool recovery_active;
+    bool recovery_attempted;
+    bool recovery_reached_running;
+    bool recovery_done;
+    bool recovery_unsupported;
+    char boot_unit[NX_UNIT_NAME_MAX];
+    char recovery_unit[NX_UNIT_NAME_MAX];
+    char recovery_reason[128];
+    uint64_t boot_start_deadline_ms;
     unsigned socket_activations;
     unsigned timer_fires;
     unsigned duplicate_suppressed;
@@ -73,6 +92,27 @@ nx_error nx_runtime_start(nx_runtime *runtime);
 /* One non-blocking turn; sleeps at most `timeout_ms` when nothing is ready. */
 nx_error nx_runtime_step(nx_runtime *runtime, unsigned timeout_ms);
 unsigned nx_runtime_poll(nx_runtime *runtime, unsigned timeout_ms);
+
+/* Configure the boot transaction. `boot` may be NULL/empty (no boot target);
+ * `recovery` may be NULL/empty (boot failure falls back to a bounded
+ * shutdown). Both names must resolve to loaded Service units and must differ.
+ * Call after nx_runtime_load() and before nx_runtime_start_boot(). */
+nx_error nx_runtime_configure_boot(nx_runtime *runtime, const char *boot,
+                                   const char *recovery);
+
+/* Start the configured boot unit through the normal async manager path. Does
+ * nothing when no boot unit is configured. A failed request enters recovery
+ * on the next poll rather than blocking here. */
+nx_error nx_runtime_start_boot(nx_runtime *runtime);
+
+/* Ask the runtime to enter its configured recovery service. This is the
+ * manual/control-plane half of the Dinit model; boot failure uses the same
+ * transition internally. It only records a request; the next poll performs
+ * the stop/start transaction. Returns NX_ERR_UNSUPPORTED without a recovery
+ * unit. */
+nx_error nx_runtime_request_recovery(nx_runtime *runtime, const char *reason);
+bool nx_runtime_recovery_active(const nx_runtime *runtime);
+const char *nx_runtime_recovery_reason(const nx_runtime *runtime);
 
 /* Request an orderly stop from the control plane. `action` is
  * poweroff|reboot|halt (NULL/empty means poweroff); the final reboot is only

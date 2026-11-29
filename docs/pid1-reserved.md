@@ -142,6 +142,23 @@ PID 1 模式启动时按阶段打印：
 - 这不是 `cgroup.kill`：`init.scope` 可能包含 PID 1 自身，直接 `cgroup.kill` 会连 PID 1 一起杀；停机信号仍走系统级 `killall`，cgroup 负责收养和归属，不负责最终信号目标选择。
 - 可见 PID namespace 之外的进程、以及内核线程不在发送范围。
 
+### 启动失败 recovery
+
+`nx_runtime_recovery_step()`（`src/runtime/recovery.c`）按 Dinit 的 boot-failure 语义处理：
+
+- PID 1 下存在 `boot` Unit 时默认启动，`--boot=UNIT` / `--boot=none` 可覆盖；
+- boot 在到达 `RUNNING` 前失败、启动请求被拒绝、启动预算内仍为 `STOPPED`，或曾经运行后
+  进入 `FAILED`，进入 recovery；
+- 进入 recovery 前先 `nx_manager_shutdown()` 取消失败启动留下的全部 Unit，再单独启动
+  `recovery` Unit；期间暂停 socket/timer 激活；
+- `recovery` 默认取同名 Unit，`--recovery=none` 关闭；没有 recovery 或 recovery 启动失败时
+  请求 `poweroff`，不留下 PID 1 空转；
+- recovery Unit 退出后不自动重启 boot，也不自动 reboot，操作者通过控制面决定下一步；
+- namespace init 不启用自动 recovery，服务停止后仍按容器语义退出。
+
+更完整的配置、状态机和与 Dinit/OpenRC/systemd 的取舍见
+[PID 1 启动失败 recovery](pid1-recovery.md)。
+
 ### 最终关机动作
 
 `nx_pid1_shutdown_request()`（`src/pid1/shutdown.c`）：
@@ -161,6 +178,7 @@ PID 1 模式启动时按阶段打印：
 - systemd 式 re-exec、SIGRTMIN 特殊目标映射与 watchdog；
 - cgroup 控制器委派（`cgroup.subtree_control`）、资源限制/统计；`init.scope` 收养与停机收敛已实现，但不以 `cgroup.kill` 作为最终信号选择；
 - `/dev` 设备节点管理与 console 所有权移交；
+- recovery 的交互式菜单、boot 尝试次数持久化与连续失败升级策略；
 - host init 真实 `reboot()` 路径的生产级验证；普通 CI 不触发真实关机。
 
 ## 为什么未实现接口返回失败
@@ -185,4 +203,6 @@ PID 1 模式启动时按阶段打印：
 - `tests/integration/test_real_environment.c` 在真实 PID 1 下 fork 一个忽略关闭流程的 child，调用 `nx_pid1_shutdown_converge()` 验证其被终止并回收。
 - `tests/unit/test_pid1_control.c` 验证非 PID 1 调用 `nx_pid1_cgroup_scope_setup()` 返回 `NX_ERR_UNSUPPORTED`；真实 cgroup 创建/迁移路径由仓库外宿主机验收覆盖。
 - `tests/unit/test_pid1_control.c` 覆盖 shutdown 模式解析、非 PID 1 拒绝、停机收敛非 PID 1 拒绝、信号转发参数校验与精确 pid 转发。
+- `tests/integration/test_runtime_recovery.c` 覆盖 Dinit 式 boot failure：失败后停 boot、启动
+  recovery、无 recovery 时 fail-closed 到 poweroff、显式 shutdown 不误触发、手动 recovery。
 - 真实挂载与 `/dev/console` 行为需要在 PID 1 / 特权容器中验证；普通 CI 只验证计划、错误路径和状态机，不伪造挂载成功。

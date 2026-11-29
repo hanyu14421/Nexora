@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/runtime/runtime.h"
+#include "recovery-internal.h"
 #include "shutdown-internal.h"
 #include <errno.h>
 #include <stdio.h>
@@ -47,7 +48,6 @@ static void name_with_suffix(char *dst, size_t cap, const char *stem, const char
     memcpy(dst + stem_len, suffix, suffix_len);
     dst[stem_len + suffix_len] = '\0';
 }
-
 static void normalize_service_name(char *name)
 {
     size_t len = strlen(name);
@@ -56,7 +56,6 @@ static void normalize_service_name(char *name)
         name[len - 8] = '\0';
     }
 }
-
 static bool service_exists(const nx_manager *manager, const char *name)
 {
     char normalized[NX_UNIT_NAME_MAX];
@@ -80,7 +79,6 @@ static bool service_exists(const nx_manager *manager, const char *name)
     }
     return false;
 }
-
 static nx_error validate_links(nx_runtime *runtime)
 {
     size_t i;
@@ -109,7 +107,6 @@ static nx_error validate_links(nx_runtime *runtime)
     }
     return NX_OK;
 }
-
 static void runtime_event_hook(void *ctx, const nx_event *event)
 {
     nx_runtime *runtime = ctx;
@@ -120,7 +117,6 @@ static void runtime_event_hook(void *ctx, const nx_event *event)
     (void)nx_event_bus_publish(&runtime->events, *event);
     (void)nx_event_bus_publish(&runtime->log_events, *event);
 }
-
 static void runtime_emit(nx_runtime *runtime, nx_event_type type, const char *module,
                          const char *unit, nx_error result, const char *message)
 {
@@ -247,7 +243,6 @@ nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *
     runtime->loaded = true;
     return NX_OK;
 }
-
 static nx_error rollback_start(nx_runtime *runtime, const char *stage, nx_error cause,
                                const char *cause_message)
 {
@@ -469,8 +464,13 @@ unsigned nx_runtime_poll(nx_runtime *runtime, unsigned timeout_ms)
         return 0;
     }
     changed += nx_manager_poll(&runtime->manager, 0);
-    dispatch_activation(runtime);
-    dispatch_timer(runtime);
+    nx_runtime_recovery_step(runtime);
+    /* A failed boot transaction permits only the recovery service; queued
+     * socket/timer activations must not pull normal units back in. */
+    if (!runtime->recovery_attempted) {
+        dispatch_activation(runtime);
+        dispatch_timer(runtime);
+    }
     rearm_exited_services(runtime);
     changed += nx_ipc_poll(&runtime->ipc, 0);
     (void)nx_event_bus_drain_log(&runtime->log_events, &runtime->log, 64);

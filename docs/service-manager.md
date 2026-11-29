@@ -1061,3 +1061,19 @@ Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有
 
 `nx logs` 复用 `nx_log_cli`，只补默认路径，不复制查询语法；日志查询仍保持只读，不接触
 Manager 或控制面。
+
+### 11.8 启动事务与 recovery
+
+`nx-runtime` 的 boot/recovery 是 runtime 层状态机，不是 Manager 的 Unit 类型，也不进入
+NXIPC/1 的 `start/stop` 语义：
+
+- `nx-runtime` / `nx-init` 接受 `--boot=UNIT|none` 与 `--recovery=UNIT|none`；
+- PID 1 模式存在 `boot` Unit 时默认启动，`boot` 与 `recovery` 必须是已加载的不同 Unit；
+- boot 启动请求失败、到 `RUNNING` 前 `FAILED`、`STOPPED` 且 manager 不忙、或运行后
+  `FAILED`，runtime 先 `nx_manager_shutdown()` 再异步启动 recovery；
+- recovery 期间 socket/timer 激活暂停，避免普通 Unit 被重新拉起；recovery 退出不自动重启
+  boot，操作者通过控制面选择下一步；
+- 没有 recovery 或 recovery 启动失败时 fail-closed 为 `poweroff`；namespace init 不自动进入
+  recovery。
+
+完整状态机与测试见 [PID 1 启动失败 recovery](pid1-recovery.md)。

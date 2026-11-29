@@ -7,6 +7,7 @@
 #include "nexora/pid1/bootstrap.h"
 #include "nexora/pid1/cgroup.h"
 #include "nexora/pid1/console.h"
+#include "nexora/pid1/environment.h"
 #include "nexora/pid1/reaper.h"
 #include "nexora/pid1/shutdown.h"
 #include "nexora/pid1/signal.h"
@@ -36,10 +37,13 @@ static void usage(const char *argv0)
                   "       %s --unit-dir=DIR [--control=PATH] [--state-dir=DIR] [--log=FILE]\n"
                   "          [--log-level=debug|info|notice|warn|error] [--log-unit=UNIT]\n"
                   "          [--log-module=MODULE] [--shutdown=poweroff|reboot|halt]\n"
+                  "          [--boot=UNIT|none] [--recovery=UNIT|none]\n"
                   "Runs Service, Socket and Timer units in one loop. The control socket "
                   "is an Unix stream (NXIPC/1). Logs default to <state>/runtime.log; "
                   "--log=- writes to stdout and --log=none disables them. In PID 1 mode "
-                  "--shutdown selects the final action after an orderly stop.\n",
+                  "--shutdown selects the final action after an orderly stop. A unit named "
+                  "boot is started as the PID 1 boot target when present; recovery names a "
+                  "Dinit-style fallback service for a failed boot transaction.\n",
                   argv0, argv0);
 }
 
@@ -84,12 +88,22 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
     const char *log_path = NULL;
     const char *log_unit = NULL;
     const char *log_module = NULL;
+    const char *boot_arg = NULL;
+    const char *recovery_arg = NULL;
+    const char *boot_name = NULL;
+    const char *recovery_name = NULL;
+    bool boot_explicit = false;
+    bool recovery_explicit = false;
     nx_log_level log_level = NX_LOG_INFO;
     nx_pid1_stage pid1_stage = NX_PID1_STAGE_NONE;
     nx_pid1_console boot_console = {-1, false};
     nx_pid1_shutdown_mode shutdown_mode = NX_PID1_SHUTDOWN_POWEROFF;
     bool shutdown_explicit = false;
     bool boot_console_open = false;
+    bool boot_failure_logged = false;
+    bool recovery_logged = false;
+    bool recovery_done_logged = false;
+    bool host_init = false;
     bool pid1_mode = getpid() == 1;
     char default_control[640];
     char default_state[640];
@@ -124,6 +138,14 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
         }
         if (option(argv[i], "--log-unit=", &log_unit) ||
             option(argv[i], "--log-module=", &log_module)) {
+            continue;
+        }
+        if (option(argv[i], "--boot=", &boot_arg)) {
+            boot_explicit = true;
+            continue;
+        }
+        if (option(argv[i], "--recovery=", &recovery_arg)) {
+            recovery_explicit = true;
             continue;
         }
         {
@@ -193,6 +215,15 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
             boot_console_open = true;
         }
         nx_pid1_console_write(&boot_console, "[services] loading units from %s\n", unit_dir);
+        {
+            nx_pid1_identity identity;
+
+            nx_pid1_identity_init(&identity);
+            if (nx_pid1_identity_detect(NULL, NULL, &identity) == NX_OK &&
+                identity.scope == NX_PID_SCOPE_HOST_INIT) {
+                host_init = true;
+            }
+        }
     }
     if (state_dir == NULL) {
         if (!join_path(default_state, sizeof(default_state), unit_dir, "/.nexora-state")) {
@@ -231,6 +262,45 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
             nx_pid1_console_close(&boot_console);
         }
         return 1;
+    }
+    if (boot_explicit) {
+        boot_name = boot_arg;
+    } else if (pid1_mode && nx_manager_find_const(&runtime.manager, "boot") != NULL) {
+        boot_name = "boot";
+    }
+    if (boot_name != NULL && strcmp(boot_name, "none") == 0) {
+        boot_name = NULL;
+    }
+    if (recovery_explicit) {
+        recovery_name = recovery_arg;
+    } else if (boot_name != NULL &&
+               nx_manager_find_const(&runtime.manager, "recovery") != NULL) {
+        recovery_name = "recovery";
+    }
+    if (recovery_name != NULL && strcmp(recovery_name, "none") == 0) {
+        recovery_name = NULL;
+    }
+    if (pid1_mode && !host_init) {
+        /* Dinit only offers recovery as system manager. A namespace init
+         * exits when its services stop; it must not open a host recovery
+         * shell or call reboot. */
+        recovery_name = NULL;
+    }
+    if (boot_name != NULL || recovery_name != NULL) {
+        err = nx_runtime_configure_boot(&runtime, boot_name, recovery_name);
+        if (err != NX_OK) {
+            if (pid1_mode) {
+                nx_pid1_console_write(&boot_console, "[boot] configuration failed: %s\n",
+                                      nx_error_name(err));
+            }
+            (void)fprintf(stderr, "boot/recovery configuration failed: %s\n",
+                          nx_error_name(err));
+            nx_runtime_close(&runtime);
+            if (boot_console_open) {
+                nx_pid1_console_close(&boot_console);
+            }
+            return 1;
+        }
     }
     if (pid1_mode) {
         char cgroup_root[NX_PID1_CGROUP_PATH_MAX];
@@ -285,6 +355,19 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
     nx_runtime_set_log_filter(&runtime, log_level, log_unit, log_module);
     (void)printf("runtime ready: services=%zu control=%s\n",
                  nx_runtime_service_count(&runtime), control);
+    if (boot_name != NULL) {
+        if (pid1_mode) {
+            nx_pid1_console_write(&boot_console, "[boot] starting %s\n", boot_name);
+        }
+        err = nx_runtime_start_boot(&runtime);
+        if (err != NX_OK) {
+            if (pid1_mode) {
+                nx_pid1_console_write(&boot_console, "[boot] start request failed: %s\n",
+                                      nx_error_name(err));
+            }
+            (void)fprintf(stderr, "boot start request failed: %s\n", nx_error_name(err));
+        }
+    }
     if (pid1_mode) {
         if (nx_pid1_transition(pid1_stage, NX_PID1_STAGE_RUNNING) == NX_OK) {
             pid1_stage = NX_PID1_STAGE_RUNNING;
@@ -323,6 +406,23 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
             if (reaped > 0) {
                 nx_pid1_console_write(&boot_console, "[reaper] reaped %zu orphan(s)\n",
                                       reaped);
+            }
+            if (runtime.boot_failed && !boot_failure_logged) {
+                nx_pid1_console_write(&boot_console, "[boot] failed: %s\n",
+                                      nx_runtime_recovery_reason(&runtime));
+                boot_failure_logged = true;
+            }
+            if (nx_runtime_recovery_active(&runtime) && !recovery_logged) {
+                nx_pid1_console_write(&boot_console, "[recovery] starting %s: %s\n",
+                                      runtime.recovery_unit,
+                                      nx_runtime_recovery_reason(&runtime));
+                recovery_logged = true;
+            }
+            if (runtime.recovery_done && !recovery_done_logged) {
+                nx_pid1_console_write(&boot_console,
+                                      "[recovery] ended; use the control plane for the "
+                                      "next action\n");
+                recovery_done_logged = true;
             }
         }
     }

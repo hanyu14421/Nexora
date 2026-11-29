@@ -182,6 +182,8 @@ bash tools/check-core-boundary.sh
 
 `--shutdown=poweroff|reboot|halt` 只在 PID 1 模式生效，默认 `poweroff`。PID namespace init 不调用宿主机 `reboot()`，同步后退出让容器结束；宿主机 PID 1 失败则停住，绝不以返回的方式让内核 panic。
 
+`--boot=UNIT|none` / `--recovery=UNIT|none` 控制 Dinit 式启动事务：PID 1 下存在 `boot` Unit 时默认启动；存在 `recovery` Unit 时 boot 失败会先停掉已启动服务再进入 recovery。没有 recovery 时 fail-closed 为 `poweroff`。namespace init 不自动进入 recovery。详见 [PID 1 启动失败 recovery](docs/pid1-recovery.md)。
+
 模块前端直接由 `nx` 提供，默认构建即可使用，不需要 `make dev`：
 
 ```bash
