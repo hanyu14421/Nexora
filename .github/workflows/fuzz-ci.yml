@@ -55,7 +55,8 @@ jobs:
       - name: Build fuzz targets only
         run: |
           cmake --build build-fuzz --parallel 2 --target \
-            nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions
+            nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions \\
+            nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar
 
       - name: Run bounded fuzz campaigns
         shell: bash
