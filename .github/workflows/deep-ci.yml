@@ -293,7 +293,7 @@ jobs:
       - name: Build fuzz targets
         run: |
           cmake --build build-fuzz --parallel 2 --target \
-            nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle
+            nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions
       - name: Run bounded smoke campaigns
         shell: bash
         env:
@@ -313,6 +313,11 @@ jobs:
             -print_final_stats=1
           ./build-fuzz/nx-fuzz-lifecycle evidence/corpus/lifecycle \
             -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=20 -artifact_prefix=evidence/fuzz-artifacts/ \
+            -print_final_stats=1
+          mkdir -p evidence/corpus/timer-transitions
+          ./build-fuzz/nx-fuzz-timer-transitions evidence/corpus/timer-transitions \
+            -max_len=512 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=20 -artifact_prefix=evidence/fuzz-artifacts/ \
             -print_final_stats=1
       - name: Upload Fuzz evidence
