@@ -18,6 +18,13 @@ as PID 1 or performs host-level lifecycle operations.
   and submits each batch to the production Timer transition consumer as one
   poll. It checks active/inactive trigger arming, transition timestamps and
   due-time calculations, including RUNNING followed by exit between polls.
+- nx-fuzz-event-bus: model-checks the production bounded event ring under
+  publish/pop/peek/find sequences, including wraparound, full-queue eviction,
+  monotonically assigned sequence numbers and dropped-event accounting.
+- nx-fuzz-cgroup: sends arbitrary text through the production self-cgroup and
+  cgroup-mount parsers, checking all public collection bounds.
+- nx-fuzz-calendar: fuzzes the production OnCalendar parser and deterministic
+  next-occurrence calculation without reading or changing the host clock.
 
 The lifecycle target is deterministic model-level stateful fuzzing. It is not
 yet concurrent Service Manager/Timer/Socket fuzzing. Those require explicit
@@ -34,7 +41,7 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
       -DNEXORA_BUILD_FUZZERS=ON \
       -DNEXORA_LTO=OFF \
       -DNEXORA_WERROR=ON
-    cmake --build build-fuzz --target nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle
+    cmake --build build-fuzz --target nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar
 
 ## Run
 
@@ -42,6 +49,9 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/nx-fuzz-mountinfo fuzz/corpus/mountinfo -max_len=65536 -timeout=5
     ./build-fuzz/nx-fuzz-lifecycle fuzz/corpus/lifecycle -max_len=4096 -timeout=5
     ./build-fuzz/nx-fuzz-timer-transitions fuzz/corpus/timer-transitions -max_len=512 -timeout=5
+    ./build-fuzz/nx-fuzz-event-bus fuzz/corpus/event-bus -max_len=4096 -timeout=5
+    ./build-fuzz/nx-fuzz-cgroup fuzz/corpus/cgroup -max_len=65536 -timeout=5
+    ./build-fuzz/nx-fuzz-calendar fuzz/corpus/calendar -max_len=191 -timeout=5
 
 For a short smoke run, add -max_total_time=30. Longer campaigns should have
 explicit time and resource limits.
