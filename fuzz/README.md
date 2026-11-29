@@ -14,6 +14,10 @@ as PID 1 or performs host-level lifecycle operations.
 - nx-fuzz-lifecycle: byte-coded operations against the production lifecycle
   record and event ring. It checks rejected-transition immutability, lifecycle
   timestamps, target state and monotonically increasing consumed event IDs.
+- nx-fuzz-timer-transitions: generates legal Manager lifecycle transition batches
+  and submits each batch to the production Timer transition consumer as one
+  poll. It checks active/inactive trigger arming, transition timestamps and
+  due-time calculations, including RUNNING followed by exit between polls.
 
 The lifecycle target is deterministic model-level stateful fuzzing. It is not
 yet concurrent Service Manager/Timer/Socket fuzzing. Those require explicit
