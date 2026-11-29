@@ -55,7 +55,7 @@ Nexora **不在词法层做引号或反斜杠解码**。value 是字面文本：
 
 - `ExecStart` 会原样交给 `/bin/sh -c`，因此其中的单引号、双引号、反斜杠、管道、分号由 shell 解释；Nexora 不会先剥掉一层引号。
 - `Environment=KEY=VALUE` 与 `WorkingDirectory=` 的 value 做**受控变量展开**：解析期识别 `$NAME`、`${NAME}`、`${NAME:-default}` 和 `$$`，其余字符保持字面；不做命令替换、反引号求值或递归展开。包含引号仍会被拒绝（见 `docs/service-manager.md`）。
-- 展开按行序进行：`Environment` 中后出现的 value 可以引用本 Unit 前面已经展开的条目，其余变量来自解析进程的环境；`PATH` 固定按 Nexora 的服务默认 PATH 解析。未定义且没有 `:-default` 的变量是解析错误。
+- 展开按行序进行：`Environment` 中后出现的 value 可以引用本 Unit 前面已经展开的条目，重复 key 以后出现者为准；不能前向引用后面才声明的条目。`PATH` 是特例：此前已有 `Environment=PATH=...`（包括空值）时引用该值，否则引用 `NX_DEFAULT_PATH`，不读取 Manager 的 PATH；其他变量在 Unit 条目未命中时才查解析进程环境。不做递归展开；未定义且没有 `:-default` 的变量是解析错误。
 - 路径、监听地址、依赖名不做引号解码。需要空格时，由对应指令自己的语法决定（例如 `Environment` 只取第一个 `=` 之后的全部文本）。
 - 因此“systemd 的带引号 value”在 Nexora 里不保证等价：引用 systemd 配置时，不能假设 `"` 或 `\"` 会被解码。
 

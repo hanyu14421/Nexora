@@ -61,13 +61,17 @@ static const char *lookup(const char *name, size_t len, const char *const *entri
         return NX_DEFAULT_PATH;
     }
     {
-        char key[64];
-        if (len >= sizeof(key)) {
+        char *key = malloc(len + 1u);
+        const char *value;
+
+        if (key == NULL) {
             return NULL;
         }
         memcpy(key, name, len);
         key[len] = '\0';
-        return getenv(key);
+        value = getenv(key);
+        free(key);
+        return value;
     }
 }
 

@@ -6,6 +6,7 @@
 #include "nexora/config/unit.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 static int parse_text_as(const char *name, const char *text, nx_unit *unit, nx_unit_diag *diag)
 {
@@ -118,6 +119,17 @@ static void nx_test_environment_expansion(void)
     NX_CHECK(unit.has_working_directory);
     NX_CHECK_STR(unit.working_directory, "/srv");
 
+    NX_CHECK(parse_text_as("expand_path",
+                           "[Service]\nExecStart=/bin/true\n"
+                           "Environment=BEFORE=${PATH}\n"
+                           "Environment=PATH=\n"
+                           "Environment=AFTER=${PATH}\n",
+                           &unit, &diag));
+    NX_CHECK_INT(unit.environment_count, 3);
+    NX_CHECK_STR(unit.environment[0], "BEFORE=" NX_DEFAULT_PATH);
+    NX_CHECK_STR(unit.environment[1], "PATH=");
+    NX_CHECK_STR(unit.environment[2], "AFTER=");
+
     NX_CHECK(!parse_text_as("expand_missing",
                             "[Service]\nExecStart=/bin/true\nEnvironment=A=$NX_TEST_ENV_MISSING\n",
                             &unit, &diag));
@@ -130,6 +142,28 @@ static void nx_test_environment_expansion(void)
                             "[Service]\nExecStart=/bin/true\nWorkingDirectory=$NX_TEST_ENV_MISSING\n",
                             &unit, &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "undefined environment variable") != NULL);
+}
+
+static void nx_test_long_environment_name_is_lookup_able(void)
+{
+    char name[96];
+    char text[512];
+    nx_unit unit;
+    nx_unit_diag diag;
+    size_t i;
+
+    name[0] = 'L';
+    for (i = 1; i < sizeof(name) - 1u; i++) {
+        name[i] = 'A';
+    }
+    name[sizeof(name) - 1u] = '\0';
+    NX_CHECK_INT(setenv(name, "hostvalue", 1), 0);
+    (void)snprintf(text, sizeof(text),
+                   "[Service]\nExecStart=/bin/true\nEnvironment=LONG=${%s}\n", name);
+    NX_CHECK(parse_text_as("longenv", text, &unit, &diag));
+    NX_CHECK_INT(unit.environment_count, 1);
+    NX_CHECK_STR(unit.environment[0], "LONG=hostvalue");
+    (void)unsetenv(name);
 }
 
 static void nx_test_unknown_directive_is_rejected(void)
@@ -354,6 +388,7 @@ int main(void)
     NX_TEST_BEGIN();
     NX_RUN(nx_test_good_unit);
     NX_RUN(nx_test_environment_expansion);
+    NX_RUN(nx_test_long_environment_name_is_lookup_able);
     NX_RUN(nx_test_unknown_directive_is_rejected);
     NX_RUN(nx_test_duplicate_and_missing_keys);
     NX_RUN(nx_test_run_in_cgroup_paths_are_validated);

@@ -59,6 +59,10 @@ static int child_apply_plan(const nx_fd_plan *plan)
     if (plan->count > NX_ACTIVATION_FD_MAX) {
         return EINVAL;
     }
+    /* Nexora never synthesizes LISTEN_PID, but the Manager may itself have
+     * inherited a stale one. Clear it unconditionally so a service cannot
+     * mistake that unrelated PID for its own activation identity. */
+    (void)unsetenv("LISTEN_PID");
     for (i = 0; i < plan->count; i++) {
         if (plan->bindings[i].source_fd < 0) {
             return EINVAL;
