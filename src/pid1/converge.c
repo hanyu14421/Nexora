@@ -49,7 +49,9 @@ static bool kernel_or_dead_process(pid_t pid)
     (void)snprintf(path, sizeof(path), "/proc/%ld/cmdline", (long)pid);
     fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        return true;
+        /* A hidden /proc entry is not proof of a dead process. Treat it as
+         * live so a permission-restricted namespace never shortens the wait. */
+        return false;
     }
     n = read(fd, &byte, 1);
     (void)close(fd);
