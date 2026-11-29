@@ -154,6 +154,8 @@ PID 1 模式启动时按阶段打印：
 - `recovery` 默认取同名 Unit，`--recovery=none` 关闭；没有 recovery 或 recovery 启动失败时
   请求 `poweroff`，不留下 PID 1 空转；
 - recovery Unit 退出后不自动重启 boot，也不自动 reboot，操作者通过控制面决定下一步；
+- `--recovery-mode=prompt` 可在 host 控制台显示 `e/r/p/h` 菜单，`nx ctl recovery` 提供手动
+  入口；两者都只提交请求，实际停/启由 runtime 完成；
 - namespace init 不启用自动 recovery，服务停止后仍按容器语义退出。
 
 更完整的配置、状态机和与 Dinit/OpenRC/systemd 的取舍见
@@ -178,7 +180,7 @@ PID 1 模式启动时按阶段打印：
 - systemd 式 re-exec、SIGRTMIN 特殊目标映射与 watchdog；
 - cgroup 控制器委派（`cgroup.subtree_control`）、资源限制/统计；`init.scope` 收养与停机收敛已实现，但不以 `cgroup.kill` 作为最终信号选择；
 - `/dev` 设备节点管理与 console 所有权移交；
-- recovery 的交互式菜单、boot 尝试次数持久化与连续失败升级策略；
+- boot 尝试次数持久化与连续失败升级策略；
 - host init 真实 `reboot()` 路径的生产级验证；普通 CI 不触发真实关机。
 
 ## 为什么未实现接口返回失败

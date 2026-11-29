@@ -327,13 +327,14 @@ nx_error nx_runtime_start(nx_runtime *runtime)
         }
         runtime->ipc.shutdown_request = nx_runtime_ipc_shutdown_request;
         runtime->ipc.shutdown_ctx = runtime;
+        runtime->ipc.recovery_request = nx_runtime_ipc_recovery_request;
+        runtime->ipc.recovery_ctx = runtime;
     }
     runtime->started = true;
     runtime_emit(runtime, NX_EVENT_OPERATION, "runtime", NULL, NX_OK,
                  "runtime started");
     return NX_OK;
 }
-
 static void activation_rearm_add(nx_runtime *runtime, const char *service)
 {
     for (unsigned i = 0; i < runtime->activation_rearm_count; i++) {
@@ -349,7 +350,6 @@ static void activation_rearm_add(nx_runtime *runtime, const char *service)
                    NX_UNIT_NAME_MAX, "%s", service);
     runtime->activation_rearm_count++;
 }
-
 static void activation_rearm_step(nx_runtime *runtime)
 {
     unsigned i = 0;

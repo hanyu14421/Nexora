@@ -2,6 +2,7 @@
 
 #include "recovery-internal.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -47,6 +48,14 @@ static void fail_closed(nx_runtime *runtime, const char *reason)
     runtime->recovery_active = false;
     recovery_emit(runtime, runtime->boot_unit, NX_ERR_UNSUPPORTED, reason);
     (void)nx_runtime_request_shutdown(runtime, "poweroff");
+}
+
+nx_error nx_runtime_ipc_recovery_request(const char *reason, void *ctx)
+{
+    return nx_runtime_request_recovery((nx_runtime *)ctx,
+                                      reason == NULL || reason[0] == '\0'
+                                          ? "control plane recovery request"
+                                          : reason);
 }
 
 nx_error nx_runtime_configure_boot(nx_runtime *runtime, const char *boot,
@@ -120,6 +129,17 @@ nx_error nx_runtime_request_recovery(nx_runtime *runtime, const char *reason)
     set_reason(runtime, reason == NULL ? "manual recovery request" : reason);
     runtime->recovery_requested = true;
     return NX_OK;
+}
+
+void nx_runtime_set_recovery_prompt(nx_runtime *runtime, nx_recovery_prompt_fn prompt,
+                                    void *ctx)
+{
+    if (runtime == NULL) {
+        return;
+    }
+    runtime->recovery_prompt = prompt;
+    runtime->recovery_prompt_ctx = ctx;
+    runtime->recovery_prompted = false;
 }
 
 bool nx_runtime_recovery_active(const nx_runtime *runtime)
@@ -215,6 +235,41 @@ void nx_runtime_recovery_step(nx_runtime *runtime)
         }
     }
 
+    if (runtime->recovery_requested && runtime->recovery_prompt != NULL &&
+        !runtime->recovery_prompted && !runtime->recovery_attempted) {
+        int choice;
+
+        runtime->recovery_prompted = true;
+        choice = runtime->recovery_prompt(runtime->recovery_prompt_ctx,
+                                          runtime->recovery_reason,
+                                          runtime->recovery_unit[0] != '\0');
+        switch (choice == 0 ? 0 : tolower(choice)) {
+        case 'r':
+            (void)nx_runtime_request_shutdown(runtime, "reboot");
+            runtime->recovery_requested = false;
+            break;
+        case 'p':
+            (void)nx_runtime_request_shutdown(runtime, "poweroff");
+            runtime->recovery_requested = false;
+            break;
+        case 'h':
+            (void)nx_runtime_request_shutdown(runtime, "halt");
+            runtime->recovery_requested = false;
+            break;
+        case 'e':
+            if (runtime->recovery_unit[0] == '\0') {
+                (void)nx_runtime_request_shutdown(runtime, "poweroff");
+                runtime->recovery_requested = false;
+            }
+            break;
+        default:
+            if (runtime->recovery_unit[0] == '\0') {
+                (void)nx_runtime_request_shutdown(runtime, "poweroff");
+                runtime->recovery_requested = false;
+            }
+            break;
+        }
+    }
     if (runtime->recovery_requested && !runtime->recovery_attempted) {
         (void)enter_recovery(runtime);
     }

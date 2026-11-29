@@ -47,6 +47,7 @@ static void usage(FILE *out, const char *argv0)
                   "  restart UNIT         ask the runtime to restart a Unit\n"
                   "  reload UNIT          ask the runtime to reload a Unit\n"
                   "  shutdown [ACTION]    orderly stop; ACTION=poweroff|reboot|halt\n"
+                  "  recovery             enter the configured recovery service\n"
                   "  subscribe [since=N]  follow runtime events (Ctrl-C to stop)\n"
                   "          --once      print one event, then exit\n"
                   "\n"
@@ -79,7 +80,6 @@ static bool join_path(char *out, size_t cap, const char *base, const char *suffi
     memcpy(out + base_len, suffix, suffix_len + 1u);
     return true;
 }
-
 static bool set_nonblock(int fd)
 {
     int flags = fcntl(fd, F_GETFL, 0);
@@ -89,7 +89,6 @@ static bool set_nonblock(int fd)
     }
     return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
 }
-
 static int wait_fd(int fd, short events, int timeout_ms)
 {
     struct pollfd pfd;
@@ -435,7 +434,8 @@ int nx_ctl_cli(int argc, char **argv)
         return 0;
     }
     if (strcmp(command, "ping") != 0 && strcmp(command, "list") != 0 &&
-        strcmp(command, "shutdown") != 0 && strcmp(command, "subscribe") != 0 &&
+        strcmp(command, "shutdown") != 0 && strcmp(command, "recovery") != 0 &&
+        strcmp(command, "subscribe") != 0 &&
         !command_needs_unit(command)) {
         (void)fprintf(stderr, "nx ctl: unknown command '%s'\n", command);
         usage(stderr, argv[0]);

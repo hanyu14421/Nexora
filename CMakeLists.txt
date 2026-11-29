@@ -331,7 +331,7 @@ nx_apply_warnings(nx-check)
 add_executable(nx-monitor src/cli/nx-monitor.c src/cli/nx-ctl.c)
 nx_apply_warnings(nx-monitor)
 
-add_library(nexora_cli_runtime STATIC src/cli/runtime.c)
+add_library(nexora_cli_runtime STATIC src/cli/runtime.c src/cli/recovery-prompt.c)
 target_link_libraries(nexora_cli_runtime PUBLIC nexora_runtime nexora_environment)
 nx_apply_warnings(nexora_cli_runtime)
 

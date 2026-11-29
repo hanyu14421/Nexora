@@ -213,6 +213,73 @@ static void nx_test_group_boot_failure_enters_recovery(void)
     nx_runtime_close(&runtime);
 }
 
+static int recovery_prompt_choice;
+
+static int choose_recovery(void *ctx, const char *reason, bool recovery_available)
+{
+    (void)ctx;
+    (void)reason;
+    (void)recovery_available;
+    return recovery_prompt_choice;
+}
+
+static void nx_test_prompt_can_reboot(void)
+{
+    char root[256];
+    char state[320];
+    nx_runtime runtime;
+
+    if (!nx_tmp_make(root, sizeof(root), "recovery-prompt-reboot")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    NX_CHECK(write_boot(root,
+                        "[Lifecycle]\nKind=scripted\n[Service]\n"
+                        "ExecStart=/bin/sh -c 'exit 7'\nTimeoutStartSec=2\n"));
+    NX_CHECK(write_recovery(root));
+    recovery_prompt_choice = 'r';
+    nx_runtime_init(&runtime);
+    NX_CHECK_INT(nx_runtime_load(&runtime, root, state, "none", NULL), NX_OK);
+    NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
+    NX_CHECK_INT(nx_runtime_configure_boot(&runtime, "boot", "recovery"), NX_OK);
+    nx_runtime_set_recovery_prompt(&runtime, choose_recovery, NULL);
+    NX_CHECK_INT(nx_runtime_start_boot(&runtime), NX_OK);
+    NX_CHECK(wait_for_shutdown(&runtime));
+    NX_CHECK(!nx_runtime_recovery_active(&runtime));
+    NX_CHECK(strcmp(runtime.shutdown_action, "reboot") == 0);
+    NX_CHECK_INT(nx_runtime_stop(&runtime), NX_OK);
+    nx_runtime_close(&runtime);
+}
+
+static void nx_test_prompt_can_enter_recovery(void)
+{
+    char root[256];
+    char state[320];
+    nx_runtime runtime;
+
+    if (!nx_tmp_make(root, sizeof(root), "recovery-prompt-enter")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    NX_CHECK(write_boot(root,
+                        "[Lifecycle]\nKind=scripted\n[Service]\n"
+                        "ExecStart=/bin/sh -c 'exit 7'\nTimeoutStartSec=2\n"));
+    NX_CHECK(write_recovery(root));
+    recovery_prompt_choice = 'e';
+    nx_runtime_init(&runtime);
+    NX_CHECK_INT(nx_runtime_load(&runtime, root, state, "none", NULL), NX_OK);
+    NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
+    NX_CHECK_INT(nx_runtime_configure_boot(&runtime, "boot", "recovery"), NX_OK);
+    nx_runtime_set_recovery_prompt(&runtime, choose_recovery, NULL);
+    NX_CHECK_INT(nx_runtime_start_boot(&runtime), NX_OK);
+    NX_CHECK(wait_for_recovery(&runtime));
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "recovery"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_runtime_stop(&runtime), NX_OK);
+    nx_runtime_close(&runtime);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -221,5 +288,7 @@ int main(void)
     NX_RUN(nx_test_boot_failure_without_recovery_fails_closed);
     NX_RUN(nx_test_explicit_shutdown_is_not_boot_failure);
     NX_RUN(nx_test_manual_recovery_stops_boot);
+    NX_RUN(nx_test_prompt_can_reboot);
+    NX_RUN(nx_test_prompt_can_enter_recovery);
     NX_TEST_END();
 }

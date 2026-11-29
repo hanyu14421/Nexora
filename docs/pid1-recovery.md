@@ -22,6 +22,8 @@ OpenRC 的 `single` runlevel；后者仍可作为运维人员的手动入口，�
 - `boot` 与 `recovery` 必须是已加载的 Unit，且不能同名；配置错误在启动阶段 fail fast。
 - `recovery` Unit 应只依赖早期挂载和最小控制台资源，不依赖正常业务服务；它由 root 拥有，
   且只有显式配置时才生效。
+- `--recovery-mode=auto|prompt`：默认 `auto`；`prompt` 只在 host PID 1 且控制台可写时安装
+  交互菜单，无控制台时回退到 `auto`。
 
 ## 状态机
 
@@ -38,6 +40,17 @@ OpenRC 的 `single` runlevel；后者仍可作为运维人员的手动入口，�
 正常 `shutdown` 请求不触发 recovery。boot 成功后被操作者显式 `stop` 也不当成启动失败；
 只有 `FAILED` 才视为启动事务失败。
 
+## 交互恢复
+
+`--recovery-mode=prompt` 在 boot failure 时调用 `nx_recovery_prompt_console()`：
+
+- 有 recovery Unit：显示 `[e]nter recovery [r]eboot [p]oweroff [h]alt`；
+- 无 recovery Unit：只显示 `[r]eboot [p]oweroff [h]alt`；
+- 读取 `/dev/console` 或 `/dev/tty`，30 秒无输入按可用 recovery/`poweroff` 回退；
+- 回调只能返回一个字符，不能直接执行命令；runtime 再走 `nx_runtime_request_recovery()` 或
+  `nx_runtime_request_shutdown()`，保持单一生命周期所有者。
+- `nx ctl recovery` 是同一入口的控制面命令，用于 OpenRC 式手动进入 recovery。
+
 ## 进入 recovery
 
 - 先 `nx_manager_shutdown()` 停掉失败启动留下的全部 Unit；这一步同时取消部分启动的依赖。
@@ -52,25 +65,26 @@ OpenRC 的 `single` runlevel；后者仍可作为运维人员的手动入口，�
 
 | 参考 | 采用的部分 | 不采用的部分 |
 | --- | --- | --- |
-| Dinit | boot transaction 失败后启动专用 `recovery` service；停止失败启动后再进入 recovery | 交互式 `(r)eboot/(e)covery/(s)tart/(p)oweroff` 提示暂未实现 |
+| Dinit | boot transaction 失败后启动专用 `recovery` service；停止失败启动后再进入 recovery | `s`（重启 boot 序列）暂未实现；交互式 `e/r/p/h` 已实现 |
 | OpenRC | `single`/手动恢复作为未来控制面入口的语义参考 | OpenRC runlevel 不是自动 boot-failure 检测器 |
 | systemd | 只吸收 fail-closed、有限重试、控制面可观察三条安全原则 | 不引入 target 图、`OnFailure`、transaction/generator |
 
 ## 测试
 
-`tests/integration/test_runtime_recovery.c` 覆盖 79 checks：
+`tests/integration/test_runtime_recovery.c` 覆盖：
 
 - boot 启动失败后停掉 boot 并启动 recovery，且不触发 shutdown；
 - 无 recovery 时 boot 失败 fail-closed 到 `poweroff`；
 - 显式 shutdown 不会被误判为 boot failure；
-- 手动 `nx_runtime_request_recovery()` 先停 boot 再进入 recovery。
+- 手动 `nx_runtime_request_recovery()` 先停 boot 再进入 recovery；
+- `prompt` 回调选择 `e` 进入 recovery、选择 `r` 请求 reboot；
+- group boot 的依赖启动失败也会进入 recovery。
 
 `tests/integration/test_real_environment.c` 继续覆盖 namespace init 的退出路径；真实 host
 `reboot()` 和 recovery 交互式提示仍需宿主机/一次性测试机验收。
 
 ## 仍未实现
 
-- 交互式 recovery 菜单与键盘输入；
 - boot 尝试次数持久化、连续失败后的策略升级；
 - logind 式 session 收养和 recovery session 的控制终端语义；
 - recovery 期间对网络、认证、凭据的最小化策略。

@@ -242,6 +242,19 @@ void nx_ipc_handle_command(nx_ipc_server *ipc, nx_ipc_client *client, char *line
                           "ERR shutdown req=%" PRIu64 " result=%s action=%s\n", req,
                           nx_error_name(err), action);
         }
+    } else if (strcmp(cmd, "recovery") == 0) {
+        nx_error err = NX_ERR_UNSUPPORTED;
+
+        if (ipc->recovery_request != NULL) {
+            err = ipc->recovery_request(arg, ipc->recovery_ctx);
+        }
+        if (err == NX_OK) {
+            (void)nx_ipc_appendf(client, "OK recovery req=%" PRIu64 "\n", req);
+        } else {
+            (void)nx_ipc_appendf(client,
+                          "ERR recovery req=%" PRIu64 " result=%s\n", req,
+                          nx_error_name(err));
+        }
     } else if (strcmp(cmd, "subscribe") == 0) {
         uint64_t since = nx_event_bus_latest(ipc->events);
         client->subscribed = true;

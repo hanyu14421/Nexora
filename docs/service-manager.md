@@ -928,6 +928,7 @@ reload <unit>
 subscribe [since=<seq>]
 unsubscribe
 shutdown [poweroff|reboot|halt]
+recovery
 ping
 quit
 ```
@@ -1030,7 +1031,7 @@ Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有
 到达终态的 status。`list` 会持续读到 `END`。`ERR`、超时与服务端断连均返回 1，
 用法错误返回 2。连接和收发各有 2 秒超时。
 
-已支持：`ping`、`list`、`status`、`start`、`stop`、`restart`、`reload`、`shutdown`、`subscribe`。
+已支持：`ping`、`list`、`status`、`start`、`stop`、`restart`、`reload`、`shutdown`、`recovery`、`subscribe`。
 `shutdown [poweroff|reboot|halt]` 请求有序停机；普通 `nx-runtime` 只停止服务并退出，PID 1
 入口在服务停止后收敛可见 PID namespace 内剩余进程，再按动作执行最终 `sync()` 与 `reboot()`。
 
@@ -1073,6 +1074,8 @@ NXIPC/1 的 `start/stop` 语义：
   `FAILED`，runtime 先 `nx_manager_shutdown()` 再异步启动 recovery；
 - recovery 期间 socket/timer 激活暂停，避免普通 Unit 被重新拉起；recovery 退出不自动重启
   boot，操作者通过控制面选择下一步；
+- `--recovery-mode=prompt` 在 host 控制台提供 `e/r/p/h` 菜单；`nx ctl recovery` 提供手动
+  入口；两者都只提交请求，不直接停/启 Unit；
 - 没有 recovery 或 recovery 启动失败时 fail-closed 为 `poweroff`；namespace init 不自动进入
   recovery。
 

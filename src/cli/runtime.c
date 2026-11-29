@@ -2,6 +2,7 @@
 
 #include "runtime-main.h"
 
+#include "recovery-prompt.h"
 #include "nexora/runtime/runtime.h"
 
 #include "nexora/pid1/bootstrap.h"
@@ -90,10 +91,12 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
     const char *log_module = NULL;
     const char *boot_arg = NULL;
     const char *recovery_arg = NULL;
+    const char *recovery_mode_arg = NULL;
     const char *boot_name = NULL;
     const char *recovery_name = NULL;
     bool boot_explicit = false;
     bool recovery_explicit = false;
+    bool recovery_prompt_mode = false;
     nx_log_level log_level = NX_LOG_INFO;
     nx_pid1_stage pid1_stage = NX_PID1_STAGE_NONE;
     nx_pid1_console boot_console = {-1, false};
@@ -146,6 +149,16 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
         }
         if (option(argv[i], "--recovery=", &recovery_arg)) {
             recovery_explicit = true;
+            continue;
+        }
+        if (option(argv[i], "--recovery-mode=", &recovery_mode_arg)) {
+            if (strcmp(recovery_mode_arg, "prompt") == 0) {
+                recovery_prompt_mode = true;
+            } else if (strcmp(recovery_mode_arg, "auto") != 0) {
+                (void)fprintf(stderr, "invalid recovery mode: %s\n", recovery_mode_arg);
+                usage(argv[0]);
+                return 2;
+            }
             continue;
         }
         {
@@ -300,6 +313,10 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
                 nx_pid1_console_close(&boot_console);
             }
             return 1;
+        }
+        if (recovery_prompt_mode && pid1_mode && host_init) {
+            nx_runtime_set_recovery_prompt(&runtime, nx_recovery_prompt_console,
+                                           &boot_console);
         }
     }
     if (pid1_mode) {

@@ -25,6 +25,14 @@ extern "C" {
 
 #define NX_RUNTIME_PATH_MAX 512
 
+/* Dinit-compatible recovery choice callback. It is called once per failed
+ * boot transaction when interactive recovery is enabled. Return 'e' for
+ * recovery, 'r' for reboot, 'p' for poweroff, 'h' for halt, or 0 to use the
+ * non-interactive fallback (recovery when configured, otherwise poweroff).
+ * It may block while the console is being read; the runtime loop is already
+ * in the boot-failure path, not in steady-state supervision. */
+typedef int (*nx_recovery_prompt_fn)(void *ctx, const char *reason, bool recovery_available);
+
 typedef struct {
     nx_manager manager;
     nx_activation activation;
@@ -64,6 +72,9 @@ typedef struct {
     bool recovery_reached_running;
     bool recovery_done;
     bool recovery_unsupported;
+    bool recovery_prompted;
+    nx_recovery_prompt_fn recovery_prompt;
+    void *recovery_prompt_ctx;
     char boot_unit[NX_UNIT_NAME_MAX];
     char recovery_unit[NX_UNIT_NAME_MAX];
     char recovery_reason[128];
@@ -111,6 +122,10 @@ nx_error nx_runtime_start_boot(nx_runtime *runtime);
  * the stop/start transaction. Returns NX_ERR_UNSUPPORTED without a recovery
  * unit. */
 nx_error nx_runtime_request_recovery(nx_runtime *runtime, const char *reason);
+/* Install the interactive recovery prompt. Passing NULL restores automatic
+ * recovery; the callback is only consulted when recovery is configured. */
+void nx_runtime_set_recovery_prompt(nx_runtime *runtime, nx_recovery_prompt_fn prompt,
+                                    void *ctx);
 bool nx_runtime_recovery_active(const nx_runtime *runtime);
 const char *nx_runtime_recovery_reason(const nx_runtime *runtime);
 
