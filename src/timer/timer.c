@@ -245,12 +245,23 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
     for (i = 0; i < timers->unit_count; i++) {
         nx_timer_unit *unit = &timers->units[i];
         nx_timer_runtime *rt = &timers->runtimes[i];
-        nx_service_state state = nx_manager_state(mgr, unit->service);
+        nx_service_observation obs;
+        nx_service_state state;
         size_t j;
 
+        if (!nx_manager_service_observation(mgr, unit->service, &obs)) {
+            (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                           "timer '%s' refers to unknown service '%s'", unit->name,
+                           unit->service);
+            return NX_ERR_NOT_FOUND;
+        }
+        state = obs.state;
         memset(rt, 0, sizeof(*rt));
-        rt->last_state = state;
         rt->have_service_state = true;
+        rt->transition_cursor = obs.transition_seq;
+        rt->observed_active_ms = obs.last_active_ms;
+        rt->observed_inactive_ms = obs.last_inactive_ms;
+        rt->active_observed = state == NX_SERVICE_RUNNING;
         if (unit->persistent) {
             int stamp_state = nx_timer_stamp_read(timers, unit, &rt->last_trigger_wall);
             if (stamp_state == NX_STAMP_INVALID) {
@@ -281,12 +292,12 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
             } else if (kind == NX_TIMER_TRIGGER_UNIT_ACTIVE) {
                 if (state == NX_SERVICE_RUNNING) {
                     nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now,
-                                                   nx_manager_state_since_ms(mgr, unit->service) * 1000ULL);
+                                                   obs.state_since_ms * 1000ULL);
                 }
             } else if (kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
                 if (state_is_inactive(state)) {
                     nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now,
-                                                   nx_manager_state_since_ms(mgr, unit->service) * 1000ULL);
+                                                   obs.state_since_ms * 1000ULL);
                 }
             } else {
                 nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now, 0);
@@ -295,37 +306,6 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
     }
     timers->started = true;
     return NX_OK;
-}
-
-static void observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
-                            nx_timer_runtime *rt, nx_service_state state, uint64_t mono_start,
-                            uint64_t boot_now, uint64_t mono_now)
-{
-    uint64_t state_us = nx_manager_state_since_ms(mgr, unit->service) * 1000ULL;
-    size_t i;
-
-    if (!rt->have_service_state) {
-        rt->have_service_state = true;
-        rt->last_state = state;
-        return;
-    }
-    if (state == NX_SERVICE_RUNNING && rt->last_state != NX_SERVICE_RUNNING) {
-        for (i = 0; i < unit->trigger_count; i++) {
-            if (unit->triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE) {
-                nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now, state_us);
-            }
-        }
-    }
-    if (state_is_inactive(state) &&
-        (!state_is_inactive(rt->last_state) || rt->arm_inactive_after_start)) {
-        for (i = 0; i < unit->trigger_count; i++) {
-            if (unit->triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
-                nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now, state_us);
-            }
-        }
-        rt->arm_inactive_after_start = false;
-    }
-    rt->last_state = state;
 }
 
 static bool earliest_due(nx_timers *timers, uint64_t now, size_t *index, size_t *trigger,
@@ -526,8 +506,7 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
         for (i = 0; i < timers->unit_count; i++) {
             nx_timer_unit *unit = &timers->units[i];
             nx_timer_runtime *rt = &timers->runtimes[i];
-            observe_service(mgr, unit, rt, nx_manager_state(mgr, unit->service), mono_start,
-                            boot_now, now);
+            nx_timer_observe_service(mgr, unit, rt, mono_start, boot_now, now);
             detect_clock_changes(unit, rt, now, wall_now);
         }
         if (earliest_due(timers, now, &index, &trigger, &due)) {
@@ -543,16 +522,12 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
                             : nx_manager_start_from(
                                   mgr, unit->service, NX_ACTIVATION_TIMER);
             event->error = start_err;
-            /* Leave last_state unchanged so the next observe_service() sees
-             * the transition into RUNNING and arms OnUnitActiveSec relative
-             * to the manager's activation timestamp. Do not arm it here for
-             * an already-running service: a firing trigger must not reset
-             * the schedule. A successful start may also run and return to
-             * inactive before the next timer poll, so arm OnUnitInactiveSec
-             * for that missed transition as well. */
-            if (start_err == NX_OK) {
-                rt->arm_inactive_after_start = true;
-            }
+            /* Do not arm anything from the mere acceptance of the start
+             * request. The manager's transition log is the source of truth:
+             * a real RUNNING entry arms OnUnitActiveSec, and only a RUNNING
+             * entry followed by STOPPED/FAILED arms OnUnitInactiveSec. A
+             * start that fails in STARTING therefore cannot look like a
+             * completed run. */
             if (start_err != NX_OK) {
                 (void)snprintf(timers->last_error, sizeof(timers->last_error),
                                "timer '%s' could not start '%s': %s", unit->name,

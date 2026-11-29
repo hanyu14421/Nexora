@@ -29,6 +29,7 @@ extern "C" {
 #define NX_SERVICE_FDNAME_MAX 48
 #define NX_INSTANCE_MAX 8
 #define NX_JOB_MAX 8
+#define NX_SERVICE_TRANSITION_LOG 16
 
 typedef struct nx_manager nx_manager;
 
@@ -83,6 +84,21 @@ typedef struct {
 } nx_job;
 
 typedef struct {
+    uint64_t seq; /* monotonic per service; never reused */
+    uint64_t at_ms;
+    nx_service_state from;
+    nx_service_state to;
+} nx_service_transition;
+
+typedef struct {
+    nx_service_state state;
+    uint64_t state_since_ms;
+    uint64_t transition_seq;
+    uint64_t last_active_ms;   /* most recent entry into RUNNING */
+    uint64_t last_inactive_ms; /* most recent entry into STOPPED/FAILED */
+} nx_service_observation;
+
+typedef struct {
     nx_unit unit;
     nx_manager *owner; /* set on load; used only for event emission */
     /* Read-only outside state.c; every transition goes through the engine. */
@@ -92,6 +108,11 @@ typedef struct {
     bool group_kill_sent;
     /* Monotonic timestamp of the last successful lifecycle transition. */
     uint64_t state_since_ms;
+    uint64_t transition_seq;
+    uint64_t last_active_ms;
+    uint64_t last_inactive_ms;
+    nx_service_transition transitions[NX_SERVICE_TRANSITION_LOG];
+    size_t transition_next;
 
     /* ExecStop helper is manager-owned supervision, not a stack temporary. */
     nx_proc exec_stop;
@@ -279,6 +300,18 @@ const char *nx_manager_cleanup_error_message(const nx_manager *mgr);
 /* Monotonic time of the unit's last lifecycle transition. Returns 0 when the
  * unit is unknown. */
 uint64_t nx_manager_state_since_ms(const nx_manager *mgr, const char *name);
+
+/* Current state plus the historical timestamps needed by a polling consumer
+ * that may have missed an intermediate transition. */
+bool nx_manager_service_observation(const nx_manager *mgr, const char *name,
+                                    nx_service_observation *out);
+/* Copy up to `max` transitions newer than `after_seq`, in sequence order.
+ * `lost` is set when the ring no longer holds the first transition the caller
+ * needed, or when the result was truncated; callers must then reconcile from
+ * the observation timestamps instead of guessing that nothing happened. */
+size_t nx_manager_transitions_since(const nx_manager *mgr, const char *name,
+                                    uint64_t after_seq, nx_service_transition *out,
+                                    size_t max, bool *lost);
 
 /* Unified event hook. The hook runs after a legal transition and after each
  * control operation; it must copy and return, never block. */

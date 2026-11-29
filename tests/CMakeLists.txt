@@ -170,6 +170,7 @@ add_dependencies(test_service_reload nx-manager)
 target_include_directories(test_service_reload PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}/../src/service)
 nx_add_test(test_timer_config unit/test_timer_config.c nexora_timer)
+nx_add_test(test_timer_transitions unit/test_timer_transitions.c nexora_timer)
 nx_add_test(test_timer_runtime integration/test_timer_runtime.c nexora_timer)
 nx_add_test(test_timer_persist_recovery integration/test_timer_persist_recovery.c nexora_timer)
 nx_add_test(test_runtime integration/test_runtime.c nexora_runtime)

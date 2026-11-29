@@ -607,9 +607,13 @@ Unit=backup.service
   `OnUnitActiveSec` 以 manager 记录的服务进入 `running` 的真实单调时刻为基准，`OnUnitInactiveSec`
   同理使用进入 `stopped/failed` 的时刻；Timer 启动时若服务已经在目标状态，会按已经过去的时长
   计算，而不是从 Timer 启动重新计时。`OnUnitActiveSec` 只在服务状态迁移到 `running` 时布防一次，
-  触发后不会因为服务仍在运行而反复重排，也不会被其它 trigger 重置。`OnUnitInactiveSec` 在触发
-  拉起服务后会记住这次启动；若服务在两次 Timer poll 之间完成启动并退出，仍会按实际 inactive
-  时刻重新布防。
+  触发后不会因为服务仍在运行而反复重排，也不会被其它 trigger 重置。
+- Manager 为每个服务保留最近 16 条带单调序号的状态迁移；每个 Timer 用自己的游标消费，同一条
+  迁移不会被重复处理。服务在两次 poll 之间完成 `starting → running → stopped/failed` 时，
+  `OnUnitActiveSec` 仍按真实 `running` 时刻布防，`OnUnitInactiveSec` 也按真实 inactive 时刻布防。
+  只有观察到真实的 `running` 迁移后，后续 inactive 才会被视为“运行后退出”；`starting → failed`
+  不会误布防 inactive。环形记录溢出时 Timer 回退到 manager 保存的最近 active/inactive 时刻，
+  不静默假定没有变化。
 - `OnClockChange=yes` 在 wall clock 与 monotonic clock 的偏差超过 2 秒时触发；
   `OnTimezoneChange=yes` 在本地 UTC offset 变化，或 `/etc/localtime` 目标/身份、`/etc/timezone`
   内容变化时触发；因此两个 offset 相同的时区切换也不会漏报。runtime 测试还通过注入
@@ -789,6 +793,7 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
   path 删除、所有权清空，且 pending 清理期间 start 返回 `NX_ERR_CONFLICT`。
 - `test_timer_config`：`.timer` 合法子集、默认值、时长/日历校验、未知指令、重复键、缺失触发项、Persistent 约束、非法日期、目录加载。
 - `test_timer_runtime`（真实管理器/子进程）：OnActiveSec、OnStartupSec + OnBootSec、OnUnitActiveSec 重复触发、OnUnitInactiveSec 退出后再次触发、Persistent 错过 calendar、缺少状态目录拒绝、AccuracySec 合并上界。
+- `test_timer_transitions`：迁移记录顺序/容量/丢失标记；`starting → failed` 不布防 inactive；`running → failed` 在两次 poll 之间仍布防 active/inactive；定时器真实触发后服务启动失败不会误布防 inactive。
 - `test_service_manager`（真实子进程）：
   - 启动、状态、重启、停止；
   - 依赖先启动、依赖者后启动，两个无关服务同时存活；

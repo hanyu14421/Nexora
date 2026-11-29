@@ -147,11 +147,13 @@ typedef struct {
     bool elapsed;
 
     bool have_service_state;
-    nx_service_state last_state;
-    /* A trigger just started the service. The service may run and return to
-     * inactive between two timer polls; remember to re-arm OnUnitInactiveSec
-     * from its actual inactive timestamp even if we never observed RUNNING. */
-    bool arm_inactive_after_start;
+    /* Cursor into the manager's bounded transition log. Each Timer unit
+     * consumes a transition at most once, even when several state changes
+     * happen between two polls. */
+    uint64_t transition_cursor;
+    uint64_t observed_active_ms;
+    uint64_t observed_inactive_ms;
+    bool active_observed;
     bool have_last_trigger;
     time_t last_trigger_wall;
 
