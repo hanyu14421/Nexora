@@ -1,0 +1,96 @@
+name: fuzz-ci
+
+# Dedicated Nexora Stateful Fuzz workflow.
+# This workflow intentionally does not run the build matrix, sanitizers,
+# static analyzers, distro jobs, or the regular test suite.
+on:
+  push:
+    branches:
+      - chatgpt-deep-ci
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, or commit SHA to fuzz"
+        required: true
+        default: "chatgpt-deep-ci"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stateful-fuzz:
+    name: NSF / libFuzzer campaigns
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Select source ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+
+      - name: Install Clang and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build
+
+      - name: Configure dedicated fuzz build
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang --version
+          cmake -S . -B build-fuzz -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang \
+            -DNEXORA_WERROR=ON \
+            -DNEXORA_LTO=OFF \
+            -DNEXORA_BUILD_TESTS=OFF \
+            -DNEXORA_BUILD_FUZZERS=ON
+
+      - name: Build fuzz targets only
+        run: |
+          cmake --build build-fuzz --parallel 2 --target \
+            nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions
+
+      - name: Run bounded fuzz campaigns
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/fuzz-artifacts evidence/corpus
+          cp -R fuzz/corpus/. evidence/corpus/
+
+          ./build-fuzz/nx-fuzz-unit evidence/corpus/unit \
+            -max_len=32768 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=60 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-mountinfo evidence/corpus/mountinfo \
+            -max_len=65536 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=60 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-lifecycle evidence/corpus/lifecycle \
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=60 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-timer-transitions evidence/corpus/timer-transitions \
+            -max_len=512 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=60 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+      - name: Upload Fuzz evidence and crash artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-fuzz-evidence
+          path: evidence/
+          if-no-files-found: warn
