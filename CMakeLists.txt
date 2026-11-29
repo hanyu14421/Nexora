@@ -489,6 +489,21 @@ if(NEXORA_BUILD_FUZZERS)
   nx_apply_warnings(nx-fuzz-timer-transitions)
   target_link_options(nx-fuzz-timer-transitions PRIVATE
                       -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-event-bus fuzz/event_bus.c)
+  target_link_libraries(nx-fuzz-event-bus PRIVATE nexora_service)
+  nx_apply_warnings(nx-fuzz-event-bus)
+  target_link_options(nx-fuzz-event-bus PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-cgroup fuzz/cgroup_parser.c)
+  target_link_libraries(nx-fuzz-cgroup PRIVATE nexora_environment)
+  nx_apply_warnings(nx-fuzz-cgroup)
+  target_link_options(nx-fuzz-cgroup PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-calendar fuzz/calendar_parser.c)
+  target_link_libraries(nx-fuzz-calendar PRIVATE nexora_timer)
+  nx_apply_warnings(nx-fuzz-calendar)
+  target_link_options(nx-fuzz-calendar PRIVATE -fsanitize=fuzzer,address,undefined)
 endif()
 
 if(NEXORA_BUILD_TESTS)
