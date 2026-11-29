@@ -283,6 +283,61 @@ static void nx_test_start_failure_after_trigger_not_inactive(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+/* Two independently loaded timers must each consume the same manager
+ * transitions without stealing them from the other. */
+static void nx_test_multiple_timers_consume_same_transitions(void)
+{
+    char root[256];
+    char service[] = "[Service]\nType=simple\nExecStart=/bin/true\nRestart=no\n";
+    char timer_a[] = "[Timer]\nOnUnitInactiveSec=5s\nAccuracySec=0\nUnit=one\n";
+    char timer_b[] = "[Timer]\nOnUnitInactiveSec=5s\nAccuracySec=0\nUnit=one\n";
+    nx_manager mgr;
+    nx_timers timers;
+    nx_timer_event event;
+    nx_unit_diag diag;
+    nx_service *svc;
+    nx_service_observation obs;
+    size_t i;
+
+    if (!nx_tmp_make(root, sizeof(root), "timermulti")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "one.service", service));
+    NX_CHECK(nx_tmp_write(root, "a.timer", timer_a));
+    NX_CHECK(nx_tmp_write(root, "b.timer", timer_b));
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
+    NX_CHECK_INT(timers.unit_count, 2);
+    for (i = 0; i < timers.unit_count; i++) {
+        for (size_t j = 0; j < timers.units[i].trigger_count; j++) {
+            timers.runtimes[i].triggers[j].scheduled = false;
+        }
+    }
+    svc = nx_manager_find(&mgr, "one");
+    NX_CHECK(svc != NULL);
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STARTING, "test start"));
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "test run"));
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_FAILED, "test fail"));
+    NX_CHECK(nx_manager_service_observation(&mgr, "one", &obs));
+    NX_CHECK_INT(nx_timers_poll(&timers, &mgr, 0, &event), NX_OK);
+    NX_CHECK(!event.due);
+    for (i = 0; i < timers.unit_count; i++) {
+        size_t j;
+        bool inactive_scheduled = false;
+        NX_CHECK(timers.runtimes[i].transition_cursor == obs.transition_seq);
+        for (j = 0; j < timers.units[i].trigger_count; j++) {
+            if (timers.units[i].triggers[j].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE &&
+                timers.runtimes[i].triggers[j].scheduled) {
+                inactive_scheduled = true;
+            }
+        }
+        NX_CHECK(inactive_scheduled);
+    }
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -292,5 +347,6 @@ int main(void)
     NX_RUN(nx_test_timer_ignores_start_failure_transition);
     NX_RUN(nx_test_timer_consumes_fast_run_transitions);
     NX_RUN(nx_test_start_failure_after_trigger_not_inactive);
+    NX_RUN(nx_test_multiple_timers_consume_same_transitions);
     NX_TEST_END();
 }
