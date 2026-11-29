@@ -3,6 +3,7 @@
  * Builds one environment snapshot through the default adapter and prints the
  * resulting core view, run mode and capability decisions. It never starts,
  * stops or reconfigures anything. */
+#include "frontends.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -18,7 +19,7 @@ static void nx_print_capabilities(const nx_core_env *env)
     }
 }
 
-int main(int argc, char **argv)
+int nx_core_view_cli(int argc, char **argv)
 {
     nx_core_env env;
     const nx_core_env_provider *provider;
@@ -72,3 +73,10 @@ int main(int argc, char **argv)
     }
     return 0;
 }
+
+#ifdef NX_FRONTEND_STANDALONE
+int main(int argc, char **argv)
+{
+    return nx_core_view_cli(argc, argv);
+}
+#endif

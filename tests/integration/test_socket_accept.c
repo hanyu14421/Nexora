@@ -210,7 +210,7 @@ static int wait_instances_zero(nx_manager *mgr)
     return nx_manager_instance_count(mgr) == 0;
 }
 
-static nx_error start_request(nx_manager *mgr, const nx_activation_request *req)
+static nx_error start_request(nx_manager *mgr, nx_activation_request *req)
 {
     return nx_manager_start_activation(mgr, req);
 }

@@ -4,12 +4,13 @@ Nexora 使用 systemd 风格的 INI 结构，但这份文档定义的是 **Nexor
 
 ## 1. 文件与编码
 
-- Unit 文件按 UTF-8 文本读取，最大 32 KiB。
+- Unit 文件按 UTF-8 文本读取，最大 32 KiB；读取到的实际字节长度贯穿解析，不用 `strlen()` 重新推导。
+- 输入必须是严格合法的 UTF-8：拒绝非法 continuation byte、截断序列、overlong encoding、UTF-16 surrogate 和大于 U+10FFFF 的编码。
 - 文件开头允许一个 UTF-8 BOM；BOM 只出现在字节 0，其他位置的 BOM 属于普通字符并会被语法检查拒绝。
-- 接受 LF 与 CRLF 换行。每一行末尾的 CR 会被丢弃。
+- 接受 LF 与 CRLF 换行。只有紧跟在 LF 前的 CR 属于 CRLF；裸 CR、行内 CR 和文件末尾单独 CR 都是语法错误，不会被截断或静默转换。
 - 不支持反斜杠续行；一条指令必须在一行内结束。
 - 行内注释不支持。`#` 或 `;` 只有在整行第一个非空白字符位置才是注释。
-- 文件中的 NUL、除制表符外的控制字符、DEL 都是语法错误。
+- 文件中的 NUL、除制表符外的控制字符、DEL 都是语法错误；嵌入 NUL 不会被当作字符串结束而放过后续字节。
 
 ## 2. 词法结构
 
@@ -54,7 +55,7 @@ Nexora **不在词法层做引号或反斜杠解码**。value 是字面文本：
 
 - `ExecStart` 会原样交给 `/bin/sh -c`，因此其中的单引号、双引号、反斜杠、管道、分号由 shell 解释；Nexora 不会先剥掉一层引号。
 - `Environment=KEY=VALUE` 与 `WorkingDirectory=` 的 value 做**受控变量展开**：解析期识别 `$NAME`、`${NAME}`、`${NAME:-default}` 和 `$$`，其余字符保持字面；不做命令替换、反引号求值或递归展开。包含引号仍会被拒绝（见 `docs/service-manager.md`）。
-- 展开按行序进行：`Environment` 中后出现的 value 可以引用本 Unit 前面已经展开的条目，其余变量来自解析进程的环境；`PATH` 固定按 Nexora 的服务默认 PATH 解析。未定义且没有 `:-default` 的变量是解析错误。
+- 展开按行序进行：`Environment` 中后出现的 value 可以引用本 Unit 前面已经展开的条目，重复 key 以后出现者为准；不能前向引用后面才声明的条目。`PATH` 是特例：此前已有 `Environment=PATH=...`（包括空值）时引用该值，否则引用 `NX_DEFAULT_PATH`，不读取 Manager 的 PATH；其他变量在 Unit 条目未命中时才查解析进程环境。不做递归展开；未定义且没有 `:-default` 的变量是解析错误。
 - 路径、监听地址、依赖名不做引号解码。需要空格时，由对应指令自己的语法决定（例如 `Environment` 只取第一个 `=` 之后的全部文本）。
 - 因此“systemd 的带引号 value”在 Nexora 里不保证等价：引用 systemd 配置时，不能假设 `"` 或 `\"` 会被解码。
 

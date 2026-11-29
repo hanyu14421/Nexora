@@ -292,7 +292,8 @@ bool nx_manager_service_busy(const nx_manager *mgr, const char *name)
     if (svc == NULL || svc < mgr->services || (size_t)(svc - mgr->services) >= mgr->count) {
         return false;
     }
-    return nx_mgr_job_covers(mgr, (size_t)(svc - mgr->services));
+    return svc->conflict_start_pending ||
+           nx_mgr_job_covers(mgr, (size_t)(svc - mgr->services));
 }
 
 static uint64_t active_job_budget_ms(const nx_manager *mgr)

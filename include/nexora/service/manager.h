@@ -147,6 +147,10 @@ typedef struct {
     unsigned transient_leases;
     /* Unit activated outside the manager (prepared .socket/.timer node). */
     bool prepared;
+    /* A start request arrived while a Conflicts= unit was stopping and the
+     * request was accepted asynchronously. The normal poll loop starts this
+     * unit once the conflicting owner releases. */
+    bool conflict_start_pending;
 
     /* stdout/stderr captured into the structured sink while the manager has
      * one configured. fds stay readable after exit until both streams EOF. */
@@ -190,6 +194,11 @@ typedef struct {
     /* Handler stdout/stderr. The raw mirror preserves the historical
      * <log_dir>/<instance>.log while structured records go to the sink. */
     nx_service_output output;
+    /* The process group is gone but an escaped descendant may still hold the
+     * write ends. Keep the instance slot alive across poll iterations until
+     * both streams reach EOF or the bounded grace expires. */
+    bool output_closing;
+    uint64_t output_deadline_ms;
 } nx_instance;
 
 struct nx_manager {
@@ -278,6 +287,9 @@ nx_error nx_manager_start_from(nx_manager *mgr, const char *name,
  * is RUNNING, so a scripted readiness transaction never blocks the loop. */
 nx_error nx_manager_start_async(nx_manager *mgr, const char *name,
                                 nx_activation_reason source);
+/* Runtime event-loop activation: fully async, including Conflicts= stops. */
+nx_error nx_manager_start_runtime_async(nx_manager *mgr, const char *name,
+                                        nx_activation_reason source);
 /* Queue a stop closure and return immediately. The reverse-dependency order
  * and per-unit STOPPING steps are advanced by nx_manager_poll(). */
 nx_error nx_manager_stop_async(nx_manager *mgr, const char *name);
@@ -294,9 +306,17 @@ uint64_t nx_manager_job_wait_ms(const nx_manager *mgr);
 /* The one activation entry point. The packet kind decides the lifecycle
  * class: SERVICE starts the long-running unit with a listener set, CONNECTION
  * starts a transient handler for one accepted connection. Both use the same
- * packet and the same descriptor planner in the process layer. On entry the
- * manager takes ownership of packet->fds and closes them on every path. */
-nx_error nx_manager_start_activation(nx_manager *mgr, const nx_activation_packet *packet);
+ * packet and the same descriptor planner in the process layer. A non-NULL
+ * packet transfers fd ownership on entry; every path closes them, including
+ * an invalid manager. A NULL packet carries no fds and is rejected without
+ * side effects. The parameter is intentionally non-const because rejection
+ * paths clear fd_count and mark descriptors closed, so callers must not pass
+ * a read-only or static packet. */
+nx_error nx_manager_start_activation(nx_manager *mgr, nx_activation_packet *packet);
+/* Runtime variant: transfers packet ownership and returns without waiting for
+ * the start job to reach its terminal state. */
+nx_error nx_manager_start_activation_async(nx_manager *mgr,
+                                           nx_activation_packet *packet);
 size_t nx_manager_instance_count(const nx_manager *mgr);
 size_t nx_manager_instance_count_service(const nx_manager *mgr, const char *service);
 nx_service_state nx_manager_instance_state(const nx_manager *mgr, const char *name);

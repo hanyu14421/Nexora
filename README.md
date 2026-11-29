@@ -31,7 +31,7 @@
 ### 尚未完成的工作
 
 - 日志子系统已支持 Manager 事件与受管服务/实例 stdout/stderr 的结构化记录和查询；`Accept=yes` handler 仍可保留独立原始日志镜像。
-- `nx` 已是统一入口，`help`、`verify` 与 `ctl` 内建；其余子命令委派给各模块前端程序（保留原参数与退出码），按子命令分层的帮助内容仍是部分实现。
+- `nx` 已是统一入口，`help`、`verify`、`ctl`、`logs` 与 `env`/`core`/`service`/`socket`/`timer`/`log`/`fdholder` 全部内建；只保留 `nx-runtime` 作为独立守护进程。每个子命令可用 `-h/--help` 查看自己的参数。
 - cgroup 资源限制与统计尚未实现。
 - PID 1 bootstrap、reaper、shutdown 等接口目前属于预留范围。
 - Unit 指令、Socket 和 Timer 的支持范围并不等同于完整 systemd 兼容性。
@@ -80,13 +80,14 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 | Nexora | dinit 对应 | 作用 |
 |---|---|---|
 | `nx-runtime` | `dinit` | 唯一的事件循环守护进程：Service、Socket、Timer、日志、NXIPC |
-| `nx` | `dinitctl` | 统一控制与查询入口：`ctl`、`verify`、`logs`、`runtime` |
+| `nx` | `dinitctl` | 统一控制与查询入口：`ctl`、`verify`、`log`/`logs`、`env`、`core`、`service`、`socket`、`timer`、`fdholder`、`runtime` |
 | `nx-check` | `dinit-check` | 只读 Unit 检查，等价于 `nx verify` |
 | `nx-monitor` | `dinit-monitor` | 只订阅 runtime 事件流，不接受 start/stop 等生命周期命令 |
 
-`nx-manager`、`nx-fdholder`、`nx-log`、`nx-envinfo` 是测试直接调用的支撑程序；
-`nx-core-view`、`nx-activate`、`nx-timer` 属于额外开发工具。它们都不进入默认构建，也不安装。
-`NEXORA_BUILD_TESTS=ON` 只额外构建测试实际用到的四个支撑程序，不再一次性打开全部开发前端。
+所有模块前端都已经编进 `nx`：默认构建不需要额外程序就能使用 `env`、`core`、`service`、
+`socket`、`timer`、`log`、`fdholder`，发布构建和 Debug 构建的功能集合一致。`nx-manager`、
+`nx-fdholder`、`nx-log`、`nx-envinfo` 等独立可执行文件只是测试和 `make dev` 使用的薄包装，
+用于保留各自的进程身份与旧调用方式；它们不安装。
 
 ### 优化与构建类型
 
@@ -120,8 +121,8 @@ make install                # 安装 4 个发布二进制
 ./configure --sanitize=address,undefined --disable-lto
 ```
 
-`make check` / `check-igr` 会自动打开测试；测试只额外拉入 `nx-manager`、`nx-fdholder`、
-`nx-log`、`nx-envinfo` 四个被直接调用的支撑程序，其余开发前端仍需 `--enable-dev-tools`。测试与发布
+`make check` / `check-igr` 会自动打开测试；测试额外拉入 `nx-manager`、`nx-fdholder`、
+`nx-log`、`nx-envinfo` 四个独立包装程序，其余开发前端仍需 `--enable-dev-tools`。测试与发布
 二进制使用同一套 CMake 目标，不维护第二套编译图。
 
 测试套件的两层划分与 dinit 的 `make check` / `make check-igr` 对齐：`check` 跑 unit 标签，
@@ -176,16 +177,20 @@ bash tools/check-core-boundary.sh
 ./build/nx logs --unit-dir=units -n 20
 ```
 
-`make dev` 后可用模块前端（不安装）：
+模块前端直接由 `nx` 提供，默认构建即可使用，不需要 `make dev`：
 
 ```bash
-./build/nx-envinfo --evidence
-./build/nx-core-view
-./build/nx-manager units list
-./build/nx-activate units
-./build/nx-timer units state
-./build/nx-log --file /tmp/nexora.log --unit web --level warn -n 20
+./build/nx env --evidence
+./build/nx core
+./build/nx service units list
+./build/nx socket units
+./build/nx timer units state
+./build/nx log --file /tmp/nexora.log --unit web --level warn -n 20
+./build/nx fdholder --help
 ```
+
+`make dev` 仍会生成 `nx-envinfo`、`nx-manager`、`nx-activate`、`nx-timer` 等独立包装程序，
+便于按旧路径直接调用；这些包装程序不安装。
 
 命令参数和运行前提以对应程序的帮助信息及设计文档为准。
 
@@ -254,12 +259,12 @@ Service=web
 启动：
 
 ```bash
-./build/nx-activate units
+./build/nx socket units
 ```
 
 当前实现覆盖 TCP/UDP、Unix stream/datagram、多个 socket 关联同一 service，以及文档所列的 connection handler、IPv6、fd handoff 和 fdholder 能力子集。
 
-对于 s6 风格 fdholder，可使用 `nx-fdholder serve` 启动 daemon，并通过 `nx-fdholder bind` 在独立进程中提前 bind 和保存 listener。
+对于 s6 风格 fdholder，可使用 `nx fdholder serve` 启动 daemon，并通过 `nx fdholder bind` 在独立进程中提前 bind 和保存 listener。
 
 Socket 的配置语义、fd 布局、身份校验和限制见 [Service Manager 设计文档](docs/service-manager.md)。
 
@@ -280,7 +285,7 @@ Unit=backup.service
 运行：
 
 ```bash
-./build/nx-timer units ./state
+./build/nx timer units ./state
 ```
 
 当前实现包括相对时间触发、多个 OnCalendar 表达式、日历范围/列表/步长、随机延迟、Persistent stamp、AccuracySec，以及时钟和时区变化处理的已实现子集。

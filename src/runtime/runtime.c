@@ -339,12 +339,50 @@ nx_error nx_runtime_start(nx_runtime *runtime)
     return NX_OK;
 }
 
+static void activation_rearm_add(nx_runtime *runtime, const char *service)
+{
+    for (unsigned i = 0; i < runtime->activation_rearm_count; i++) {
+        if (strcmp(runtime->activation_rearm_services[i], service) == 0) {
+            return;
+        }
+    }
+    if (runtime->activation_rearm_count >= NX_SOCKET_UNIT_MAX) {
+        /* The socket unit cap bounds the number of distinct services too. */
+        return;
+    }
+    (void)snprintf(runtime->activation_rearm_services[runtime->activation_rearm_count],
+                   NX_UNIT_NAME_MAX, "%s", service);
+    runtime->activation_rearm_count++;
+}
+
+static void activation_rearm_step(nx_runtime *runtime)
+{
+    unsigned i = 0;
+    while (i < runtime->activation_rearm_count) {
+        const char *service = runtime->activation_rearm_services[i];
+        nx_service_state state = nx_manager_state(&runtime->manager, service);
+
+        if (state == NX_SERVICE_STARTING || nx_manager_service_busy(&runtime->manager, service)) {
+            i++;
+            continue;
+        }
+        nx_activation_rearm(&runtime->activation, service);
+        for (unsigned j = i + 1; j < runtime->activation_rearm_count; j++) {
+            memcpy(runtime->activation_rearm_services[j - 1],
+                   runtime->activation_rearm_services[j], NX_UNIT_NAME_MAX);
+        }
+        runtime->activation_rearm_count--;
+        runtime->activation_rearm_services[runtime->activation_rearm_count][0] = '\0';
+    }
+}
+
 static void dispatch_activation(nx_runtime *runtime)
 {
     nx_activation_request request;
     bool ready = false;
     nx_error err;
 
+    activation_rearm_step(runtime);
     nx_manager_set_request_id(&runtime->manager, 0);
     err = nx_activation_wait(&runtime->activation, 0, &request, &ready);
     if (err != NX_OK) {
@@ -369,11 +407,16 @@ static void dispatch_activation(nx_runtime *runtime)
             return;
         }
         runtime->socket_activations++;
-        err = nx_manager_start_activation(&runtime->manager, &request);
+        err = nx_manager_start_activation_async(&runtime->manager, &request);
         runtime_emit(runtime, NX_EVENT_ACTIVATION, "socket", service, err,
                      err == NX_OK ? "socket activation accepted"
                                   : nx_manager_error_message(&runtime->manager));
-        nx_activation_rearm(&runtime->activation, service);
+        if (err == NX_OK &&
+            nx_manager_state(&runtime->manager, service) != NX_SERVICE_RUNNING) {
+            activation_rearm_add(runtime, service);
+        } else {
+            nx_activation_rearm(&runtime->activation, service);
+        }
     }
 }
 
@@ -383,7 +426,7 @@ static void dispatch_timer(nx_runtime *runtime)
     nx_error err;
 
     nx_manager_set_request_id(&runtime->manager, 0);
-    err = nx_timers_poll(&runtime->timers, &runtime->manager, 0, &event);
+    err = nx_timers_poll_async(&runtime->timers, &runtime->manager, 0, &event);
     if (err != NX_OK) {
         runtime_emit(runtime, NX_EVENT_TIMER, "timer", NULL, err,
                      nx_timers_error(&runtime->timers));

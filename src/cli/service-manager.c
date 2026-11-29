@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "frontends.h"
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -93,7 +94,7 @@ static int supervise(nx_manager *mgr)
     return 0;
 }
 
-int main(int argc, char **argv)
+int nx_service_cli(int argc, char **argv)
 {
     nx_manager mgr;
     nx_unit_diag diag;
@@ -182,3 +183,10 @@ int main(int argc, char **argv)
     usage(argv[0]);
     return 2;
 }
+
+#ifdef NX_FRONTEND_STANDALONE
+int main(int argc, char **argv)
+{
+    return nx_service_cli(argc, argv);
+}
+#endif

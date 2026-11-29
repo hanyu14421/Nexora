@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "frontends.h"
 #include "nexora/activation/fdholder.h"
 
 #include <errno.h>
@@ -419,7 +420,7 @@ static int cmd_bind(const char *path, const char *id, const char *address)
     return 0;
 }
 
-int main(int argc, char **argv)
+int nx_fdholder_cli(int argc, char **argv)
 {
     if (argc < 3) {
         return usage();
@@ -459,3 +460,10 @@ int main(int argc, char **argv)
     }
     return usage();
 }
+
+#ifdef NX_FRONTEND_STANDALONE
+int main(int argc, char **argv)
+{
+    return nx_fdholder_cli(argc, argv);
+}
+#endif

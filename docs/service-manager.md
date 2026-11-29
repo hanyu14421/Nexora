@@ -71,8 +71,8 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 `Environment=`、`WorkingDirectory=`、`Umask=` 和 fd plan 在同一段 exec 前握手中应用：任何一项失败都会让子进程通过 handshake 报错，service 进入 `FAILED`，不会被误报为 `RUNNING`。
 
 - `Environment=` 每行只接受一个 `KEY=VALUE`，最多 16 行；key 必须是 `[A-Za-z_][A-Za-z0-9_]*`。value 在解析期做受控展开：`$NAME`、`${NAME}` 引用本 Unit 前面的已展开条目或宿主环境，`${NAME:-default}` 在未设置/为空时使用字面默认值，`$$` 表示字面 `$`；不做递归展开、命令替换或反引号求值。未定义变量直接解析失败。引号语法不支持，含引号会解析失败。重复 key 按行序后者覆盖前者。
-- 子进程不会无条件继承 Manager 的 `PATH`：未写 `Environment=PATH=` 时注入 `NX_DEFAULT_PATH`（`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`）；显式 `Environment=PATH=` 优先。`${PATH}` 在解析期同样先解析为这个默认值，保证检查与运行一致。
-- `LISTEN_FDS`、`LISTEN_FDNAMES`、`LISTEN_PID` 由 activation fd plan 拥有，`Environment=` 设置这些 key 会被拒绝，避免覆盖 fd 交付语义。
+- 子进程不会无条件继承 Manager 的 `PATH`：未写 `Environment=PATH=` 时注入 `NX_DEFAULT_PATH`（`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`）；显式 `Environment=PATH=` 优先，显式空值也保持为空。`${PATH}` 在解析期按同一顺序取值：先查本 Unit 前面已声明的 PATH，否则使用默认值，不读取 Manager 的 PATH；后面才声明的 PATH 不会被前向引用，保证检查与运行一致。
+- `LISTEN_FDS`、`LISTEN_FDNAMES`、`LISTEN_PID` 由 activation fd plan 拥有，`Environment=` 设置这些 key 会被拒绝，避免覆盖 fd 交付语义。子进程启动前会无条件清除继承来的 `LISTEN_PID`；没有 activation fd 时也清除 `LISTEN_FDS` / `LISTEN_FDNAMES`。
 - `WorkingDirectory=` 支持变量展开，展开结果必须是绝对路径，并且在 exec 前 `chdir` 成功；不存在的目录直接失败。当前不支持 `-` 前缀的“可缺失”语义。
 - `Umask=` 只接受八进制数字，范围 `0000..0777`，在 exec 前应用。
 - 这些上下文同时适用于长驻 Service、`ExecStop`、`ExecReload` 和 `Accept=yes` 的 per-connection handler；它们都走同一个 spawn 实现。
@@ -484,7 +484,9 @@ per-instance `ExecStartPre/Post`、实例级冲突解析或独立的依赖生命
 4. `nx_manager_start_activation()` 是唯一公开入口：`kind=SERVICE` 走长驻服务生命周期，
    `kind=CONNECTION` 走受管 transient handler 生命周期。差异只在生命周期类别，fd 交付模型完全
    相同；依赖服务不会拿到目标 service 的 socket fd。长驻 service 已在运行时新 fd 会被关闭；
-   `STOPPING` 或已有 pending fd 返回 `NX_ERR_CONFLICT`。
+   `STOPPING` 或已有 pending fd 返回 `NX_ERR_CONFLICT`。参数类型是
+   `nx_activation_packet *` 而不是 const：入口即转移 FD 所有权，拒绝路径也会 close 并清空
+   `fd_count`，调用方不能传只读或静态 packet。
 5. process 层只有一个 `nx_proc_spawn_plan()`：`nx_fd_plan_from_packet()` 先把所有 source fd
    `F_DUPFD` 到目标区间之外，再统一 `dup2()` 到 target。SERVICE 的 listener 依次到 `3..3+N-1`，
    导出 `LISTEN_FDS` 与冒号分隔的 `LISTEN_FDNAMES`；CONNECTION+SYSTEMD 到 fd 3，导出
@@ -497,6 +499,10 @@ per-instance `ExecStartPre/Post`、实例级冲突解析或独立的依赖生命
 的时点）后调用 `nx_activation_rearm(act, service)`；`nx-activate` 会对 `stopped/failed` 的服务
 自动执行。`Accept=yes` 不依赖 rearm：每次 poll 都可以继续接受连接。若只是等待超时且没有新的可读
 事件，activation 也会自动重新 arm。
+
+Runtime 把“等待重新 arm”的 service 存成一个集合，而不是单个全局标记：只有仍在 STARTING 或
+仍有活动 job 的目标 listener 保持暂停，其他 service 的 listener 继续参与 `poll()`。因此一个
+慢启动不会对无关 Socket 形成队头阻塞，也不会重复消费同一目标已排队的连接。
 
 **不设置 `LISTEN_PID`**：`ExecStart` 统一经 `/bin/sh -c` 执行，真正读取 fd 的可能是 shell 的子进程；
 按 systemd 的 PID 校验会拒绝合法的 handoff。本实现的约定是“服务必须直接使用 fd 3 起的环境”，
@@ -713,8 +719,8 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
   `nx_cgroup_discover_v2_bases()`：默认/非默认 mountpoint、mount root、`\040` 转义、多候选顺序、
   混合 v1 行只选 cgroup2，以及非法转义/无 cgroup2 时返回零候选。
 - `test_process`：退出码、信号、进程组存活与非法参数；`test_process_cleanup` 另覆盖 spawn timeout 真实 abort 路径、`cgroup.kill` 失败后进程组 kill、进程组 `ESRCH`/`EPERM` 回退直接子 PID、两种 kill 都 EPERM 时 pending 重试、orphan 记录回收，以及 kill 成功但回收窗口耗尽时保留监督。
-- `test_unit_config`：完整合法 Unit、未知指令拒绝、重复键、缺失 `ExecStart`、非 simple 类型、非法 section、目录加载错误定位；`RunInCgroup` 的空组件、`.`、`..`、尾随 `/` 和控制字符在解析期拒绝；`/` 作为显式 cgroup 根保留，是否唯一可映射由运行时 discovery 决定；`Environment` 的 KEY/VALUE、保留 `LISTEN_*`、`WorkingDirectory` 绝对路径和 `Umask` 八进制校验。
-- `test_exec_context`（真实子进程）：在 exec 前注入 `FOO/BAR`、切换 `WorkingDirectory`、设置 `Umask=0027`，由子 shell 回读环境、`PWD` 和 `umask`；不存在的 cwd 和保留变量在 handshake 阶段失败且不产生 `RUNNING`；NULL options 保持旧的纯继承行为。
+- `test_unit_config`：完整合法 Unit、未知指令拒绝、重复键、缺失 `ExecStart`、非 simple 类型、非法 section、目录加载错误定位；`RunInCgroup` 的空组件、`.`、`..`、尾随 `/` 和控制字符在解析期拒绝；`/` 作为显式 cgroup 根保留，是否唯一可映射由运行时 discovery 决定；`Environment` 的 KEY/VALUE、保留 `LISTEN_*`、大于 63 字节的变量名、PATH 的默认值/显式空值/禁止前向引用、`WorkingDirectory` 绝对路径和 `Umask` 八进制校验。
+- `test_exec_context`（真实子进程）：在 exec 前注入 `FOO/BAR`、切换 `WorkingDirectory`、设置 `Umask=0027`，由子 shell 回读环境、`PWD` 和 `umask`；不存在的 cwd 和保留变量在 handshake 阶段失败且不产生 `RUNNING`；显式空 `PATH` 原样到达子进程；父进程伪造的 `LISTEN_PID` 在有/无 activation fd 时都不会泄漏；NULL options 保持旧的纯继承行为。
 - `test_run_in_cgroup`（共享 mountinfo fixture）：v2 绝对路径与相对 single hierarchy 的真实 PID 写入、v1 controller-prefixed 与 controller-alias 绝对路径、关联 mount 相对路径、hybrid 绝对路径优先 v1 namespace 且 v1 mount-root 不匹配或无 v1 mount 时 fail-closed、非默认 mountpoint/mount root、mount root 外路径拒绝、多 hierarchy 相对路径拒绝、截断 self 拒绝、目标缺失、`..`/`.`/目录及 `cgroup.procs` symlink 逃逸拒绝、真实 handshake abort 且初始 kill 未确认时保留 orphan 并由 pending 链回收；所有 fixture 都是合成 cgroup 目录，不声明真实 cgroup 设备验证。
 - `test_dependency`：`Requires` 闭包与层级、`Wants` 缺失忽略、缺失强依赖、环、冲突、`Before/After` 层级。
 - `test_graph`：持久节点/Requires/反向 dependents、图查询 plan、同名 Unit 拒绝、环仍拒绝。
@@ -938,6 +944,15 @@ ERR start req=8 unit=web result=io msg="unit 'web' is not running"
 客户端轮询 `status` 使用。`nx ctl` 会持续查询 `status <unit>`，直到 `busy=0` 且到达请求的
 终态（start/restart 为 `running`，stop 为 `stopped`），因此慢启动不会冻结 runtime 的
 socket/timer/IPC 循环。
+
+在 Runtime poll 内启动一个与运行中 Unit 存在 `Conflicts=` 关系的目标时，同样不会同步等待：
+冲突停止先异步入队，目标标记为 `conflict_start_pending`，由后续正常 poll 在冲突释放后继续
+启动。外部同步 API 仍保留“等待到终态”的语义。
+
+Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有权先移交给目标 Service，
+`nx_runtime_poll()` 立即返回，由正常 Manager poll 推进 start job。Socket 监听在目标进入
+`running`（或启动失败结算）前保持暂停，避免慢启动期间把新连接当成重复激活关闭；Timer 的
+持久化游标在“启动请求已被接受”后提交，不再等待进程真正 ready。
 
 `list` 返回 `OK list ...`、若干 `SVC`/`SOCKET`/`TIMER` 行和 `END`。`subscribe` 后服务端按
 `EVENT seq=... type=... unit=... old=... new=... phase=... result=... pid=... req=... msg="..."`

@@ -114,6 +114,65 @@ void nx_syntax_copy_value(char *dst, size_t cap, const char *src)
     dst[n] = '\0';
 }
 
+static bool utf8_cont(unsigned char c)
+{
+    return (c & 0xc0u) == 0x80u;
+}
+
+static bool utf8_valid(const char *text, size_t len)
+{
+    const unsigned char *s = (const unsigned char *)text;
+    size_t i = 0;
+
+    while (i < len) {
+        unsigned char c = s[i++];
+        if (c < 0x80u) {
+            continue;
+        }
+        if (c >= 0xc2u && c <= 0xdfu) {
+            if (i >= len || !utf8_cont(s[i++])) {
+                return false;
+            }
+        } else if (c == 0xe0u) {
+            if (i + 1u >= len || s[i] < 0xa0u || s[i] > 0xbfu || !utf8_cont(s[i + 1u])) {
+                return false;
+            }
+            i += 2u;
+        } else if ((c >= 0xe1u && c <= 0xecu) || c == 0xeeu || c == 0xefu) {
+            if (i + 1u >= len || !utf8_cont(s[i]) || !utf8_cont(s[i + 1u])) {
+                return false;
+            }
+            i += 2u;
+        } else if (c == 0xedu) {
+            if (i + 1u >= len || s[i] < 0x80u || s[i] > 0x9fu || !utf8_cont(s[i + 1u])) {
+                return false;
+            }
+            i += 2u;
+        } else if (c == 0xf0u) {
+            if (i + 2u >= len || s[i] < 0x90u || s[i] > 0xbfu || !utf8_cont(s[i + 1u]) ||
+                !utf8_cont(s[i + 2u])) {
+                return false;
+            }
+            i += 3u;
+        } else if (c >= 0xf1u && c <= 0xf3u) {
+            if (i + 2u >= len || !utf8_cont(s[i]) || !utf8_cont(s[i + 1u]) ||
+                !utf8_cont(s[i + 2u])) {
+                return false;
+            }
+            i += 3u;
+        } else if (c == 0xf4u) {
+            if (i + 2u >= len || s[i] < 0x80u || s[i] > 0x8fu || !utf8_cont(s[i + 1u]) ||
+                !utf8_cont(s[i + 2u])) {
+                return false;
+            }
+            i += 3u;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
 void nx_syntax_reader_init(nx_syntax_reader *reader, char *text, size_t len)
 {
     size_t skip = 0;
@@ -132,6 +191,7 @@ void nx_syntax_reader_init(nx_syntax_reader *reader, char *text, size_t len)
         skip = 3u;
     }
     reader->cursor = text + skip;
+    reader->end = text + len;
     reader->line = 1;
     reader->first = true;
 }
@@ -139,37 +199,50 @@ void nx_syntax_reader_init(nx_syntax_reader *reader, char *text, size_t len)
 nx_error nx_syntax_next(nx_syntax_reader *reader, nx_syntax_entry *entry, bool *has_entry,
                         nx_unit_diag *diag)
 {
-    if (reader == NULL || entry == NULL || has_entry == NULL) {
+    if (reader == NULL || entry == NULL || has_entry == NULL || reader->end == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     *has_entry = false;
     for (;;) {
         char *s;
+        char *nl;
+        char *line_end;
         char *eq;
         char *key;
         char *value;
         int line;
+        size_t line_len;
 
-        if (reader->cursor == NULL || *reader->cursor == '\0') {
+        if (reader->cursor == NULL || reader->cursor >= reader->end) {
             return NX_OK;
         }
         s = reader->cursor;
         line = reader->line++;
-        {
-            char *nl = strchr(s, '\n');
-
-            if (nl != NULL) {
-                *nl = '\0';
-                reader->cursor = nl + 1;
-            } else {
-                reader->cursor = s + strlen(s);
-            }
+        nl = memchr(s, '\n', (size_t)(reader->end - s));
+        line_end = nl == NULL ? reader->end : nl;
+        line_len = (size_t)(line_end - s);
+        if (memchr(s, '\0', line_len) != NULL) {
+            diag_set(diag, line, "NUL byte in unit file");
+            return NX_ERR_PARSE;
         }
-        {
-            char *cr = strchr(s, '\r');
-            if (cr != NULL) {
-                *cr = '\0';
-            }
+        if (!utf8_valid(s, line_len)) {
+            diag_set(diag, line, "invalid UTF-8 byte sequence");
+            return NX_ERR_PARSE;
+        }
+        /* Only LF and CRLF are line endings. A bare CR or an in-line CR is
+         * malformed; truncating at the first CR would silently hide bytes. */
+        if (nl != NULL && line_len > 0 && line_end[-1] == '\r') {
+            line_end[-1] = '\0';
+            line_len--;
+        } else if (memchr(s, '\r', line_len) != NULL) {
+            diag_set(diag, line, "bare carriage return (only LF or CRLF is accepted)");
+            return NX_ERR_PARSE;
+        }
+        if (nl != NULL) {
+            *nl = '\0';
+            reader->cursor = nl + 1;
+        } else {
+            reader->cursor = reader->end;
         }
         s = trim(s);
         if (s[0] == '\0' || s[0] == '#' || s[0] == ';') {

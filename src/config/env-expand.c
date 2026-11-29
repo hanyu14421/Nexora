@@ -38,9 +38,15 @@ static bool valid_name(const char *name, size_t len)
     return true;
 }
 
+typedef enum {
+    LOOKUP_FOUND = 0,
+    LOOKUP_MISSING,
+    LOOKUP_NOMEM
+} lookup_result;
+
 /* Later definitions win, matching sequential setenv() in the child. */
-static const char *lookup(const char *name, size_t len, const char *const *entries,
-                          size_t entry_count)
+static lookup_result lookup(const char *name, size_t len, const char *const *entries,
+                            size_t entry_count, const char **value)
 {
     size_t i;
 
@@ -55,19 +61,26 @@ static const char *lookup(const char *name, size_t len, const char *const *entri
         if (eq == NULL || (size_t)(eq - entry) != len || strncmp(entry, name, len) != 0) {
             continue;
         }
-        return eq + 1;
+        *value = eq + 1;
+        return LOOKUP_FOUND;
     }
     if (len == 4 && strncmp(name, "PATH", 4) == 0) {
-        return NX_DEFAULT_PATH;
+        *value = NX_DEFAULT_PATH;
+        return LOOKUP_FOUND;
     }
     {
-        char key[64];
-        if (len >= sizeof(key)) {
-            return NULL;
+        char *key = malloc(len + 1u);
+        const char *found;
+
+        if (key == NULL) {
+            return LOOKUP_NOMEM;
         }
         memcpy(key, name, len);
         key[len] = '\0';
-        return getenv(key);
+        found = getenv(key);
+        free(key);
+        *value = found;
+        return found == NULL ? LOOKUP_MISSING : LOOKUP_FOUND;
     }
 }
 
@@ -98,6 +111,7 @@ nx_error nx_env_expand(const char *input, char *out, size_t cap, int line,
         size_t name_len;
         const char *value = NULL;
         const char *def = NULL;
+        lookup_result lookup_rc;
         size_t def_len = 0;
         bool braced = false;
 
@@ -164,8 +178,12 @@ nx_error nx_env_expand(const char *input, char *out, size_t cap, int line,
             diag_set(diag, line, "invalid environment variable name");
             return NX_ERR_PARSE;
         }
-        value = lookup(name, name_len, entries, entry_count);
-        if (value == NULL || (braced && def != NULL && value[0] == '\0')) {
+        lookup_rc = lookup(name, name_len, entries, entry_count, &value);
+        if (lookup_rc == LOOKUP_NOMEM) {
+            diag_set(diag, line, "out of memory expanding environment value");
+            return NX_ERR_INTERNAL;
+        }
+        if (lookup_rc == LOOKUP_MISSING || (braced && def != NULL && value[0] == '\0')) {
             if (def != NULL) {
                 value = def;
                 if (!append(&w, out, cap, value, def_len)) {

@@ -190,6 +190,9 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr);
  * event->due=false. */
 nx_error nx_timers_poll(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
                         nx_timer_event *event);
+/* Runtime variant: submits starts asynchronously and never waits for jobs. */
+nx_error nx_timers_poll_async(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
+                              nx_timer_event *event);
 
 /* Drop calculated schedules and mark timers stopped. Parsed units and the
  * state directory are retained so a later nx_timers_start() can retry. */
