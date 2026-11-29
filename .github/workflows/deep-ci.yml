@@ -40,10 +40,12 @@ jobs:
           fetch-depth: 0
       - name: Record exact source and toolchain
         shell: bash
+        env:
+          REQUESTED_REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
           mkdir -p evidence
-          echo "requested_ref=${{ inputs.ref }}" | tee evidence/environment.txt
+          echo "requested_ref=$REQUESTED_REF" | tee evidence/environment.txt
           echo "commit_sha=$(git rev-parse HEAD)" | tee -a evidence/environment.txt
           uname -a | tee -a evidence/environment.txt
           cat /etc/os-release | tee -a evidence/environment.txt
