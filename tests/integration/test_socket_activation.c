@@ -251,7 +251,7 @@ static void nx_test_tcp_activation_and_reactivation(void)
     NX_CHECK(port != 0);
 
     client = tcp_connect(port);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);
     NX_CHECK_STR(req.service, "echo");
@@ -267,7 +267,7 @@ static void nx_test_tcp_activation_and_reactivation(void)
 
     /* The listener survived the service exit: a new connection activates again. */
     client = tcp_connect(port);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);
     NX_CHECK_INT(start_request(&mgr, &req),
@@ -307,7 +307,7 @@ static void nx_test_udp_activation(void)
     }
     port = nx_activation_bound_port(&act, "echo");
     client = udp_client(port);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK(write(client, "datagram", 8) == 8);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);
@@ -353,7 +353,7 @@ static void nx_test_unix_stream_activation(void)
     NX_CHECK_INT(stat(sockpath, &st), 0);
     NX_CHECK_INT(st.st_mode & 0777, 0600);
     client = unix_connect(sockpath);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);
     NX_CHECK_INT(start_request(&mgr, &req),
@@ -443,7 +443,7 @@ static void nx_test_two_socket_units_same_service(void)
     port = nx_activation_bound_port(&act, "one");
     NX_CHECK(port != 0);
     client = tcp_connect(port);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);
     NX_CHECK_INT(req.fd_count, 2);
@@ -484,7 +484,7 @@ static void nx_test_multiple_sockets_one_service(void)
     }
     port = nx_activation_bound_port(&act, "echo");
     client = tcp_connect(port);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);
     NX_CHECK_INT(req.fd_count, 2);
@@ -571,7 +571,7 @@ static void nx_test_missing_activation_service(void)
     }
     port = nx_activation_bound_port(&act, "echo");
     client = tcp_connect(port);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);
     NX_CHECK_STR(req.service, "ghost");
