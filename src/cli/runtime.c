@@ -39,12 +39,14 @@ static void usage(const char *argv0)
                   "          [--log-level=debug|info|notice|warn|error] [--log-unit=UNIT]\n"
                   "          [--log-module=MODULE] [--shutdown=poweroff|reboot|halt]\n"
                   "          [--boot=UNIT|none] [--recovery=UNIT|none]\n"
+                  "          [--recovery-mode=auto|prompt]\n"
                   "Runs Service, Socket and Timer units in one loop. The control socket "
                   "is an Unix stream (NXIPC/1). Logs default to <state>/runtime.log; "
                   "--log=- writes to stdout and --log=none disables them. In PID 1 mode "
                   "--shutdown selects the final action after an orderly stop. A unit named "
                   "boot is started as the PID 1 boot target when present; recovery names a "
-                  "Dinit-style fallback service for a failed boot transaction.\n",
+                  "Dinit-style fallback service for a failed boot transaction; --recovery-mode=prompt\n"
+                  "shows a console menu on host PID 1.\n",
                   argv0, argv0);
 }
 
