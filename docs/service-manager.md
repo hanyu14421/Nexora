@@ -10,7 +10,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 
 - 普通用户态进程即可运行，**不要求 PID 1**，不安装全局 `SIGCHLD` handler，不回收与本管理器无关的子进程。组长退出先用 `waitid(P_PID, ..., WEXITED|WNOHANG|WNOWAIT)` 观察，保留 zombie 钉住原 PGID；确认组内无其它成员后才 `waitpid` 回收。推荐宿主保持默认可等待的 `SIGCHLD` 处置，并不要用宽泛的 `waitpid(-1, ...)` 抢收本管理器的子进程；这不是启动前提，若宿主违反该契约，管理器会进入下面的 fail-closed 身份丢失路径。
 - Manager 本身不提供 `reboot` / `poweroff` / 系统级 shutdown；`nx_manager_shutdown` 只停止本管理器加载并启动的服务。PID 1 模式下 `nx ctl shutdown` 先经 Manager 停止服务，再由 runtime 收敛可见 PID namespace 内剩余进程，最后交给 `nx_pid1_shutdown_request()` 执行最终动作。
-- 不做 PID 1 专属逻辑（信号转发给所有进程、孤儿收养、系统挂载）——这些仍属于 `src/pid1/` 预留接口的范围。
+- 不做 PID 1 专属逻辑（信号转发给所有进程、`init.scope` 孤儿收养、系统挂载）——这些在 `src/pid1/` 中实现；Manager 只接收 runtime 设置的 cgroup root，启动时不做收养。
 - 单线程事件循环，不支持并发调用同一个 manager。
 
 ## 2. 配置子集

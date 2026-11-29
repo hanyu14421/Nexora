@@ -9,7 +9,7 @@
 - PID 1 在启动早期设置 `reboot(RB_DISABLE_CAD)`，并安装 `signalfd`；SIGCHLD 保持 `SIG_DFL`，其余信号被阻塞后由事件循环读取。
 - 收到 SIGCHLD 时唤醒 child 管理事件源；SIGINT 映射为 ctrl-alt-del，SIGTERM 在 system manager 中是“重新执行”语义，而不是直接退出。
 - 最终由独立 shutdown 路径协调 Unit 停止，非容器场景先 `sync`，再按 verb 调用 `reboot(RB_AUTOBOOT / RB_POWER_OFF / RB_HALT_SYSTEM)`；容器里没有权限时允许退出，让容器结束。
-- `init.scope` 继承 systemd 的收养边界：PID 1 启动时把 root cgroup 中未受管的直接成员迁入 scope，Unit 仍按精确 PID 停止；最终信号使用 systemd `killall` 的 `/proc` 枚举，而不是无差别 `kill(-1)`。
+- `manager_setup_cgroup()` 创建 `init.scope`、把 PID 1 放进去，并把 root cgroup 中剩余 userspace 进程迁入；Unit 仍是 `init.scope` 的兄弟。最终 shutdown 使用 `broadcast_signal()`：先 `SIGSTOP`，枚举 `/proc` 跳过 PID 1/内核线程/幸存 cgroup，再发 TERM/KILL，最后 `SIGCONT`。
 
 ### OpenRC
 
