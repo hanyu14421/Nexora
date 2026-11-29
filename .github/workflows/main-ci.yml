@@ -130,15 +130,15 @@ jobs:
           ./configure --generator=Ninja
           make BUILD_DIR=build 2>&1 | tee -a release-build.log
 
-      - name: Verify the four release binaries
+      - name: Verify the five release binaries
         shell: bash
         run: |
           set -euo pipefail
-          for b in nx nx-check nx-monitor nx-runtime; do
+          for b in nx nx-check nx-monitor nx-runtime nx-init; do
             test -x "build/$b"
           done
           count=$(find build -maxdepth 1 -type f -perm -u+x | wc -l)
-          test "$count" -eq 4
+          test "$count" -eq 5
 
       - name: Install and verify layout
         shell: bash
@@ -146,8 +146,9 @@ jobs:
           set -euo pipefail
           make BUILD_DIR=build DESTDIR="$PWD/stage" PREFIX=/usr install
           find stage -type f -printf '%P\n' | sort | tee install-layout.txt
-          test "$(find stage -type f | wc -l)" -eq 4
+          test "$(find stage -type f | wc -l)" -eq 5
           test -x stage/usr/bin/nx-runtime
+          test -x stage/usr/bin/nx-init
 
       - name: Run optimized test suites
         shell: bash
