@@ -29,14 +29,6 @@ static size_t nx_split_tokens(char *line, char *tokens[], size_t max)
         }
         tokens[count++] = p;
         while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\n') {
-            if (*p == '\\') {
-                size_t esc = 1;
-                while (esc < 4 && p[esc] != '\0') {
-                    esc++;
-                }
-                p += esc;
-                continue;
-            }
             p++;
         }
         if (*p != '\0') {
@@ -45,6 +37,37 @@ static size_t nx_split_tokens(char *line, char *tokens[], size_t max)
         }
     }
     return count;
+}
+
+/* mountinfo escapes octal bytes (\040, \134, \143, ...). Decode before
+ * comparing paths so an escaped runtime name is matched by its real value. */
+static bool nx_mi_unescape(const char *in, char *out, size_t cap)
+{
+    size_t used = 0;
+
+    while (*in != '\0') {
+        if (*in == '\\') {
+            unsigned value;
+            if (in[1] < '0' || in[1] > '7' || in[2] < '0' || in[2] > '7' ||
+                in[3] < '0' || in[3] > '7') {
+                return false;
+            }
+            value = (unsigned)(in[1] - '0') * 64u +
+                    (unsigned)(in[2] - '0') * 8u + (unsigned)(in[3] - '0');
+            if (value == 0 || value > 255u || used + 1 >= cap) {
+                return false;
+            }
+            out[used++] = (char)value;
+            in += 4;
+        } else {
+            if (used + 1 >= cap) {
+                return false;
+            }
+            out[used++] = *in++;
+        }
+    }
+    out[used] = '\0';
+    return true;
 }
 
 static bool nx_has_marker(const char *text, const char *needle)
@@ -59,9 +82,9 @@ static void nx_handle_line(char *line, nx_mountinfo_info *info)
     size_t count;
     size_t dash = 0;
     bool has_dash = false;
-    const char *mount_point;
     const char *fstype;
-    const char *source;
+    char mount_point[512];
+    char source[512];
 
     (void)snprintf(raw, sizeof(raw), "%s", line);
     count = nx_split_tokens(line, tokens, NX_MI_TOKENS);
@@ -78,15 +101,17 @@ static void nx_handle_line(char *line, nx_mountinfo_info *info)
     if (!has_dash || dash + 2 >= count) {
         return;
     }
-    mount_point = tokens[4];
     fstype = tokens[dash + 1];
-    source = tokens[dash + 2];
+    if (!nx_mi_unescape(tokens[4], mount_point, sizeof(mount_point)) ||
+        !nx_mi_unescape(tokens[dash + 2], source, sizeof(source))) {
+        return;
+    }
     info->entry_count++;
 
     if (strcmp(mount_point, "/") == 0) {
         info->root_mounted = true;
         (void)snprintf(info->root_fstype, sizeof(info->root_fstype), "%s", fstype);
-        (void)snprintf(info->root_source, sizeof(info->root_source), "%s", source);
+        (void)snprintf(info->root_source, sizeof(info->root_source), "%.63s", source);
         if (strcmp(fstype, "overlay") == 0) {
             info->root_overlay = true;
         }

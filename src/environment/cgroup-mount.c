@@ -154,18 +154,7 @@ nx_error nx_cgroup_parse_mounts(const char *text, nx_cgroup_info *info)
                 break;
             }
             tokens[count++] = p;
-            /* mountinfo octal escapes (\040) are part of the token, not a
-             * field separator. Skip a backslash and its following octal
-             * digits so an escaped field can never split into two tokens. */
             while (*p != '\0' && *p != ' ') {
-                if (*p == '\\') {
-                    size_t esc = 1;
-                    while (esc < 4 && p[esc] != '\0') {
-                        esc++;
-                    }
-                    p += esc;
-                    continue;
-                }
                 p++;
             }
             if (*p == ' ') {

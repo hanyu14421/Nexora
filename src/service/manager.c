@@ -214,6 +214,19 @@ void nx_mgr_handle_exit(nx_manager *mgr, nx_service *svc)
     svc->group_kill_sent = false;
     svc->last_exit_code = svc->proc.signaled ? -1 : svc->proc.code;
     svc->last_signal = svc->proc.signaled ? svc->proc.signal : 0;
+    if (svc->fail_after_stop) {
+        /* A stop that already degraded (ExecStop spawn failure or an
+         * unkillable group) owns the final outcome. The process may exit long
+         * after the lifecycle was forced to FAILED; it must never fall through
+         * to Restart= and silently override the explicit stop request. */
+        svc->restart_pending = false;
+        if (!nx_mgr_set_state(svc, NX_SERVICE_FAILED,
+                              "required service failed after stop")) {
+            nx_mgr_set_reason(svc, "required service failed after stop");
+        }
+        nx_mgr_propagate_failure(mgr, svc);
+        return;
+    }
     if (svc->unit.kind == NX_UNIT_KIND_SCRIPTED &&
         nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
         if (!svc->proc.signaled && svc->proc.code == 0) {

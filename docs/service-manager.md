@@ -189,7 +189,8 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
   迁移到 `STOPPED`；SIGKILL 后仍未确认退出时，超过 `TimeoutStopSec + 3s` 会把生命周期收敛为
   `FAILED`（原因 `stop did not quiesce; process unkillable`），保留 `has_proc`、PID/PGID 和
   Instance 的连接 fd/槽位，并向调用方返回 `NX_ERR_IO`。进程若随后被内核释放，仍由正常 poll 回收，
-  不再永久卡在 `STOPPING`。
+  不再永久卡在 `STOPPING`。已置 `fail_after_stop` 的停止最终退出时直接按 `FAILED` 结算，
+  不会进入 `Restart=` 策略。
 - **异步 poll 使用同一确认规则**：`nx_manager_poll()` 发现组长退出后，若进程组仍存活，只发送一次
   SIGKILL，把长驻服务标为 `FAILED`（原因 `leader exited, group still alive`），保留 PID/PGID 和
   `has_proc`；Handler 保持槽位与连接 fd。后续 poll 在进程组真正消失后才结算退出码、执行重启策略或

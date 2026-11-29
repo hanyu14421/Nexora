@@ -330,7 +330,9 @@ static void nx_test_exec_stop_spawn_failure_not_silent(void)
     (void)nx_manager_shutdown(&mgr);
 }
 
-static void nx_test_stop_uninterruptible_converges_to_failed(void)
+/* Simulates stop-deadline expiry while the leader and group are still alive.
+ * This exercises the convergence branch, not a real kernel D-state task. */
+static void nx_test_stop_deadline_exceeded_while_alive_converges_to_failed(void)
 {
     char root[256];
     char body[512];
@@ -362,6 +364,54 @@ static void nx_test_stop_uninterruptible_converges_to_failed(void)
     (void)nx_manager_shutdown(&mgr);
 }
 
+/* A stop that already failed must not be overridden by Restart= when the
+ * process finally exits. Cover both policies that would otherwise restart. */
+static void nx_test_stop_failure_delayed_exit_does_not_restart(void)
+{
+    static const char *policies[] = {"always", "on-failure"};
+    size_t p;
+
+    for (p = 0; p < sizeof(policies) / sizeof(policies[0]); p++) {
+        char root[256];
+        char body[512];
+        char suffix[32];
+        nx_manager mgr;
+        nx_unit_diag diag;
+        nx_service *svc;
+        bool done = false;
+        size_t i;
+
+        (void)snprintf(suffix, sizeof(suffix), "norestart%zu", p);
+        if (!nx_tmp_make(root, sizeof(root), suffix)) {
+            NX_CHECK(false);
+            return;
+        }
+        (void)snprintf(body, sizeof(body),
+                       "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
+                       "Restart=%s\nRestartSec=1\nTimeoutStopSec=1\n", policies[p]);
+        NX_CHECK(load_one(&mgr, root, "stuck", body, &diag));
+        NX_CHECK_INT(nx_manager_start(&mgr, "stuck"), NX_OK);
+        svc = nx_manager_find(&mgr, "stuck");
+        NX_CHECK(svc != NULL);
+        (void)nx_lifecycle_transition(&svc->life, NX_SERVICE_STOPPING, nx_mgr_now_ms(),
+                                      "test stuck stop");
+        svc->stop_deadline_ms = nx_mgr_now_ms() - 5000u;
+        NX_CHECK_INT(nx_mgr_stop_step(&mgr, svc, &done), NX_ERR_IO);
+        NX_CHECK(done);
+        NX_CHECK(svc->fail_after_stop);
+        NX_CHECK_INT(nx_proc_signal(&svc->proc, SIGKILL), NX_OK);
+        for (i = 0; i < 200 && svc->has_proc; i++) {
+            struct timespec ts = {0, 5 * 1000 * 1000};
+            (void)nx_manager_poll(&mgr, 0);
+            (void)nanosleep(&ts, NULL);
+        }
+        NX_CHECK(!svc->has_proc);
+        NX_CHECK_INT(nx_manager_state(&mgr, "stuck"), NX_SERVICE_FAILED);
+        NX_CHECK(!svc->restart_pending);
+        NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    }
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -372,6 +422,7 @@ int main(void)
     NX_RUN(nx_test_exec_stop_kill_failure_retries);
     NX_RUN(nx_test_exec_stop_does_not_starve_peer);
     NX_RUN(nx_test_exec_stop_spawn_failure_not_silent);
-    NX_RUN(nx_test_stop_uninterruptible_converges_to_failed);
+    NX_RUN(nx_test_stop_deadline_exceeded_while_alive_converges_to_failed);
+    NX_RUN(nx_test_stop_failure_delayed_exit_does_not_restart);
     NX_TEST_END();
 }
