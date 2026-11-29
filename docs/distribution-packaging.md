@@ -100,7 +100,9 @@ Debian 自带的 `init-d-script` 和 `/lib/init/vars.sh` 可以作为参考：�
 - `nx-runtime` 以普通前台进程运行，由宿主 init 负责启动、重启和停止。
 - 宿主 init 应发送 `SIGTERM`，并给 `nx-runtime` 足够时间停止其管理的服务；不要在 exec
   前改变工作目录或清空环境，Unit 自己的 `WorkingDirectory=` / `Environment=` 已经定义执行
-  上下文。
+  上下文。OpenRC 示例不使用 `directory=`，否则会覆盖 Manager 的启动目录。
+- OpenRC 的 `command_args` 由启动器按空白拆分，示例因此拒绝带空白的路径；SysVinit 和
+  runit 示例则逐参数传递，可以保留带空格的路径。
 - 宿主 init 的沙箱、cgroup 或权限限制会作用于 `nx-runtime` 及其子进程；发行版必须确认这些
   限制不会阻止 Nexora 创建进程组、写入它自己的状态目录或绑定配置中的 socket。
 

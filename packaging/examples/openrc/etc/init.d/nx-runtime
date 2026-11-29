@@ -13,13 +13,23 @@ command="/usr/bin/nx-runtime"
 command_args="--unit-dir=${NX_RUNTIME_UNIT_DIR} --state-dir=${NX_RUNTIME_STATE_DIR} --control=${NX_RUNTIME_CONTROL} --log=${NX_RUNTIME_LOG} --log-level=${NX_RUNTIME_LOG_LEVEL}"
 command_background=true
 pidfile="/run/nexora/nx-runtime.pid"
-directory="${NX_RUNTIME_STATE_DIR}"
 
 depend() {
     need localmount
 }
 
+check_arg() {
+    case "$2" in
+        "") eerror "$1 must not be empty"; return 1 ;;
+        *[[:space:]]*) eerror "$1 must not contain whitespace (OpenRC command_args is word-split)"; return 1 ;;
+    esac
+}
+
 start_pre() {
+    check_arg NX_RUNTIME_UNIT_DIR "${NX_RUNTIME_UNIT_DIR}" || return 1
+    check_arg NX_RUNTIME_STATE_DIR "${NX_RUNTIME_STATE_DIR}" || return 1
+    check_arg NX_RUNTIME_CONTROL "${NX_RUNTIME_CONTROL}" || return 1
+    check_arg NX_RUNTIME_LOG "${NX_RUNTIME_LOG}" || return 1
     checkpath -d -m 0755 /run/nexora || return 1
     checkpath -d -m 0700 "${NX_RUNTIME_STATE_DIR}" || return 1
 }

@@ -12,6 +12,8 @@
 - 当前 `nx-runtime` 只接受一个 `--unit-dir`。包应把原生 Unit 放在 `/etc/nexora/units`。
 - 当前没有 `User=` / `Group=` 降权能力；需要非 root 时，由宿主 init 的 `chpst`、`setpriv`
   或 systemd 的 `User=` 在外层完成。
+- SysVinit 和 runit 示例逐参数传参，路径可包含空格；OpenRC 的 `command_args` 会被
+  word-split，因此 OpenRC 示例在启动前拒绝空白路径。
 
 示例：
 

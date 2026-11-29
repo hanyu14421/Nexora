@@ -12,9 +12,22 @@ NX_RUNTIME_CONTROL=${NX_RUNTIME_CONTROL:-/run/nexora/control.sock}
 NX_RUNTIME_LOG=${NX_RUNTIME_LOG:-/var/lib/nexora/runtime.log}
 NX_RUNTIME_LOG_LEVEL=${NX_RUNTIME_LOG_LEVEL:-info}
 
-mkdir -p "$NX_RUNTIME_STATE_DIR" /run/nexora
-chmod 0700 "$NX_RUNTIME_STATE_DIR"
-chmod 0755 /run/nexora
+fail() {
+    echo "nx-runtime run: $*" >&2
+    exit 1
+}
+
+[ -n "$NX_RUNTIME_UNIT_DIR" ] || fail "NX_RUNTIME_UNIT_DIR is empty"
+[ -n "$NX_RUNTIME_STATE_DIR" ] || fail "NX_RUNTIME_STATE_DIR is empty"
+[ -n "$NX_RUNTIME_CONTROL" ] || fail "NX_RUNTIME_CONTROL is empty"
+[ -n "$NX_RUNTIME_LOG" ] || fail "NX_RUNTIME_LOG is empty"
+
+mkdir -p "$NX_RUNTIME_STATE_DIR" /run/nexora ||
+    fail "cannot create state or runtime directory"
+chmod 0700 "$NX_RUNTIME_STATE_DIR" ||
+    fail "cannot set permissions on $NX_RUNTIME_STATE_DIR"
+chmod 0755 /run/nexora ||
+    fail "cannot set permissions on /run/nexora"
 
 exec /usr/bin/nx-runtime \
     --unit-dir="$NX_RUNTIME_UNIT_DIR" \

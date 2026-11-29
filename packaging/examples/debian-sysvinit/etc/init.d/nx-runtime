@@ -24,8 +24,6 @@ NX_RUNTIME_LOG_LEVEL=info
 
 [ -r "/etc/default/$NAME" ] && . "/etc/default/$NAME"
 
-DAEMON_ARGS="--unit-dir=$NX_RUNTIME_UNIT_DIR --state-dir=$NX_RUNTIME_STATE_DIR --control=$NX_RUNTIME_CONTROL --log=$NX_RUNTIME_LOG --log-level=$NX_RUNTIME_LOG_LEVEL"
-
 . /lib/lsb/init-functions
 
 prepare_dirs() {
@@ -37,7 +35,12 @@ prepare_dirs() {
 start_cmd() {
     prepare_dirs || return 1
     start-stop-daemon --start --quiet --background --make-pidfile \
-        --pidfile "$PIDFILE" --exec "$DAEMON" -- $DAEMON_ARGS
+        --pidfile "$PIDFILE" --exec "$DAEMON" -- \
+        "--unit-dir=$NX_RUNTIME_UNIT_DIR" \
+        "--state-dir=$NX_RUNTIME_STATE_DIR" \
+        "--control=$NX_RUNTIME_CONTROL" \
+        "--log=$NX_RUNTIME_LOG" \
+        "--log-level=$NX_RUNTIME_LOG_LEVEL"
 }
 
 stop_cmd() {
@@ -66,21 +69,25 @@ case "$1" in
         ;;
     restart)
         log_daemon_msg "Restarting $NAME"
-        stop_cmd
-        stop_retval=$?
+        if ! stop_cmd; then
+            log_failure_msg "$NAME did not stop; not starting a second instance"
+            log_end_msg 1
+            exit 1
+        fi
         start_cmd
         retval=$?
-        [ "$stop_retval" -ne 0 ] && retval=1
         log_end_msg "$retval"
         exit "$retval"
         ;;
     force-reload)
         log_daemon_msg "Restarting $NAME (force-reload)"
-        stop_cmd
-        stop_retval=$?
+        if ! stop_cmd; then
+            log_failure_msg "$NAME did not stop; not starting a second instance"
+            log_end_msg 1
+            exit 1
+        fi
         start_cmd
         retval=$?
-        [ "$stop_retval" -ne 0 ] && retval=1
         log_end_msg "$retval"
         exit "$retval"
         ;;
@@ -95,11 +102,13 @@ case "$1" in
     try-restart)
         if status_cmd >/dev/null 2>&1; then
             log_daemon_msg "Restarting $NAME"
-            stop_cmd
-            stop_retval=$?
+            if ! stop_cmd; then
+                log_failure_msg "$NAME did not stop; not starting a second instance"
+                log_end_msg 1
+                exit 1
+            fi
             start_cmd
             retval=$?
-            [ "$stop_retval" -ne 0 ] && retval=1
             log_end_msg "$retval"
             exit "$retval"
         fi
