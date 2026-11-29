@@ -282,7 +282,10 @@ static pid_t nx_start_group_child(void)
     pid_t pid;
     char ch;
 
-    NX_CHECK_INT(pipe(ready), 0);
+    if (pipe(ready) != 0 || ready[0] < 0 || ready[1] < 0) {
+        NX_CHECK(false);
+        return -1;
+    }
     pid = fork();
     NX_CHECK(pid >= 0);
     if (pid == 0) {
