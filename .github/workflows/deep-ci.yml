@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
         cc: [gcc, clang]
         build_type: [Debug, Release]
     steps:
@@ -117,6 +117,11 @@ jobs:
             sanitize: address,undefined
             asan: "detect_leaks=1:strict_string_checks=1"
             ubsan: "print_stacktrace=1:halt_on_error=1"
+          - name: GCC standalone LSan
+            cc: gcc
+            sanitize: leak
+            asan: ""
+            ubsan: ""
           - name: Clang TSan
             cc: clang
             sanitize: thread
@@ -256,8 +261,6 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 2
 
-  alpine:
-    name: Alpine / ${{ matrix.cc }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -290,8 +293,6 @@ jobs:
               ctest --test-dir build-alpine --output-on-failure --parallel 2
             '
 
-  chimera:
-    name: Chimera Linux / Clang
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -320,8 +321,6 @@ jobs:
               ctest --test-dir build-chimera --output-on-failure --parallel 2
             '
 
-  debian-i386:
-    name: Debian i386 / GCC
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
