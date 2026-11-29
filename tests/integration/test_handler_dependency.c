@@ -69,7 +69,7 @@ int main(void)
                    NX_TEMPLATE_HELPER);
     if (write_file(file, text) != 0) return 1;
     NX_CHECK_INT(nx_manager_load_dir(&mgr, units, &diag), NX_OK);
-    NX_CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    NX_REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
     (void)setenv("NX_CONN_EXIT", "1", 1);
     memset(&pkt, 0, sizeof(pkt));
     pkt.kind = NX_ACTIVATION_CONNECTION;

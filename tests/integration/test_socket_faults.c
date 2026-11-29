@@ -48,6 +48,8 @@ static int make_listener(char *dir, char *path, int *fd)
         snprintf(un.sun_path, sizeof(un.sun_path), "%.107s", path);
         if (bind(*fd, (struct sockaddr *)&un, sizeof(un)) != 0 ||
             listen(*fd, 4) != 0) {
+            (void)close(*fd);
+            *fd = -1;
             return 0;
         }
     }
@@ -80,7 +82,7 @@ static void nx_test_flag_failures_rollback(void)
     nx_activation act;
     int fd;
 
-    NX_CHECK(make_listener(dir, path, &fd));
+    NX_REQUIRE(make_listener(dir, path, &fd));
     NX_CHECK(parse_unit_text(dir, "[Socket]\nListenStream=127.0.0.1:0\nService=echo\n",
                              &unit, &diag));
     nx_activation_init(&act);
@@ -94,7 +96,7 @@ static void nx_test_flag_failures_rollback(void)
     nx_activation_close(&act);
     (void)unlink(path);
 
-    NX_CHECK(make_listener(dir, path, &fd));
+    NX_REQUIRE(make_listener(dir, path, &fd));
     NX_CHECK(parse_unit_text(dir, "[Socket]\nListenStream=127.0.0.1:0\nService=echo\n"
                              "Accept=yes\nMaxConnections=1\n", &unit, &diag));
     NX_CHECK(unit.accept);
@@ -122,7 +124,7 @@ static void nx_test_import_rejects_non_listener(void)
 
     NX_CHECK(nx_tmp_make(dir, sizeof(dir), "socknonlisten"));
     NX_CHECK(parse_unit(dir, &unit, &diag));
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     nx_activation_init(&act);
     fd = sv[0];
     NX_CHECK_INT(nx_activation_import_fd(&act, &unit, fd), NX_ERR_INVALID_ARGUMENT);
@@ -147,15 +149,15 @@ static void nx_test_closed_listener_reports_pollnval(void)
 
     NX_CHECK(nx_tmp_make(dir, sizeof(dir), "sockpollnval"));
     NX_CHECK(parse_unit(dir, &unit, &diag));
-    NX_CHECK((fd = socket(AF_UNIX, SOCK_STREAM, 0)) >= 0);
+    NX_REQUIRE((fd = socket(AF_UNIX, SOCK_STREAM, 0)) >= 0);
     (void)snprintf(path, sizeof(path), "%s/listen.sock", dir);
     {
         struct sockaddr_un un;
         memset(&un, 0, sizeof(un));
         un.sun_family = AF_UNIX;
         (void)snprintf(un.sun_path, sizeof(un.sun_path), "%.107s", path);
-        NX_CHECK_INT(bind(fd, (struct sockaddr *)&un, sizeof(un)), 0);
-        NX_CHECK_INT(listen(fd, 4), 0);
+        NX_REQUIRE_INT(bind(fd, (struct sockaddr *)&un, sizeof(un)), 0);
+        NX_REQUIRE_INT(listen(fd, 4), 0);
     }
     nx_activation_init(&act);
     NX_CHECK_INT(nx_activation_import_fd(&act, &unit, fd), NX_OK);

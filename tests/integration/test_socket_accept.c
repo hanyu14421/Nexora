@@ -522,14 +522,14 @@ static void nx_test_imported_fd_uses_unified_runtime(void)
     NX_CHECK_INT(nx_activation_load_dir(&act, dir, &diag), NX_OK);
 
     (void)snprintf(sock_path, sizeof(sock_path), "%s/imported.sock", dir);
-    NX_CHECK((fd = socket(AF_UNIX, SOCK_STREAM, 0)) >= 0);
+    NX_REQUIRE((fd = socket(AF_UNIX, SOCK_STREAM, 0)) >= 0);
     {
         struct sockaddr_un un;
         memset(&un, 0, sizeof(un));
         un.sun_family = AF_UNIX;
         (void)snprintf(un.sun_path, sizeof(un.sun_path), "%.107s", sock_path);
-        NX_CHECK(bind(fd, (struct sockaddr *)&un, sizeof(un)) == 0);
-        NX_CHECK(listen(fd, 8) == 0);
+        NX_REQUIRE(bind(fd, (struct sockaddr *)&un, sizeof(un)) == 0);
+        NX_REQUIRE(listen(fd, 8) == 0);
     }
     NX_CHECK_INT(nx_activation_import_fd(&act, &unit, fd), NX_OK);
     NX_CHECK(act.socket_count == 1);
@@ -539,13 +539,13 @@ static void nx_test_imported_fd_uses_unified_runtime(void)
     NX_CHECK(act.socket_count == 2);
     NX_CHECK(act.sockets[1].source == NX_SOCKET_SOURCE_BIND);
 
-    NX_CHECK((fd = socket(AF_UNIX, SOCK_STREAM, 0)) >= 0);
+    NX_REQUIRE((fd = socket(AF_UNIX, SOCK_STREAM, 0)) >= 0);
     {
         struct sockaddr_un un;
         memset(&un, 0, sizeof(un));
         un.sun_family = AF_UNIX;
         (void)snprintf(un.sun_path, sizeof(un.sun_path), "%.107s", sock_path);
-        NX_CHECK(connect(fd, (struct sockaddr *)&un, sizeof(un)) == 0);
+        NX_REQUIRE(connect(fd, (struct sockaddr *)&un, sizeof(un)) == 0);
     }
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);
