@@ -41,6 +41,7 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/nx-fuzz-unit fuzz/corpus/unit -max_len=32768 -timeout=5
     ./build-fuzz/nx-fuzz-mountinfo fuzz/corpus/mountinfo -max_len=65536 -timeout=5
     ./build-fuzz/nx-fuzz-lifecycle fuzz/corpus/lifecycle -max_len=4096 -timeout=5
+    ./build-fuzz/nx-fuzz-timer-transitions fuzz/corpus/timer-transitions -max_len=512 -timeout=5
 
 For a short smoke run, add -max_total_time=30. Longer campaigns should have
 explicit time and resource limits.
