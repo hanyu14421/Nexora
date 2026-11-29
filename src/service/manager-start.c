@@ -156,6 +156,9 @@ unsigned nx_mgr_pending_starts_step(nx_manager *mgr)
 nx_error nx_manager_start_async(nx_manager *mgr, const char *name,
                                 nx_activation_reason source)
 {
+    if (mgr == NULL || name == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
     return start_async_internal(mgr, name, source, mgr->in_poll);
 }
 

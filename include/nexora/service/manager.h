@@ -306,8 +306,10 @@ uint64_t nx_manager_job_wait_ms(const nx_manager *mgr);
 /* The one activation entry point. The packet kind decides the lifecycle
  * class: SERVICE starts the long-running unit with a listener set, CONNECTION
  * starts a transient handler for one accepted connection. Both use the same
- * packet and the same descriptor planner in the process layer. On entry the
- * manager takes ownership of packet->fds and closes them on every path. */
+ * packet and the same descriptor planner in the process layer. A non-NULL
+ * packet transfers fd ownership on entry; every path closes them, including
+ * an invalid manager. A NULL packet carries no fds and is rejected without
+ * side effects. */
 nx_error nx_manager_start_activation(nx_manager *mgr, const nx_activation_packet *packet);
 /* Runtime variant: transfers packet ownership and returns without waiting for
  * the start job to reach its terminal state. */

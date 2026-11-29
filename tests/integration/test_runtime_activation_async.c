@@ -215,10 +215,80 @@ static void nx_test_timer_activation_is_async(void)
     nx_runtime_close(&runtime);
 }
 
+/* One slow service must not pause unrelated socket listeners. B is triggered
+ * while A is still STARTING; its activation must be accepted in the same
+ * runtime loop instead of waiting for A to settle. */
+static void nx_test_slow_socket_does_not_block_other_service(void)
+{
+    char root[256];
+    char state[320];
+    char control[384];
+    char a_path[384];
+    char b_path[384];
+    nx_runtime runtime;
+    nx_error err;
+    int a_fd;
+    int b_fd;
+    unsigned waited = 0;
+
+    if (!nx_tmp_make(root, sizeof(root), "rt-async-fair")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    (void)snprintf(control, sizeof(control), "%s/control.sock", state);
+    (void)snprintf(a_path, sizeof(a_path), "%s/a.sock", root);
+    (void)snprintf(b_path, sizeof(b_path), "%s/b.sock", root);
+    write_slow_scripted(root, "a.service");
+    NX_CHECK(nx_tmp_write(root, "b.service",
+                          "[Lifecycle]\nKind=internal\nReady=immediate\n"));
+    {
+        char body[512];
+        (void)snprintf(body, sizeof(body),
+                       "[Socket]\nListenStream=%s\nService=a\n", a_path);
+        NX_CHECK(nx_tmp_write(root, "a.socket", body));
+        (void)snprintf(body, sizeof(body),
+                       "[Socket]\nListenStream=%s\nService=b\n", b_path);
+        NX_CHECK(nx_tmp_write(root, "b.socket", body));
+    }
+    nx_runtime_init(&runtime);
+    err = nx_runtime_load(&runtime, root, state, "none", control);
+    NX_CHECK_INT(err, NX_OK);
+    NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
+
+    a_fd = unix_connect(a_path);
+    NX_CHECK(a_fd >= 0);
+    (void)nx_runtime_poll(&runtime, 0);
+    /* The first poll accepts the request after the manager poll; the next
+     * poll advances the queued start job to STARTING. */
+    (void)nx_runtime_poll(&runtime, 0);
+    NX_CHECK_INT(runtime.socket_activations, 1);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "a"), NX_SERVICE_STARTING);
+
+    b_fd = unix_connect(b_path);
+    NX_CHECK(b_fd >= 0);
+    while (waited < 300 && runtime.socket_activations < 2) {
+        (void)nx_runtime_poll(&runtime, 0);
+        sleep_ms(5);
+        waited += 5;
+    }
+    NX_CHECK_INT(runtime.socket_activations, 2);
+    NX_CHECK_INT(runtime.duplicate_suppressed, 0);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "a"), NX_SERVICE_STARTING);
+
+    NX_CHECK(wait_running(&runtime, "b", 1000, NULL));
+    NX_CHECK(wait_running(&runtime, "a", 5000, NULL));
+    (void)close(a_fd);
+    (void)close(b_fd);
+    NX_CHECK_INT(nx_runtime_stop(&runtime), NX_OK);
+    nx_runtime_close(&runtime);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_socket_activation_is_async);
     NX_RUN(nx_test_timer_activation_is_async);
+    NX_RUN(nx_test_slow_socket_does_not_block_other_service);
     NX_TEST_END();
 }

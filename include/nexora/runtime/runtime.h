@@ -50,11 +50,12 @@ typedef struct {
     unsigned socket_activations;
     unsigned timer_fires;
     unsigned duplicate_suppressed;
-    /* Listener must stay paused while the unit accepted for this activation
-     * is still starting; otherwise another connection would be accepted and
-     * dropped as a duplicate before the service can consume it. */
-    bool activation_rearm_pending;
-    char activation_rearm_service[NX_UNIT_NAME_MAX];
+    /* Listeners stay paused per service while the unit accepted for that
+     * activation is still starting; otherwise another connection would be
+     * accepted and dropped before the service can consume it. The set form
+     * keeps an unrelated slow unit from blocking every other listener. */
+    char activation_rearm_services[NX_SOCKET_UNIT_MAX][NX_UNIT_NAME_MAX];
+    unsigned activation_rearm_count;
 } nx_runtime;
 
 void nx_runtime_init(nx_runtime *runtime);

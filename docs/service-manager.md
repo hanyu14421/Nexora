@@ -498,6 +498,10 @@ per-instance `ExecStartPre/Post`、实例级冲突解析或独立的依赖生命
 自动执行。`Accept=yes` 不依赖 rearm：每次 poll 都可以继续接受连接。若只是等待超时且没有新的可读
 事件，activation 也会自动重新 arm。
 
+Runtime 把“等待重新 arm”的 service 存成一个集合，而不是单个全局标记：只有仍在 STARTING 或
+仍有活动 job 的目标 listener 保持暂停，其他 service 的 listener 继续参与 `poll()`。因此一个
+慢启动不会对无关 Socket 形成队头阻塞，也不会重复消费同一目标已排队的连接。
+
 **不设置 `LISTEN_PID`**：`ExecStart` 统一经 `/bin/sh -c` 执行，真正读取 fd 的可能是 shell 的子进程；
 按 systemd 的 PID 校验会拒绝合法的 handoff。本实现的约定是“服务必须直接使用 fd 3 起的环境”，
 需要 PID 级校验的客户端应自行比较而不是依赖 `LISTEN_PID`。

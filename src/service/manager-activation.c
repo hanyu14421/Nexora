@@ -55,7 +55,11 @@ static nx_error start_service_packet(nx_manager *mgr, const nx_activation_packet
 
 nx_error nx_manager_start_activation(nx_manager *mgr, const nx_activation_packet *packet)
 {
-    if (mgr == NULL || packet == NULL) {
+    if (packet == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (mgr == NULL) {
+        nx_activation_packet_close((nx_activation_packet *)packet);
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (packet->kind == NX_ACTIVATION_SERVICE) {
@@ -71,7 +75,11 @@ nx_error nx_manager_start_activation(nx_manager *mgr, const nx_activation_packet
 nx_error nx_manager_start_activation_async(nx_manager *mgr,
                                            const nx_activation_packet *packet)
 {
-    if (mgr == NULL || packet == NULL) {
+    if (packet == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (mgr == NULL) {
+        nx_activation_packet_close((nx_activation_packet *)packet);
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (packet->kind == NX_ACTIVATION_SERVICE) {
