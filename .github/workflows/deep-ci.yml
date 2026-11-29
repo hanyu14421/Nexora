@@ -264,3 +264,61 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 2
 
+  stateful-fuzz-smoke:
+    name: NSF / libFuzzer smoke campaigns
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout requested ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Install Clang and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build
+      - name: Configure dedicated fuzz build
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang --version
+          cmake -S . -B build-fuzz -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang \
+            -DNEXORA_WERROR=ON \
+            -DNEXORA_LTO=OFF \
+            -DNEXORA_BUILD_TESTS=OFF \
+            -DNEXORA_BUILD_FUZZERS=ON
+      - name: Build fuzz targets
+        run: |
+          cmake --build build-fuzz --parallel 2 --target \
+            nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle
+      - name: Run bounded smoke campaigns
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/fuzz-artifacts evidence/corpus
+          cp -R fuzz/corpus/. evidence/corpus/
+          ./build-fuzz/nx-fuzz-unit evidence/corpus/unit \
+            -max_len=32768 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=20 -artifact_prefix=evidence/fuzz-artifacts/ \
+            -print_final_stats=1
+          ./build-fuzz/nx-fuzz-mountinfo evidence/corpus/mountinfo \
+            -max_len=65536 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=20 -artifact_prefix=evidence/fuzz-artifacts/ \
+            -print_final_stats=1
+          ./build-fuzz/nx-fuzz-lifecycle evidence/corpus/lifecycle \
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=20 -artifact_prefix=evidence/fuzz-artifacts/ \
+            -print_final_stats=1
+      - name: Upload Fuzz evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-nsf-fuzz-smoke
+          path: evidence/
+          if-no-files-found: warn
