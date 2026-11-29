@@ -27,11 +27,14 @@ static bool path_join(char *out, size_t cap, const char *base, const char *suffi
         return false;
     }
     if (suffix_len == 0) {
-        (void)snprintf(out, cap, "%s", base);
+        memcpy(out, base, base_len + 1u);
     } else if (base_len > 0 && base[base_len - 1] == '/') {
-        (void)snprintf(out, cap, "%s%s", base, suffix);
+        memcpy(out, base, base_len);
+        memcpy(out + base_len, suffix, suffix_len + 1u);
     } else {
-        (void)snprintf(out, cap, "%s/%s", base, suffix);
+        memcpy(out, base, base_len);
+        out[base_len] = '/';
+        memcpy(out + base_len + 1u, suffix, suffix_len + 1u);
     }
     return true;
 }
