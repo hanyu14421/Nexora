@@ -2,13 +2,6 @@
 
 #include "harness.h"
 
-#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 14
-/* GCC 14 reports a non-existent descriptor leak when it follows NX_CHECK
- * failure paths into this test helper. Suppress only these two analyzer
- * diagnostics in this test translation unit; product code stays strict. */
-#pragma GCC diagnostic ignored "-Wanalyzer-fd-leak"
-#pragma GCC diagnostic ignored "-Wanalyzer-fd-phase-mismatch"
-#endif
 #include "tempdir.h"
 
 #include <errno.h>
