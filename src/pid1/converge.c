@@ -147,6 +147,25 @@ static size_t live_proc_count(void)
     return count;
 }
 
+/* Hidden /proc entries are invisible to the directory walk under hidepid,
+ * but PID 1's own children file still lists direct children. Check both so a
+ * permission-restricted /proc does not shorten the convergence wait. */
+static int child_count(void)
+{
+    FILE *f = fopen("/proc/1/task/1/children", "r");
+    int count = 0;
+    int pid;
+
+    if (f == NULL) {
+        return -1;
+    }
+    while (fscanf(f, "%d", &pid) == 1) {
+        count++;
+    }
+    (void)fclose(f);
+    return count;
+}
+
 static void reap_children(size_t *reaped)
 {
     int status;
@@ -186,8 +205,11 @@ static bool wait_until_gone(unsigned timeout_ms, bool own_proc, size_t *reaped)
                 return true;
             }
         } else {
+            int children;
+
             live = live_proc_count();
-            if (live == 0) {
+            children = child_count();
+            if (live == 0 && children <= 0) {
                 return true;
             }
             if (live == SIZE_MAX) {
