@@ -419,6 +419,7 @@ static void nx_test_instance_setsid_descendant_bounded(void)
     char root[256];
     char logs[300];
     char log_path[320];
+    char body[1024];
     nx_unit_diag diag;
     nx_manager mgr;
     nx_log_sink log;
@@ -434,11 +435,16 @@ static void nx_test_instance_setsid_descendant_bounded(void)
     (void)snprintf(logs, sizeof(logs), "%s/logs", root);
     NX_CHECK_INT(mkdir(logs, 0755), 0);
     (void)snprintf(log_path, sizeof(log_path), "%s/manager.log", root);
-    NX_CHECK(nx_tmp_write(root, "handler@.service",
-                          "[Service]\nType=simple\n"
-                          "ExecStart=/bin/sh -c 'setsid sh -c \"sleep 1; echo setsid-tail\" & "
-                          "echo leader-done'\n"
-                          "TimeoutStopSec=2\n"));
+    /* The leader waits for a marker written by the detached child, so the
+     * manager cannot observe the old process group as non-empty and SIGKILL
+     * the child before setsid() has run. */
+    (void)snprintf(body, sizeof(body),
+                   "[Service]\nType=simple\n"
+                   "ExecStart=/bin/sh -c 'setsid sh -c \"echo ready > %s/detached; "
+                   "sleep 1; echo setsid-tail\" & while [ ! -f %s/detached ]; do "
+                   "sleep 0.01; done; echo leader-done'\n"
+                   "TimeoutStopSec=2\n", root, root);
+    NX_CHECK(nx_tmp_write(root, "handler@.service", body));
     nx_manager_init(&mgr);
     nx_log_init(&log);
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
