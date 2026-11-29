@@ -226,6 +226,12 @@ static void run_scan_guard(int mode)
         sleep_ms(5);
     }
     NX_CHECK(svc->proc.exited);
+    for (i = 0; i < 10; i++) {
+        (void)nx_manager_poll(&mgr, 0);
+        sleep_ms(5);
+    }
+    NX_CHECK(svc->group_kill_sent);
+    NX_CHECK_INT(svc->proc.group_kill_attempts, 3);
     NX_CHECK(svc->has_proc);
     NX_CHECK(!svc->proc.reaped);
     NX_CHECK(nx_lifecycle_state(&svc->life) != NX_SERVICE_STOPPED);

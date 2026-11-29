@@ -148,6 +148,10 @@ typedef struct {
 
     bool have_service_state;
     nx_service_state last_state;
+    /* A trigger just started the service. The service may run and return to
+     * inactive between two timer polls; remember to re-arm OnUnitInactiveSec
+     * from its actual inactive timestamp even if we never observed RUNNING. */
+    bool arm_inactive_after_start;
     bool have_last_trigger;
     time_t last_trigger_wall;
 

@@ -70,6 +70,9 @@ typedef struct {
     bool reaped;
     bool identity_lost;
     bool signaled;
+    /* Consecutive process-group SIGKILL failures for the current stop. This
+     * bounds a permanently failing signal path; reset by nx_proc_init(). */
+    unsigned group_kill_attempts;
     int code;   /* valid when exited && !signaled */
     int signal; /* valid when signaled */
     /* Private containment record. NULL means the per-service cgroup was

@@ -198,6 +198,12 @@ nx_error nx_io_read_link(const char *root, const char *path, char *buf, size_t c
     } else if (n < 0) {
         return nx_errno_to_error(errno);
     }
+    /* readlink() and the fixture-file fallback cannot distinguish "exactly
+     * cap - 1 bytes" from "truncated". Treat that boundary as overflow so a
+     * long namespace target is never silently compared as a prefix. */
+    if (n >= (ssize_t)cap - 1) {
+        return NX_ERR_OVERFLOW;
+    }
     buf[n] = '\0';
     return NX_OK;
 }

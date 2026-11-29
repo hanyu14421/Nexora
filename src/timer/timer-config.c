@@ -4,6 +4,7 @@
 #include "nexora/config/unit_syntax.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,8 +69,9 @@ static bool parse_duration(const char *s, uint64_t *out)
     if (s == NULL || *s == '\0' || *s == '-') {
         return false;
     }
+    errno = 0;
     value = strtoull(s, &end, 10);
-    if (end == s) {
+    if (end == s || errno == ERANGE) {
         return false;
     }
     len = strlen(end);

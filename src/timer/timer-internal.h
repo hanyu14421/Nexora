@@ -8,6 +8,10 @@
 #include "nexora/timer/timer.h"
 
 bool nx_timer_timezone_identity(uint64_t *out);
+uint64_t nx_timer_trigger_due(uint64_t base, const nx_timer_unit *unit, nx_timer_runtime *rt);
+void nx_timer_schedule_relative(const nx_timer_unit *unit, nx_timer_runtime *rt, size_t idx,
+                                uint64_t mono_start, uint64_t boot_now, uint64_t mono_now,
+                                uint64_t state_since_us);
 bool nx_timer_timezone_identity_at(const char *localtime_path, const char *timezone_path,
                                    uint64_t *out);
 long nx_timer_local_tz_offset(time_t now);

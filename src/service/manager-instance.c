@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
+#define NX_GROUP_KILL_MAX_ATTEMPTS 3u
+
 #include "manager_internal.h"
 
 #include <fcntl.h>
@@ -487,6 +489,7 @@ unsigned nx_mgr_poll_instances(nx_manager *mgr)
                         kill_err = nx_mgr_kill_process_group(&inst->proc);
                         if (kill_err == NX_OK) {
                             inst->group_kill_sent = true;
+                            inst->proc.group_kill_attempts = 0;
                             changed++;
                         } else if (inst->proc.identity_lost) {
                             instance_set_error(mgr, "process-group identity lost for '%s'; "
@@ -497,10 +500,24 @@ unsigned nx_mgr_poll_instances(nx_manager *mgr)
                             if (transitioned) {
                                 changed++;
                             }
+                        } else if (++inst->proc.group_kill_attempts >=
+                                   NX_GROUP_KILL_MAX_ATTEMPTS) {
+                            inst->group_kill_sent = true;
+                            instance_set_error(mgr, "SIGKILL failed for '%s' after %u "
+                                                     "attempts; awaiting quiescence",
+                                               inst->name, NX_GROUP_KILL_MAX_ATTEMPTS);
+                            nx_lifecycle_note(&inst->life, "SIGKILL retry budget exhausted; "
+                                                           "group still alive; awaiting quiescence");
+                            if (transitioned) {
+                                changed++;
+                            }
                         } else {
-                            instance_set_error(mgr, "SIGKILL failed for '%s'", inst->name);
+                            instance_set_error(mgr, "SIGKILL failed for '%s' (attempt %u/%u); "
+                                                     "will retry", inst->name,
+                                               inst->proc.group_kill_attempts,
+                                               NX_GROUP_KILL_MAX_ATTEMPTS);
                             nx_lifecycle_note(&inst->life, "leader exited, group still alive; "
-                                                           "SIGKILL failed");
+                                                           "SIGKILL failed; will retry");
                             if (transitioned) {
                                 changed++;
                             }

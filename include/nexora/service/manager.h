@@ -90,6 +90,8 @@ typedef struct {
     nx_proc proc;
     bool has_proc;
     bool group_kill_sent;
+    /* Monotonic timestamp of the last successful lifecycle transition. */
+    uint64_t state_since_ms;
 
     /* ExecStop helper is manager-owned supervision, not a stack temporary. */
     nx_proc exec_stop;
@@ -172,6 +174,8 @@ typedef struct {
     nx_proc proc;
     bool has_proc;
     bool group_kill_sent;
+    /* Monotonic timestamp of the last successful lifecycle transition. */
+    uint64_t state_since_ms;
     uint64_t started_ms;
     int last_exit_code;
     int last_signal;
@@ -211,6 +215,9 @@ struct nx_manager {
     size_t instance_count;
     unsigned instance_seq;
     char last_error[256];
+    /* Pending spawn-abort containment cleanup is independent supervision
+     * state and must not overwrite the last service/scheduler error. */
+    char cleanup_error[256];
 
     /* Persistent runtime topology built on load. Start/restart plans are
      * queries over this graph instead of copies of the unit table. */
@@ -263,6 +270,15 @@ nx_service_phase nx_manager_phase(const nx_manager *mgr, const char *name);
 /* Last scheduler or pending-cleanup diagnostic (missing dependency, cycle,
  * conflict, or unconfirmed spawn-abort cleanup). */
 const char *nx_manager_error_message(const nx_manager *mgr);
+
+/* Diagnostic for pending spawn-abort containment cleanup. Kept separate from
+ * the service/scheduler error so a persistent cleanup cannot hide the reason
+ * a service actually failed. */
+const char *nx_manager_cleanup_error_message(const nx_manager *mgr);
+
+/* Monotonic time of the unit's last lifecycle transition. Returns 0 when the
+ * unit is unknown. */
+uint64_t nx_manager_state_since_ms(const nx_manager *mgr, const char *name);
 
 /* Unified event hook. The hook runs after a legal transition and after each
  * control operation; it must copy and return, never block. */

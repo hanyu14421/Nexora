@@ -210,6 +210,7 @@ set(NEXORA_SERVICE_SOURCES
     src/service/graph.c
     src/service/event.c
     src/service/manager.c
+    src/service/manager-state.c
     src/service/manager-units.c
     src/service/manager-start.c
     src/service/manager-event.c
@@ -262,6 +263,7 @@ set(NEXORA_TIMER_SOURCES
     src/timer/timer-config.c
     src/timer/timezone.c
     src/timer/timer.c
+    src/timer/timer-schedule.c
     src/timer/timer-stamp.c
     src/timer/timer-stop.c)
 

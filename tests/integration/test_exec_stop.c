@@ -299,6 +299,37 @@ static void nx_test_exec_stop_does_not_starve_peer(void)
 }
 
 
+static void nx_test_exec_stop_spawn_failure_not_silent(void)
+{
+    char root[256];
+    char body[512];
+    char reason[160];
+    nx_manager mgr;
+    nx_unit_diag diag;
+    nx_service *svc;
+    bool done = false;
+
+    if (!nx_tmp_make(root, sizeof(root), "execstopspawn")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(body, sizeof(body), "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
+                   "ExecStop=/bin/true\nTimeoutStopSec=2\n");
+    NX_CHECK(load_one(&mgr, root, "spawnfail", body, &diag));
+    NX_CHECK_INT(nx_manager_start(&mgr, "spawnfail"), NX_OK);
+    svc = nx_manager_find(&mgr, "spawnfail");
+    NX_CHECK(svc != NULL);
+    svc->unit.exec_stop[0] = '\0';
+    svc->unit.has_exec_stop = true;
+    NX_CHECK_INT(nx_mgr_stop_step(&mgr, svc, &done), NX_OK);
+    NX_CHECK(svc->exec_stop_ran);
+    NX_CHECK(svc->fail_after_stop);
+    NX_CHECK(nx_lifecycle_reason(&svc->life, reason, sizeof(reason)));
+    NX_CHECK(strstr(reason, "ExecStop spawn failed") != NULL);
+    svc->fail_after_stop = false;
+    (void)nx_manager_shutdown(&mgr);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -308,5 +339,6 @@ int main(void)
     NX_RUN(nx_test_exec_stop_poll_is_incremental);
     NX_RUN(nx_test_exec_stop_kill_failure_retries);
     NX_RUN(nx_test_exec_stop_does_not_starve_peer);
+    NX_RUN(nx_test_exec_stop_spawn_failure_not_silent);
     NX_TEST_END();
 }

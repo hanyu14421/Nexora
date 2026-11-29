@@ -116,7 +116,7 @@ static void nx_test_unit_active_repeat(void)
         NX_CHECK(false);
         return;
     }
-    for (i = 0; i < 2; i++) {
+    for (i = 0; i < 4; i++) {
         if (poll_due(&timers, &mgr, 1000, &event)) {
             fires++;
             NX_CHECK_INT(event.error, NX_OK);
@@ -551,6 +551,31 @@ static void nx_test_timezone_identity_failure_recovers(void)
 }
 
 
+static void nx_test_unit_active_uses_activation_time(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_timers timers;
+    nx_timer_event event;
+    nx_unit_diag diag;
+    struct timespec ts = {0, 200 * 1000 * 1000};
+
+    if (!nx_tmp_make(root, sizeof(root), "timeractivebase")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(setup_units(root, "sleeper", "/bin/sleep 5", "sleeper",
+                         "[Timer]\nOnUnitActiveSec=50ms\nAccuracySec=0\nUnit=sleeper\n"));
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&mgr, "sleeper"), NX_OK);
+    (void)nanosleep(&ts, NULL);
+    NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
+    NX_CHECK(poll_due(&timers, &mgr, 0, &event));
+    NX_CHECK_STR(event.service, "sleeper");
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -570,5 +595,6 @@ int main(void)
     NX_RUN(nx_test_timezone_identity_failure_recovers);
     NX_RUN(nx_test_remain_after_elapse);
     NX_RUN(nx_test_accuracy_rounds);
+    NX_RUN(nx_test_unit_active_uses_activation_time);
     NX_TEST_END();
 }

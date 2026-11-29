@@ -92,6 +92,20 @@ int nx_timer_stamp_read(const nx_timers *timers, const nx_timer_unit *unit, time
         }
         used += (size_t)n;
     }
+    if (used == sizeof(text) - 1) {
+        char extra;
+        n = read(fd, &extra, 1);
+        if (n > 0) {
+            (void)close(fd);
+            (void)close(dfd);
+            return NX_STAMP_INVALID;
+        }
+        if (n < 0 && errno != EINTR) {
+            (void)close(fd);
+            (void)close(dfd);
+            return NX_STAMP_INVALID;
+        }
+    }
     (void)close(fd);
     (void)close(dfd);
     text[used] = '\0';

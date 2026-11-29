@@ -133,12 +133,12 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
 ## 4. 进程监督
 
 - 每个服务在独立进程组中启动（`setpgid`），停止与超时升级都针对整个进程组。
-- **组长（shell）退出不等于服务树退出**：组长退出后不立即 reap，而是用 `WNOWAIT` 保留其 zombie，继续钉住原进程组 ID（Linux 在组内仍有任一进程，包括 zombie 时不会释放该 PGID）。管理器用 cooperative containment 的 `cgroup.procs` / `cgroup.events`（可用时）或 `/proc/*/stat` 的 `pgrp`（fallback）判断组内是否还有其它成员；组长先退出时继续等待，超时后 SIGKILL。
+- **组长（shell）退出不等于服务树退出**：组长退出后不立即 reap，而是用 `WNOWAIT` 保留其 zombie，继续钉住原进程组 ID（Linux 在组内仍有任一进程，包括 zombie 时不会释放该 PGID）。管理器用 cooperative containment 的 `cgroup.procs` / `cgroup.events`（可用时）或 `/proc/*/stat` 的 `pgrp`（fallback）判断组内是否还有其它成员；组长先退出时继续等待，超时后 SIGKILL。组 SIGKILL 连续失败 3 次后停止重复投递，保留 `has_proc`/containment 并记录 `retry budget exhausted`，避免永久失败路径每轮打满事件循环。
 - 只有确认组内没有其它成员后才调用 `waitpid` 回收组长。回收后 `reaped=true`、`identity_lost=false`，`nx_proc_signal()` 直接拒绝，绝不会再把数字 PGID/PID 当成原进程身份；这避免 PGID 被无关进程组复用后出现假存活或误杀。若回收时仍有 retained containment，`nx_proc_group_state()` 不再直接返回 `EMPTY_KERNEL`，而是继续检查该 containment 子树，避免“组长已回收”被误当成“整棵服务树已清空”。
 - **外部 reap / 自动 reap 是独立的 fail-closed 状态**：宿主设置 `SIGCHLD=SIG_IGN` / `SA_NOCLDWAIT`，或其它组件用宽泛 `waitpid` 收走组长时，`waitid(WNOWAIT)` 会返回 `ECHILD`。这不等于进程组已经退出：管理器设置 `reaped=true` 与 `identity_lost=true`，保留 `has_proc` 和生命周期状态，使用 cooperative containment 的子树状态（若可用）或 `/proc` 扫描原 `pgrp` 判断是否还有成员；因为组长身份已丢失，后续 `nx_proc_signal()` 默认返回 `NX_ERR_IO`，绝不向可能复用的 PGID 发信号；只有存在 containment 且请求 SIGKILL 时，才通过 `cgroup.kill` 安全终止仍留在该子树内的成员。若组内仍有后代，Service/Instance 保持 `FAILED` 与资源所有权，错误原因记录 `identity lost; not signaling`，不会迁移 `STOPPED`、释放槽位或关闭连接 fd；只有组扫描确认无成员后才结算。该路径宁可卡在失败关闭，也不伪报已停止。
 - **per-service cooperative cgroup containment（可用时）**：`spawn_internal()` 在 fork 前创建私有 `nx-<pid>-<seq>` 子目录；子进程在 exec 前把自己的 PID 写入 `cgroup.procs`，因此 shell 及其后代从第一条指令起就被包含，不存在“先 fork、后迁移”的初始逃逸窗口。`nx_proc_group_state()` 读取该 cgroup 的**整个子树**：先校验 `cgroup.events`，`populated 1` 直接返回 `UNKNOWN`，即使直接 `cgroup.procs` 为空也绝不继续走向空结果；只有 `populated 0` 才允许继续。随后检查直接 `cgroup.procs`/`cgroup.threads` 中任何非组长成员（得到 `LIVE`），并递归要求所有子 cgroup 也都 `populated 0` 且直接成员为空；`cgroup.threads` 用于防止“组长 TGID 已退出/被 reap，但同线程组仍有线程存活”被 `cgroup.procs` 的进程视图隐藏。`populated` 缺失、不可读、格式错误或非 0/1 值一律 `UNKNOWN`。内核的 `populated` 统计不包含 zombie，`cgroup.procs` 也不列出 zombie，因此 `WNOWAIT` 钉住的组长不会让 `populated` 保持 1，也不会阻塞“0 + 空列表”的判定。只有 `populated 0`、直接列表为空或仅剩 `WNOWAIT` 钉住的 zombie 组长、且所有子 cgroup 同样为空时，才返回 `EMPTY_BEST_EFFORT`。这里刻意不返回 `EMPTY_KERNEL`：服务和 manager 继承同一 UID，私有目录的 `mkdir(0755)` 只建立目录，不建立成员控制；当服务能写祖先或兄弟 cgroup 的 `cgroup.procs` 时，它可以把自身和后代迁出该子树。因此空子树是 cooperative 证据，而不是“服务树已消失”的无条件证明。identity-lost 路径仍拒绝向数字 PGID 发信号；只要 containment 存在，所有 SIGKILL 都通过 `cgroup.kill` 发送，仍留在子树内、即使 `setpgid()`/`setsid()` 脱离原进程组的后代也会被终止；已迁移到子树外的任务不在此保证内，fallback `/proc` 扫描只能在同一 PGID 仍保留时发现它们。cgroup 清空且递归删除成功后，才回收并释放 containment。
 - **PID 1 的 manager root**：PID 1 启动时若成功建立 `init.scope`，会把自身和 root cgroup 中未受管进程迁入该 scope，再通过 `nx_manager_set_cgroup_root()` 把 manager 的 cgroup base 指回 scope 的父目录；因此服务 cgroup 是 `init.scope` 的兄弟，而不是嵌套在 scope 内。cgroup v2 不可写时保持默认发现路径，不伪造 scope。`init.scope` 只用于收养/归属，不是资源限制或不可逃逸边界。
-- **containment 清理失败必须可观察、可重试**：`nx_proc_containment_destroy()` 递归删除空的子 cgroup，再 `rmdir()` 私有目录；任何 `opendir`/`stat`/`rmdir` 失败都返回 `NX_ERR_IO` 并**保留** containment 对象与路径，绝不先 `free()` 再丢路径。`nx_proc_reap()` 只在删除成功时清空 `proc.containment`；`nx_mgr_handle_exit()`、Service stop 与 Instance shutdown 看到残留 containment 会保留 `has_proc`/槽位/fd，记录 `containment cleanup failed; retaining supervision` 并返回错误，由下一次 poll 重试。spawn 的 poll error、timeout、handshake error 与 fork/pipe 失败也走同一所有权规则：先分类 `cgroup.kill` 与进程组/直接子 PID 的 kill 结果，再用**有界** `WNOHANG` 等待回收，绝不先进入无界 `waitpid(..., 0)`。`cgroup.kill` 失败但进程组 kill 成功时仍按确认回收与空子树清理；进程组 kill 失败时仅在 PID 仍是本管理器未回收子进程的情况下回退直接子 PID，`ESRCH` 视为组已消失；两者都失败、回收未在窗口内确认，或子进程尚未建立 containment 时，把 PID 挂入 pending 清理链（无 containment 时使用空路径 orphan 记录），由 `nx_manager_poll()` 每轮调用 `nx_proc_pending_cleanup_step()` 重试，绝不在销毁失败后丢掉唯一指针。子进程在 exec 前自行校验 `setpgid(0,0)`；失败会让握手带错误返回，而不是假设父进程的 `setpgid()` 已成功。pending 记录仍未清空或清理返回错误时，manager 的 `last_error` 写 `pending containment cleanup failed; retaining supervision`，让重试状态可观察；`SIGKILL` 投递的 `EINTR` 重试，`ESRCH` 视为对应组/子进程已消失，`EPERM` 等真实失败保留记录。
+- **containment 清理失败必须可观察、可重试**：`nx_proc_containment_destroy()` 递归删除空的子 cgroup，再 `rmdir()` 私有目录；任何 `opendir`/`stat`/`rmdir` 失败都返回 `NX_ERR_IO` 并**保留** containment 对象与路径，绝不先 `free()` 再丢路径。`nx_proc_reap()` 只在删除成功时清空 `proc.containment`；`nx_mgr_handle_exit()`、Service stop 与 Instance shutdown 看到残留 containment 会保留 `has_proc`/槽位/fd，记录 `containment cleanup failed; retaining supervision` 并返回错误，由下一次 poll 重试。spawn 的 poll error、timeout、handshake error 与 fork/pipe 失败也走同一所有权规则：先分类 `cgroup.kill` 与进程组/直接子 PID 的 kill 结果，再用**有界** `WNOHANG` 等待回收，绝不先进入无界 `waitpid(..., 0)`。`cgroup.kill` 失败但进程组 kill 成功时仍按确认回收与空子树清理；进程组 kill 失败时仅在 PID 仍是本管理器未回收子进程的情况下回退直接子 PID，`ESRCH` 视为组已消失；两者都失败、回收未在窗口内确认，或子进程尚未建立 containment 时，把 PID 挂入 pending 清理链（无 containment 时使用空路径 orphan 记录），由 `nx_manager_poll()` 每轮调用 `nx_proc_pending_cleanup_step()` 重试，绝不在销毁失败后丢掉唯一指针。子进程在 exec 前自行校验 `setpgid(0,0)`；失败会让握手带错误返回，而不是假设父进程的 `setpgid()` 已成功。pending 记录仍未清空或清理返回错误时，manager 用独立的 `cleanup_error` 写 `pending containment cleanup failed; retaining supervision`，不再覆盖服务启动超时、SIGKILL 失败等 `last_error`；`SIGKILL` 投递的 `EINTR` 重试，`ESRCH` 视为对应组/子进程已消失，`EPERM` 等真实失败保留记录。
 - **cgroup2 挂载解析**：containment 不再硬编码 `/sys/fs/cgroup`。它从 `/proc/self/mountinfo`
   选择 `cgroup2` 行，按 mount root + mountpoint 解码 `\040` 等转义，再与 `/proc/self/cgroup`
   的 unified path 组合。mount root 必须是 self path 的祖先（按路径组件判断，`/x` 不是 `/xy` 的祖先），
@@ -164,7 +164,9 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
   `reaped` 与 containment 已清空才算释放监督；abort 路径也遵守同一条件。
   CLI 没有连接运行中 Manager 的控制通道，`nx-manager ... reload` 明确返回不可用；
   `nx_manager_reload()` 只在拥有该 Manager 的进程内调用。
-- `ExecStop=` 先按自然退出等待，只有到达 `TimeoutStopSec` 才 SIGKILL helper，并在额外清理窗口内
+- `ExecStop=` 的 spawn 失败不再被当成“已执行”：记录 `ExecStop spawn failed; continuing without
+  cleanup`，继续 SIGTERM/进程组监督，但把本次 stop 标记为降级，最终进入 `FAILED` 而不是伪报
+  `STOPPED`。正常路径先按自然退出等待，只有到达 `TimeoutStopSec` 才 SIGKILL helper，并在额外清理窗口内
   继续 poll/reap。helper 的 `nx_proc` 记录属于 Service，不再放在 `run_exec_stop()` 栈上；窗口到期
   仍未 reaped 或 containment 未清时返回 `NX_ERR_IO` 并保留 PID/进程组/containment，后续
   `nx_manager_poll()` 继续推进。恢复路径是增量 step：每个 poll 只做一次非阻塞 poll/reap、检查
@@ -595,9 +597,12 @@ Unit=backup.service
   限制。
 - 相对时长支持整数 + `us/ms/s/sec/m/min/h/hr/d/w`；裸整数按秒解释，拒绝负数、小数和未知后缀。
 - `OnBootSec` 基于 `CLOCK_BOOTTIME`；`OnStartupSec` / `OnActiveSec` 基于本次 Timer 启动；
-  `OnUnitActiveSec` 在观察到服务进入 `running` 后计时，`OnUnitInactiveSec` 在观察到服务进入
-  `stopped/failed` 后计时。它们只观察状态快照：若服务在两次 poll 之间完成启动并退出，这次
-  `running` 区间可能不可见。
+  `OnUnitActiveSec` 以 manager 记录的服务进入 `running` 的真实单调时刻为基准，`OnUnitInactiveSec`
+  同理使用进入 `stopped/failed` 的时刻；Timer 启动时若服务已经在目标状态，会按已经过去的时长
+  计算，而不是从 Timer 启动重新计时。`OnUnitActiveSec` 只在服务状态迁移到 `running` 时布防一次，
+  触发后不会因为服务仍在运行而反复重排，也不会被其它 trigger 重置。`OnUnitInactiveSec` 在触发
+  拉起服务后会记住这次启动；若服务在两次 Timer poll 之间完成启动并退出，仍会按实际 inactive
+  时刻重新布防。
 - `OnClockChange=yes` 在 wall clock 与 monotonic clock 的偏差超过 2 秒时触发；
   `OnTimezoneChange=yes` 在本地 UTC offset 变化，或 `/etc/localtime` 目标/身份、`/etc/timezone`
   内容变化时触发；因此两个 offset 相同的时区切换也不会漏报。runtime 测试还通过注入
@@ -652,7 +657,8 @@ Unit=backup.service
 - 每次 poll 只触发一个最早到期 trigger，并只调用 `nx_manager_start()`；Timer 不创建、不监督、
   不停止服务进程。`OnBootSec/OnStartupSec/OnActiveSec` 为一次性；`OnUnitActiveSec/
   OnUnitInactiveSec` 由下一次服务状态迁移重新计时；`OnCalendar` 触发后计算下一次未来时刻。
-- 触发时即使服务已经 `running`，也仍会提交一次 `nx_manager_start()`（管理器幂等返回），Timer
+- 触发时即使服务已经 `running`，也仍会提交一次 `nx_manager_start()`（管理器幂等返回），但不会
+  因此重置 `OnUnitActiveSec` 的布防时间；Timer
   事件不会伪造新的进程生命周期。
 - 启动失败通过 `nx_timer_event.error` 和 `nx_timers_error()` 报告；依赖失败、配置错误不会被
   掩盖为成功。

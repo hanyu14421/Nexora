@@ -212,12 +212,18 @@ static nx_error start_exec_stop(nx_service *svc, uint64_t deadline)
     }
     if (!svc->exec_stop_ran) {
         nx_proc_spawn_options options;
+        nx_error spawn_err;
         nx_mgr_exec_options(&svc->unit, &options);
         nx_proc_init(&svc->exec_stop);
-        if (nx_proc_spawn_with_options(svc->unit.exec_stop, &svc->exec_stop,
-                                       svc->unit.timeout_stop_sec * 1000u,
-                                       &options) != NX_OK) {
+        spawn_err = nx_proc_spawn_with_options(svc->unit.exec_stop, &svc->exec_stop,
+                                               svc->unit.timeout_stop_sec * 1000u, &options);
+        if (spawn_err != NX_OK) {
+            /* ExecStop could not be started at all. Do not pretend cleanup ran:
+             * continue to SIGTERM/group supervision, but remember that this stop
+             * is degraded so the final state is FAILED rather than STOPPED. */
             svc->exec_stop_ran = true;
+            svc->fail_after_stop = true;
+            nx_mgr_set_reason(svc, "ExecStop spawn failed; continuing without cleanup");
             return NX_OK;
         }
         svc->exec_stop_active = true;

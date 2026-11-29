@@ -102,7 +102,7 @@ static uint64_t random_offset(const nx_timer_unit *unit, nx_timer_runtime *rt)
     return next_random() % random_span(unit->randomized_delay_us);
 }
 
-static uint64_t trigger_due(uint64_t base, const nx_timer_unit *unit, nx_timer_runtime *rt)
+uint64_t nx_timer_trigger_due(uint64_t base, const nx_timer_unit *unit, nx_timer_runtime *rt)
 {
     return round_accuracy(add_delay(base, random_offset(unit, rt)), unit->accuracy_us);
 }
@@ -121,7 +121,7 @@ static void schedule_calendar(const nx_timer_unit *unit, nx_timer_runtime *rt, s
         if (missed != (time_t)-1 && missed <= wall_now) {
             slot->scheduled = true;
             slot->calendar_wall = missed;
-            slot->due = trigger_due(mono_now, unit, rt);
+            slot->due = nx_timer_trigger_due(mono_now, unit, rt);
             return;
         }
     }
@@ -131,30 +131,9 @@ static void schedule_calendar(const nx_timer_unit *unit, nx_timer_runtime *rt, s
     }
     slot->calendar_wall = next;
     slot->scheduled = true;
-    slot->due = trigger_due(add_delay(mono_now, (uint64_t)(next - wall_now) * 1000000ULL), unit,
+    slot->due = nx_timer_trigger_due(add_delay(mono_now, (uint64_t)(next - wall_now) * 1000000ULL), unit,
                             rt);
 }
-
-static void schedule_relative(const nx_timer_unit *unit, nx_timer_runtime *rt, size_t idx,
-                              uint64_t mono_start, uint64_t boot_now, uint64_t mono_now)
-{
-    nx_timer_trigger_runtime *slot = &rt->triggers[idx];
-    nx_timer_trigger_kind kind = unit->triggers[idx].kind;
-    uint64_t base = mono_now;
-
-    if (kind == NX_TIMER_TRIGGER_BOOT) {
-        uint64_t off = unit->triggers[idx].offset_us;
-        base = add_delay(mono_now, off > boot_now ? off - boot_now : 0);
-    } else if (kind == NX_TIMER_TRIGGER_STARTUP || kind == NX_TIMER_TRIGGER_ACTIVE) {
-        base = add_delay(mono_start, unit->triggers[idx].offset_us);
-    } else {
-        base = add_delay(mono_now, unit->triggers[idx].offset_us);
-    }
-    slot->scheduled = true;
-    slot->calendar = false;
-    slot->due = trigger_due(base, unit, rt);
-}
-
 
 static void detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *rt,
                                  uint64_t mono_now, time_t wall_now)
@@ -175,7 +154,9 @@ static void detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *rt
     }
     {
         int64_t wall_delta = (int64_t)wall_now - (int64_t)rt->last_wall;
-        int64_t mono_delta = (int64_t)((mono_now - rt->last_mono) / 1000000ULL);
+        int64_t mono_delta = mono_now >= rt->last_mono
+                                 ? (int64_t)((mono_now - rt->last_mono) / 1000000ULL)
+                                 : 0;
         int64_t diff = wall_delta - mono_delta;
         if (diff < 0) {
             diff = -diff;
@@ -299,14 +280,16 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
                 rt->triggers[j].scheduled = false;
             } else if (kind == NX_TIMER_TRIGGER_UNIT_ACTIVE) {
                 if (state == NX_SERVICE_RUNNING) {
-                    schedule_relative(unit, rt, j, mono_start, boot_now, mono_now);
+                    nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now,
+                                                   nx_manager_state_since_ms(mgr, unit->service) * 1000ULL);
                 }
             } else if (kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
                 if (state_is_inactive(state)) {
-                    schedule_relative(unit, rt, j, mono_start, boot_now, mono_now);
+                    nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now,
+                                                   nx_manager_state_since_ms(mgr, unit->service) * 1000ULL);
                 }
             } else {
-                schedule_relative(unit, rt, j, mono_start, boot_now, mono_now);
+                nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now, 0);
             }
         }
     }
@@ -314,10 +297,11 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
     return NX_OK;
 }
 
-static void observe_service(const nx_timer_unit *unit, nx_timer_runtime *rt,
-                            nx_service_state state, uint64_t mono_start, uint64_t boot_now,
-                            uint64_t mono_now)
+static void observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
+                            nx_timer_runtime *rt, nx_service_state state, uint64_t mono_start,
+                            uint64_t boot_now, uint64_t mono_now)
 {
+    uint64_t state_us = nx_manager_state_since_ms(mgr, unit->service) * 1000ULL;
     size_t i;
 
     if (!rt->have_service_state) {
@@ -328,16 +312,18 @@ static void observe_service(const nx_timer_unit *unit, nx_timer_runtime *rt,
     if (state == NX_SERVICE_RUNNING && rt->last_state != NX_SERVICE_RUNNING) {
         for (i = 0; i < unit->trigger_count; i++) {
             if (unit->triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE) {
-                schedule_relative(unit, rt, i, mono_start, boot_now, mono_now);
+                nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now, state_us);
             }
         }
     }
-    if (state_is_inactive(state) && !state_is_inactive(rt->last_state)) {
+    if (state_is_inactive(state) &&
+        (!state_is_inactive(rt->last_state) || rt->arm_inactive_after_start)) {
         for (i = 0; i < unit->trigger_count; i++) {
             if (unit->triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
-                schedule_relative(unit, rt, i, mono_start, boot_now, mono_now);
+                nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now, state_us);
             }
         }
+        rt->arm_inactive_after_start = false;
     }
     rt->last_state = state;
 }
@@ -540,8 +526,8 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
         for (i = 0; i < timers->unit_count; i++) {
             nx_timer_unit *unit = &timers->units[i];
             nx_timer_runtime *rt = &timers->runtimes[i];
-            observe_service(unit, rt, nx_manager_state(mgr, unit->service), mono_start, boot_now,
-                            now);
+            observe_service(mgr, unit, rt, nx_manager_state(mgr, unit->service), mono_start,
+                            boot_now, now);
             detect_clock_changes(unit, rt, now, wall_now);
         }
         if (earliest_due(timers, now, &index, &trigger, &due)) {
@@ -557,15 +543,15 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
                             : nx_manager_start_from(
                                   mgr, unit->service, NX_ACTIVATION_TIMER);
             event->error = start_err;
-            rt->last_state = nx_manager_state(mgr, unit->service);
-            rt->have_service_state = true;
-            if (rt->last_state == NX_SERVICE_RUNNING && kind != NX_TIMER_TRIGGER_CALENDAR) {
-                size_t j;
-                for (j = 0; j < unit->trigger_count; j++) {
-                    if (unit->triggers[j].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE) {
-                        schedule_relative(unit, rt, j, mono_start, boot_now, now);
-                    }
-                }
+            /* Leave last_state unchanged so the next observe_service() sees
+             * the transition into RUNNING and arms OnUnitActiveSec relative
+             * to the manager's activation timestamp. Do not arm it here for
+             * an already-running service: a firing trigger must not reset
+             * the schedule. A successful start may also run and return to
+             * inactive before the next timer poll, so arm OnUnitInactiveSec
+             * for that missed transition as well. */
+            if (start_err == NX_OK) {
+                rt->arm_inactive_after_start = true;
             }
             if (start_err != NX_OK) {
                 (void)snprintf(timers->last_error, sizeof(timers->last_error),

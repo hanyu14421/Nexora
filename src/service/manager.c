@@ -13,47 +13,7 @@
 #include "process_internal.h"
 #include "nexora/service/dependency.h"
 
-uint64_t nx_mgr_now_ms(void)
-{
-    struct timespec ts;
-
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
-        return 0;
-    }
-    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
-}
-
-void nx_mgr_set_reason(nx_service *svc, const char *reason)
-{
-    if (reason == NULL) {
-        return;
-    }
-    nx_lifecycle_note(&svc->life, reason);
-}
-
-bool nx_mgr_set_state(nx_service *svc, nx_service_state to, const char *reason)
-{
-    nx_service_state from;
-    bool changed;
-
-    if (svc == NULL) {
-        return false;
-    }
-    from = nx_lifecycle_state(&svc->life);
-    changed = nx_lifecycle_transition(&svc->life, to, nx_mgr_now_ms(), reason);
-    if (changed) {
-        if (to == NX_SERVICE_RUNNING && !svc->stop_queued) {
-            nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
-        } else if (to == NX_SERVICE_STOPPED && !svc->start_queued) {
-            nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
-            svc->activation_sources = 0;
-        } else if (to == NX_SERVICE_FAILED && !svc->restart_pending) {
-            nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
-        }
-        nx_mgr_emit_state_event(svc, from, to, reason);
-    }
-    return changed;
-}
+#define NX_GROUP_KILL_MAX_ATTEMPTS 3u
 
 nx_service *nx_mgr_find_service(nx_manager *mgr, const char *name)
 {
@@ -85,11 +45,6 @@ void nx_manager_init(nx_manager *mgr)
         nx_output_init(&mgr->instances[i].output);
     }
     nx_mgr_jobs_init(mgr);
-}
-
-const char *nx_manager_error_message(const nx_manager *mgr)
-{
-    return mgr == NULL ? "" : mgr->last_error;
 }
 
 nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *diag)
@@ -430,6 +385,7 @@ static unsigned poll_once(nx_manager *mgr)
                         kill_err = nx_mgr_kill_process_group(&svc->proc);
                         if (kill_err == NX_OK) {
                             svc->group_kill_sent = true;
+                            svc->proc.group_kill_attempts = 0;
                             changed++;
                         } else if (svc->proc.identity_lost) {
                             (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
@@ -440,12 +396,26 @@ static unsigned poll_once(nx_manager *mgr)
                             if (transitioned) {
                                 changed++;
                             }
+                        } else if (++svc->proc.group_kill_attempts >=
+                                   NX_GROUP_KILL_MAX_ATTEMPTS) {
+                            svc->group_kill_sent = true;
+                            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                                           "SIGKILL failed for '%s' process group "
+                                           "(%u attempts); awaiting quiescence",
+                                           svc->unit.name, NX_GROUP_KILL_MAX_ATTEMPTS);
+                            nx_mgr_set_reason(svc, "SIGKILL retry budget exhausted; "
+                                                   "group still alive; awaiting quiescence");
+                            if (transitioned) {
+                                changed++;
+                            }
                         } else {
                             (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
-                                           "SIGKILL failed for '%s' process group",
-                                           svc->unit.name);
+                                           "SIGKILL failed for '%s' process group "
+                                           "(attempt %u/%u); will retry",
+                                           svc->unit.name, svc->proc.group_kill_attempts,
+                                           NX_GROUP_KILL_MAX_ATTEMPTS);
                             nx_mgr_set_reason(svc, "leader exited, group still alive; "
-                                                   "SIGKILL failed");
+                                                   "SIGKILL failed; will retry");
                             if (transitioned) {
                                 changed++;
                             }
@@ -475,8 +445,7 @@ static unsigned poll_once(nx_manager *mgr)
         if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING && svc->has_proc && svc->proc.active &&
             now >= svc->stop_deadline_ms && !svc->stop_timeout_hit) {
             svc->stop_timeout_hit = true;
-            nx_mgr_set_reason(svc, "stop timeout, killing");
-            (void)nx_proc_signal(&svc->proc, SIGKILL);
+            nx_mgr_set_reason(svc, "stop timeout, escalating to group SIGKILL");
             changed++;
         }
         if (svc->has_proc && nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING &&
@@ -484,9 +453,22 @@ static unsigned poll_once(nx_manager *mgr)
             nx_error kill_err = nx_mgr_kill_process_group(&svc->proc);
             if (kill_err == NX_OK) {
                 svc->group_kill_sent = true;
+                svc->proc.group_kill_attempts = 0;
                 svc->stop_timeout_hit = true;
                 nx_mgr_set_reason(svc, "stop timeout, SIGKILL sent; awaiting quiescence");
                 changed++;
+            } else if (svc->proc.identity_lost ||
+                       ++svc->proc.group_kill_attempts >= NX_GROUP_KILL_MAX_ATTEMPTS) {
+                svc->group_kill_sent = true;
+                (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                               "SIGKILL failed for '%s' process group after %u attempts; "
+                               "group still alive", svc->unit.name,
+                               NX_GROUP_KILL_MAX_ATTEMPTS);
+                nx_mgr_set_reason(svc, "stop SIGKILL retry budget exhausted; retaining "
+                                       "supervision");
+                changed++;
+            } else {
+                nx_mgr_set_reason(svc, "stop SIGKILL failed; will retry");
             }
         }
         if (svc->stop_queued && nx_lifecycle_state(&svc->life) == NX_SERVICE_RUNNING) {
@@ -554,11 +536,10 @@ unsigned nx_manager_poll(nx_manager *mgr, unsigned timeout_ms)
     {
         nx_error cleanup = nx_proc_pending_cleanup_step();
         if (cleanup != NX_OK || nx_proc_pending_cleanup_count() > 0) {
-            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+            (void)snprintf(mgr->cleanup_error, sizeof(mgr->cleanup_error),
                            "pending containment cleanup failed; retaining supervision");
-        } else if (strcmp(mgr->last_error,
-                          "pending containment cleanup failed; retaining supervision") == 0) {
-            mgr->last_error[0] = '\0';
+        } else {
+            mgr->cleanup_error[0] = '\0';
         }
     }
     changed = poll_once(mgr);

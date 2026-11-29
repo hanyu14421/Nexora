@@ -247,7 +247,10 @@ static void nx_test_pending_cleanup_hooks_and_manager(void)
     nx_proc_set_pending_cleanup_hooks(nx_fake_waitpid, nx_fake_kill);
     (void)nx_manager_poll(&mgr, 1);
     NX_CHECK_INT(nx_proc_pending_cleanup_count(), 1);
-    NX_CHECK(strstr(nx_manager_error_message(&mgr), "pending containment cleanup") != NULL);
+    (void)snprintf(mgr.last_error, sizeof(mgr.last_error), "service failure sentinel");
+    NX_CHECK_STR(nx_manager_error_message(&mgr), "service failure sentinel");
+    NX_CHECK(strstr(nx_manager_cleanup_error_message(&mgr),
+                    "pending containment cleanup") != NULL);
 
     nx_fake_wait_mode = 2;
     NX_CHECK_INT(nx_proc_pending_cleanup_step(), NX_ERR_IO);
@@ -265,7 +268,8 @@ static void nx_test_pending_cleanup_hooks_and_manager(void)
     nx_proc_set_pending_cleanup_hooks(nx_fake_waitpid, nx_fake_kill);
     (void)nx_manager_poll(&mgr, 1);
     NX_CHECK_INT(nx_proc_pending_cleanup_count(), 0);
-    NX_CHECK(strstr(nx_manager_error_message(&mgr), "pending containment cleanup") == NULL);
+    NX_CHECK_STR(nx_manager_error_message(&mgr), "service failure sentinel");
+    NX_CHECK_STR(nx_manager_cleanup_error_message(&mgr), "");
     nx_proc_set_pending_cleanup_hooks(NULL, NULL);
 
     (void)snprintf(path, sizeof(path), "%s/cgroup.controllers", base);

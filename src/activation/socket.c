@@ -282,6 +282,7 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         if (lstat(addr, &st) != 0 || !S_ISSOCK(st.st_mode)) {
             set_error(act, "cannot identify bound socket %s: %s", addr, strerror(errno));
             close(fd);
+            (void)unlink(addr);
             return NX_ERR_IO;
         }
         out->path_dev = st.st_dev;
@@ -291,6 +292,7 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
     if (nx_socket_chmod_owned(addr, (mode_t)unit->mode, out) != 0) {
         set_error(act, "chmod failed for %s: %s", addr, strerror(errno));
         close(fd);
+        (void)nx_socket_unlink_owned(addr, out);
         return NX_ERR_IO;
     }
     if (!datagram && listen(fd, (int)unit->backlog) != 0) {
