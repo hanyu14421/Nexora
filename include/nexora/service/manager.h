@@ -281,7 +281,15 @@ nx_error nx_manager_start_async(nx_manager *mgr, const char *name,
 /* Queue a stop closure and return immediately. The reverse-dependency order
  * and per-unit STOPPING steps are advanced by nx_manager_poll(). */
 nx_error nx_manager_stop_async(nx_manager *mgr, const char *name);
+/* Queue stop then start as one observable restart request. Reaching the
+ * stopped state is required before the queued start is applied. */
+nx_error nx_manager_restart_async(nx_manager *mgr, const char *name);
 size_t nx_manager_job_count(const nx_manager *mgr);
+/* True when this unit is covered by an active start/stop job. */
+bool nx_manager_service_busy(const nx_manager *mgr, const char *name);
+/* Worst-case remaining budget for the active jobs, derived from the units'
+ * TimeoutStartSec/TimeoutStopSec instead of a fixed wall-clock limit. */
+uint64_t nx_manager_job_wait_ms(const nx_manager *mgr);
 
 /* The one activation entry point. The packet kind decides the lifecycle
  * class: SERVICE starts the long-running unit with a listener set, CONNECTION

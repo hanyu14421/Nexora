@@ -16,10 +16,13 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #define NX_CTL_PATH_MAX 4096
@@ -306,6 +309,85 @@ static bool command_needs_unit(const char *command)
            strcmp(command, "reload") == 0;
 }
 
+static bool line_field(const char *line, const char *key, char *out, size_t cap)
+{
+    const char *p = line;
+    size_t key_len = strlen(key);
+
+    while ((p = strstr(p, key)) != NULL) {
+        if ((p == line || p[-1] == ' ') && cap > 1u) {
+            size_t n = 0;
+            p += key_len;
+            while (p[n] != '\0' && p[n] != ' ' && p[n] != '\n' && n + 1u < cap) {
+                out[n] = p[n];
+                n++;
+            }
+            out[n] = '\0';
+            return n > 0;
+        }
+        p += key_len;
+    }
+    return false;
+}
+
+static uint64_t monotonic_ms(void)
+{
+    struct timespec ts;
+
+    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+/* Control commands are accepted asynchronously so a slow Unit cannot freeze
+ * the runtime event loop. Follow the unit's status until its queued job is
+ * gone and the requested terminal state is observable. */
+static bool wait_async_result(int fd, nx_line_reader *reader, const char *command,
+                              const char *unit, uint64_t wait_ms, char *line, size_t cap,
+                              char *err, size_t err_cap)
+{
+    uint64_t deadline = monotonic_ms() + (wait_ms > 0 ? wait_ms : 120000u);
+
+    for (;;) {
+        char state[32];
+        char busy_text[32];
+        uint64_t busy = 0;
+        bool done;
+
+        (void)nanosleep(&(struct timespec){0, 50 * 1000 * 1000}, NULL);
+        if (monotonic_ms() >= deadline) {
+            (void)snprintf(err, err_cap, "timed out waiting for %s to finish", command);
+            return false;
+        }
+        {
+            char request[NX_CTL_LINE_MAX];
+            (void)snprintf(request, sizeof(request), "status %s", unit);
+            if (!send_line(fd, request, err, err_cap)) {
+                return false;
+            }
+        }
+        if (!read_line(fd, reader, line, cap, err, err_cap)) {
+            return false;
+        }
+        if (is_error(line)) {
+            return false;
+        }
+        if (!line_field(line, "state=", state, sizeof(state)) ||
+            !line_field(line, "busy=", busy_text, sizeof(busy_text))) {
+            (void)snprintf(err, err_cap, "status response is missing state/busy");
+            return false;
+        }
+        busy = (uint64_t)strtoull(busy_text, NULL, 10);
+        done = strcmp(command, "stop") == 0 ? strcmp(state, "stopped") == 0
+                                            : strcmp(state, "running") == 0;
+        if (done && busy == 0) {
+            return true;
+        }
+        if (strcmp(state, "failed") == 0 && busy == 0) {
+            return false;
+        }
+    }
+}
+
 int nx_ctl_cli(int argc, char **argv)
 {
     const char *control = NULL;
@@ -444,6 +526,22 @@ int nx_ctl_cli(int argc, char **argv)
     (void)printf("%s\n", line);
     if (is_error(line)) {
         result = 1;
+    }
+    if (result == 0 && (strcmp(command, "start") == 0 || strcmp(command, "stop") == 0 ||
+                        strcmp(command, "restart") == 0)) {
+        char wait_text[32];
+        uint64_t wait_ms = 0;
+
+        if (line_field(line, "wait_ms=", wait_text, sizeof(wait_text))) {
+            wait_ms = (uint64_t)strtoull(wait_text, NULL, 10);
+        }
+        if (!wait_async_result(fd, &reader, command, unit, wait_ms, line, sizeof(line), err,
+                               sizeof(err))) {
+            (void)fprintf(stderr, "nx ctl: %s\n", err);
+            result = 1;
+        } else {
+            (void)printf("%s\n", line);
+        }
     }
     if (strcmp(command, "list") == 0 && result == 0) {
         for (;;) {

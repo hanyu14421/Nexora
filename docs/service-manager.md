@@ -116,10 +116,13 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
   继续。停止 job 按反向依赖顺序推进，`SIGTERM`、`ExecStop` helper、超时 `SIGKILL`、进程组
   quiescence 都由 poll 驱动，`STOPPING` 不再阻塞调用线程。同一目标的重复启动会合并到已有 job，
   停止中启动/启动中停止仍通过 `start_queued` / `stop_queued` 保留请求。
-- `nx_manager_start_async()` / `nx_manager_stop_async()` 只入队并立即返回；
+- `nx_manager_start_async()` / `nx_manager_stop_async()` / `nx_manager_restart_async()` 只入队并
+  立即返回；restart 先排队 stop，再通过 `start_queued` 在停止结算后启动。
   `nx_manager_start()` / `nx_manager_stop()` 保留同步兼容语义，内部调用 `nx_mgr_wait_jobs()`
-  驱动同一个 job 队列直到完成或超时。job 队列上限 `NX_JOB_MAX`，同一 manager 同时活跃的
-  转换超过上限时返回 `NX_ERR_CONFLICT`，不会静默丢弃请求。
+  驱动同一个 job 队列直到完成。等待预算由活跃 job 中 Unit 的 `TimeoutStartSec` /
+  `TimeoutStopSec` 推导，不再使用固定 120 秒；只有预算耗尽才返回超时。
+  job 队列上限 `NX_JOB_MAX`，同一 manager 同时活跃的转换超过上限时返回
+  `NX_ERR_CONFLICT`，不会静默丢弃请求。
 - **唯一状态所有者**：`nx_service` 和 `nx_instance` 都只嵌入一个 `nx_lifecycle` 记录。
   `nx_lifecycle` 对外是不透明存储，结构体布局只在 `src/service/state.c` 内定义；读取必须使用
   `nx_lifecycle_state()` / `nx_lifecycle_since()` / `nx_lifecycle_reason()`，写入只能经过
@@ -726,8 +729,9 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
   listener，补齐目录后重试成功；停止后 listener/timer/IPC 全部释放，同一对象可再次启动。
 - `test_ipc_protocol`：空命令、缺 unit、未知命令、未知 unit 均返回对应 `ERR` 且请求号递增；
   超长行返回 `ERR line-too-long` 并断开；并发连接超过 8 个时多出的连接被拒绝。
-- `test_runtime`（真实 Manager/Socket/Timer/IPC，71 checks）：NXIPC/1 welcome/hello/list/
-  status/start/subscribe/restart/stop/quit；事件序列包含 app；订阅后断连不破坏下一客户端；
+- `test_runtime`（真实 Manager/Socket/Timer/IPC，93 checks）：NXIPC/1 welcome/hello/list/
+  status/start/subscribe/restart/stop/quit；start/stop/restart 先返回异步受理，测试轮询
+  `status` 的 `busy`/终态后再断言；事件序列包含 app；订阅后断连不破坏下一客户端；
   Unix socket 首次连接触发服务、第二次连接在 RUNNING 时去重且 listener 继续；OnActiveSec
   到期时已运行服务 PID 不变；`tmpl@` 模板 Socket 的交叉校验。
 - `test_process`：真实子进程的退出码、进程组信号、组长 zombie 钉住 PGID、确认组消失后才 reap、reaped 后拒绝信号，以及“存活检查与信号投递之间身份丢失”的确定性 kill-hook seam；cgroup 文件契约（空/仅组长/额外成员/不可读/`cgroup.kill`/`cgroup.events`/`cgroup.threads`）、`populated 1` 即使直接列表为空也返回 `UNKNOWN`、populated nested child cgroup 不会被误判为空、cgroup 被迁移出后仍用原 PGID 交叉检查、清理失败保留 containment 路径并可重试，以及 containment 下所有 SIGKILL（包括普通退出与 identity-lost）都走 `cgroup.kill`；并用 scan observer 在第一次真实 `/proc` 遍历之后 fork 一个真实组员、第二次真实遍历看到它，验证不会在首次空结果后 reap。
@@ -790,7 +794,8 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
   - 依赖方在 scripted 就绪前保持 `STOPPED`，不会提前 launch；
   - `stop_async` 立即返回，`STOPPING` 由后续 poll 推进到 `STOPPED`；
   - 同一目标的重复 start 合并为一个 job；scripted 启动中 stop 会排队并在就绪后执行；
-  - STOPPING 中 start 会排队，停止完成后重新启动。
+  - STOPPING 中 start 会排队，停止完成后重新启动；
+  - 同步等待预算按 `TimeoutStartSec=300` 推导到 300 秒以上，不受固定 120 秒提前截断。
 - `test_restart_stress`（真实子进程）：
   - 5 轮运行中 restart：`RUNNING -> restart -> 旧 PID 消失、新 PID 建立 -> RUNNING`，
     每轮断言 PID 变化且旧 PID `kill(pid, 0)` 返回 ESRCH；
@@ -923,16 +928,24 @@ quit
 （未授权连接、超长行）使用 `req=0`，不伪造请求号：
 
 ```
-OK start req=7 unit=web state=running phase=active
+OK start req=7 unit=web state=starting phase=starting async=1 busy=1 wait_ms=12000
+OK status req=9 kind=service unit=web state=running phase=active explicit=1 busy=0 pid=1234 reason="ready"
 ERR start req=8 unit=web result=io msg="unit 'web' is not running"
 ```
+
+`start` / `stop` / `restart` 在 IPC 层是异步提交：响应只表示 job 已入队，不等待 Unit 到达最终
+状态。`busy=1` 表示该 Unit 仍被活跃 job 覆盖；`wait_ms` 是由 Unit 超时推导的等待预算，供
+客户端轮询 `status` 使用。`nx ctl` 会持续查询 `status <unit>`，直到 `busy=0` 且到达请求的
+终态（start/restart 为 `running`，stop 为 `stopped`），因此慢启动不会冻结 runtime 的
+socket/timer/IPC 循环。
 
 `list` 返回 `OK list ...`、若干 `SVC`/`SOCKET`/`TIMER` 行和 `END`。`subscribe` 后服务端按
 `EVENT seq=... type=... unit=... old=... new=... phase=... result=... pid=... req=... msg="..."`
 推送；`since=` 可重放环内记录，环外记录以 `EVENT gap` 声明，不伪造完整历史。
 
-- **IPC 只提交请求**：`start/stop/restart/reload` 调用 manager API；IPC 不直接写
-  `nx_lifecycle`、不 fork、不 `kill`。
+- **IPC 只提交请求**：`start/stop/restart` 只调用异步 manager API 并入队，立即返回；
+  `reload` 启动 helper 后返回。IPC 不直接写 `nx_lifecycle`、不 fork、不 `kill`，也不在
+  `nx_ipc_poll()` 内等待 job 完成。
 - 每个客户端输出上限 8192 字节。慢订阅者写满后不再追加，事件留在环里等待下一轮；超过环保留
   窗口的记录以 gap 告知。输出溢出只影响该客户端，不阻塞 manager。
 - 客户端断连、`quit`、读错误、行超长或响应溢出都会关闭该客户端槽位；其它客户端和生命周期
@@ -995,7 +1008,8 @@ ERR start req=8 unit=web result=io msg="unit 'web' is not running"
 默认控制路径是当前目录下的 `./.nexora-state/control.sock`；`--unit-dir=DIR` 使用
 `DIR/.nexora-state/control.sock`（与 `nx-runtime` 的默认 state 目录一致），`--state-dir=DIR`
 使用 `DIR/control.sock`。`--control`、`--unit-dir`、`--state-dir` 三选一。选项必须写在命令前。客户端会先消费连接建立时的 `OK welcome ...`，
-再输出本次请求的原始 `OK`/`ERR` 行；`list` 会持续读到 `END`。`ERR` 与服务端断连均返回 1，
+再输出本次请求的 `OK`/`ERR` 行；对 start/stop/restart 会继续轮询 `status`，最终再输出一行
+到达终态的 status。`list` 会持续读到 `END`。`ERR`、超时与服务端断连均返回 1，
 用法错误返回 2。连接和收发各有 2 秒超时。
 
 已支持：`ping`、`list`、`status`、`start`、`stop`、`restart`、`reload`、`subscribe`。

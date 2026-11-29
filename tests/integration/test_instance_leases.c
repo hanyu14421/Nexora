@@ -18,7 +18,7 @@ static bool wait_instance_count(nx_manager *mgr, size_t want)
 
     for (i = 0; i < 600; i++) {
         (void)nx_manager_poll(mgr, 0);
-        if (nx_manager_instance_count(mgr) == want) {
+        if (nx_manager_instance_count(mgr) == want && nx_manager_job_count(mgr) == 0) {
             return true;
         }
         {
@@ -26,7 +26,7 @@ static bool wait_instance_count(nx_manager *mgr, size_t want)
             (void)nanosleep(&ts, NULL);
         }
     }
-    return nx_manager_instance_count(mgr) == want;
+    return nx_manager_instance_count(mgr) == want && nx_manager_job_count(mgr) == 0;
 }
 
 static bool touch_file(const char *path)

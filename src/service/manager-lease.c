@@ -103,17 +103,6 @@ void nx_mgr_release_instance_leases(nx_manager *mgr, nx_instance *inst)
          * walking: a lower dependency must not be stopped while its requiring
          * unit still owns a process or cleanup resource. */
         err = nx_mgr_stop_with_release(mgr, dep->unit.name, true);
-        if (err == NX_OK && nx_lifecycle_state(&dep->life) != NX_SERVICE_STOPPED &&
-            mgr->in_poll) {
-            /* Instance teardown is the one release path whose completion the
-             * caller observes synchronously (lease_count and instance count
-             * drop before return). Drive the queued job here without blocking
-             * the public manager API's own job-driven poll entirely. */
-            bool saved = mgr->in_poll;
-            mgr->in_poll = false;
-            (void)nx_mgr_wait_jobs(mgr, 120000u);
-            mgr->in_poll = saved;
-        }
         if (err == NX_OK && nx_lifecycle_state(&dep->life) != NX_SERVICE_STOPPED) {
             dep->release_pending = true;
             break;

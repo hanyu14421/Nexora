@@ -281,6 +281,61 @@ size_t nx_manager_job_count(const nx_manager *mgr)
     return nx_mgr_jobs_active(mgr);
 }
 
+bool nx_manager_service_busy(const nx_manager *mgr, const char *name)
+{
+    const nx_service *svc;
+
+    if (mgr == NULL || name == NULL) {
+        return false;
+    }
+    svc = nx_mgr_find_service((nx_manager *)mgr, name);
+    if (svc == NULL || svc < mgr->services || (size_t)(svc - mgr->services) >= mgr->count) {
+        return false;
+    }
+    return nx_mgr_job_covers(mgr, (size_t)(svc - mgr->services));
+}
+
+static uint64_t active_job_budget_ms(const nx_manager *mgr)
+{
+    uint64_t budget = 0;
+    size_t i;
+
+    for (i = 0; i < NX_JOB_MAX; i++) {
+        const nx_job *job = &mgr->jobs[i];
+
+        if (!job->active || job->done) {
+            continue;
+        }
+        budget += 5000u;
+        if (job->kind == NX_JOB_START) {
+            size_t j;
+            for (j = 0; j < job->plan.count; j++) {
+                size_t idx = job->plan.entries[j].index;
+                if (idx < mgr->count) {
+                    budget += (uint64_t)mgr->services[idx].unit.timeout_start_sec * 1000u;
+                }
+            }
+        } else {
+            size_t j;
+            for (j = 0; j < job->stop_count; j++) {
+                size_t idx = job->stop_order[j];
+                if (idx < mgr->count) {
+                    budget += (uint64_t)mgr->services[idx].unit.timeout_stop_sec * 1000u;
+                }
+            }
+        }
+    }
+    return budget;
+}
+
+uint64_t nx_manager_job_wait_ms(const nx_manager *mgr)
+{
+    if (mgr == NULL) {
+        return 0;
+    }
+    return active_job_budget_ms(mgr);
+}
+
 size_t nx_mgr_jobs_active(const nx_manager *mgr)
 {
     size_t i;
@@ -470,6 +525,7 @@ nx_error nx_mgr_enqueue_stop(nx_manager *mgr, const char *name, bool release)
 nx_error nx_mgr_wait_jobs(nx_manager *mgr, unsigned timeout_ms)
 {
     uint64_t deadline;
+    uint64_t budget;
 
     if (mgr == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
@@ -477,7 +533,11 @@ nx_error nx_mgr_wait_jobs(nx_manager *mgr, unsigned timeout_ms)
     if (mgr->in_poll) {
         return NX_OK;
     }
-    deadline = nx_mgr_now_ms() + timeout_ms;
+    budget = timeout_ms == 0 ? active_job_budget_ms(mgr) : (uint64_t)timeout_ms;
+    if (budget == 0) {
+        return NX_OK;
+    }
+    deadline = nx_mgr_now_ms() + budget;
     while (nx_mgr_jobs_active(mgr) > 0) {
         if (nx_mgr_now_ms() >= deadline) {
             return NX_ERR_TIMEOUT;

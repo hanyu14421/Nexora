@@ -314,6 +314,57 @@ static void nx_test_instance_exit_drains_queued_tail(void)
     close(peer);
 }
 
+/* A descendant can leave the handler's process group with setsid while still
+ * holding stdout/stderr. EAGAIN is not EOF; the flush must wait for the late
+ * write instead of closing the pipe at the first empty read. */
+static void nx_test_instance_flush_waits_for_escaped_writer(void)
+{
+    char root[256];
+    char logs[300];
+    char log_path[320];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    nx_log_sink log;
+    int peer = -1;
+
+    if (!nx_tmp_make(root, sizeof(root), "output-escaped")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(logs, sizeof(logs), "%s/logs", root);
+    NX_CHECK_INT(mkdir(logs, 0755), 0);
+    (void)snprintf(log_path, sizeof(log_path), "%s/manager.log", root);
+    NX_CHECK(nx_tmp_write(root, "handler@.service",
+                          "[Service]\nType=simple\n"
+                          "ExecStart=/bin/sh -c 'setsid /bin/sh -c \"sleep 0.8; "
+                          "echo late-tail\" & exit 0'\n"
+                          "TimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    nx_log_init(&log);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(open_sink_for_tmp(&log, root), NX_OK);
+    nx_manager_set_log_sink(&mgr, &log);
+    NX_CHECK_INT(start_handler_packet(&mgr, logs, &peer), NX_OK);
+
+    {
+        size_t i;
+        for (i = 0; i < 600 && nx_manager_instance_count(&mgr) > 0; i++) {
+            struct timespec ts = {0, 5 * 1000 * 1000};
+            (void)nx_manager_poll(&mgr, 0);
+            if (nx_manager_instance_count(&mgr) > 0) {
+                (void)nanosleep(&ts, NULL);
+            }
+        }
+    }
+    NX_CHECK_INT(nx_manager_instance_count(&mgr), 0);
+    NX_CHECK(file_contains_full(log_path, "late-tail"));
+    NX_CHECK(!file_contains_full(log_path, "service-output-abandoned"));
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    nx_manager_close_outputs(&mgr);
+    nx_log_close(&log);
+    close(peer);
+}
+
 /* Runtime load is what attaches the sink in production; verify that wiring
  * rather than only calling the manager setter directly. */
 static void nx_test_runtime_wires_service_sink(void)
@@ -350,6 +401,7 @@ int main(void)
     NX_RUN(nx_test_overlong_line_does_not_poison_stream);
     NX_RUN(nx_test_instance_output_to_sink_and_raw_file);
     NX_RUN(nx_test_instance_exit_drains_queued_tail);
+    NX_RUN(nx_test_instance_flush_waits_for_escaped_writer);
     NX_RUN(nx_test_runtime_wires_service_sink);
     NX_TEST_END();
 }

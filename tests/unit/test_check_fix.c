@@ -3,6 +3,8 @@
 #include "harness.h"
 #include "tempdir.h"
 
+#include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -118,6 +120,59 @@ static void test_directory_and_non_unit_skip(void)
     }
 }
 
+static size_t open_fd_count(void)
+{
+    DIR *d = opendir("/proc/self/fd");
+    struct dirent *ent;
+    size_t n = 0;
+
+    if (d == NULL) {
+        return 0;
+    }
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") != 0 && strcmp(ent->d_name, "..") != 0) {
+            n++;
+        }
+    }
+    (void)closedir(d);
+    return n;
+}
+
+static int deny_fsync(int fd)
+{
+    (void)fd;
+    errno = EIO;
+    return -1;
+}
+
+/* A failed fsync must still close the temporary-file descriptor. The old
+ * short-circuit expression skipped close(), leaking one FD per failed repair. */
+static void test_fsync_failure_closes_temporary_fd(void)
+{
+    char dir[256];
+    char path[512];
+    char before[512];
+    char after[512];
+    nx_fix_summary summary = {0};
+    size_t fds_before;
+    size_t fds_after;
+
+    NX_CHECK(nx_tmp_make(dir, sizeof(dir), "fixfsync"));
+    NX_CHECK(nx_tmp_write(dir, "web.service", "[service]\nexecstart=/bin/true\n"));
+    (void)snprintf(path, sizeof(path), "%s/web.service", dir);
+    NX_CHECK(read_text(path, before, sizeof(before)));
+    fds_before = open_fd_count();
+    nx_fix_set_fsync_hook(deny_fsync);
+    NX_CHECK_INT(nx_check_fix_path(path, &summary, NULL), NX_ERR_IO);
+    nx_fix_set_fsync_hook(NULL);
+    NX_CHECK_INT(summary.errors, 1);
+    NX_CHECK_INT(summary.changed_files, 0);
+    NX_CHECK(read_text(path, after, sizeof(after)));
+    NX_CHECK_STR(after, before);
+    fds_after = open_fd_count();
+    NX_CHECK_INT(fds_after, fds_before);
+}
+
 static void test_unchanged_file_is_not_rewritten(void)
 {
     char dir[256];
@@ -146,6 +201,7 @@ int main(void)
     NX_RUN(test_fixes_structure_and_typos);
     NX_RUN(test_unknown_key_is_left_alone);
     NX_RUN(test_directory_and_non_unit_skip);
+    NX_RUN(test_fsync_failure_closes_temporary_fd);
     NX_RUN(test_unchanged_file_is_not_rewritten);
     NX_TEST_END();
 }

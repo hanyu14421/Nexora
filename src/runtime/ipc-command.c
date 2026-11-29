@@ -100,11 +100,13 @@ static void cmd_status(nx_ipc_server *ipc, nx_ipc_client *client, const char *na
         nx_ipc_sanitize(clean, sizeof(clean), reason);
         (void)nx_ipc_appendf(client,
                       "OK status req=%" PRIu64 " kind=service unit=%s state=%s phase=%s explicit=%d "
-                      "pid=%d reason=\"%s\"\n",
+                      "busy=%d pid=%d reason=\"%s\"\n",
                       req, svc->unit.name,
                       nx_service_state_name(nx_lifecycle_state(&svc->life)),
                       nx_service_phase_name(nx_service_phase_of(svc)),
-                      svc->explicit_active ? 1 : 0, svc->has_proc ? (int)svc->proc.pid : 0,
+                      svc->explicit_active ? 1 : 0,
+                      nx_manager_service_busy(ipc->manager, svc->unit.name) ? 1 : 0,
+                      svc->has_proc ? (int)svc->proc.pid : 0,
                       clean);
         return;
     }
@@ -134,6 +136,7 @@ static void cmd_control(nx_ipc_server *ipc, nx_ipc_client *client, const char *c
 {
     nx_error err;
     const char *verb = "unknown";
+    bool async = true;
 
     if (ipc->manager == NULL) {
         (void)nx_ipc_appendf(client, "ERR unavailable req=%" PRIu64 "\n", req);
@@ -141,25 +144,36 @@ static void cmd_control(nx_ipc_server *ipc, nx_ipc_client *client, const char *c
     }
     if (strcmp(cmd, "start") == 0) {
         verb = "start";
-        err = nx_manager_start(ipc->manager, name);
+        err = nx_manager_start_async(ipc->manager, name, NX_ACTIVATION_EXPLICIT);
     } else if (strcmp(cmd, "stop") == 0) {
         verb = "stop";
-        err = nx_manager_stop(ipc->manager, name);
+        err = nx_manager_stop_async(ipc->manager, name);
     } else if (strcmp(cmd, "restart") == 0) {
         verb = "restart";
-        err = nx_manager_restart(ipc->manager, name);
+        err = nx_manager_restart_async(ipc->manager, name);
     } else if (strcmp(cmd, "reload") == 0) {
         verb = "reload";
+        async = false;
         err = nx_manager_reload(ipc->manager, name);
     } else {
         (void)nx_ipc_appendf(client, "ERR bad-command req=%" PRIu64 "\n", req);
         return;
     }
     if (err == NX_OK) {
-        (void)nx_ipc_appendf(client, "OK %s req=%" PRIu64 " unit=%s state=%s phase=%s\n", verb,
-                      req, name,
+        /* Control commands return after the request is accepted. A slow
+         * scripted start or stop must not run inside nx_ipc_poll(), where it
+         * would freeze the runtime's socket/timer/IPC loop. The client waits
+         * for the terminal state by polling status; busy tells it whether a
+         * job still owns the unit. */
+        (void)nx_ipc_appendf(client,
+                      "OK %s req=%" PRIu64 " unit=%s state=%s phase=%s async=%d busy=%d "
+                      "wait_ms=%" PRIu64 "\n",
+                      verb, req, name,
                       nx_service_state_name(nx_manager_state(ipc->manager, name)),
-                      nx_service_phase_name(nx_manager_phase(ipc->manager, name)));
+                      nx_service_phase_name(nx_manager_phase(ipc->manager, name)),
+                      async ? 1 : 0,
+                      nx_manager_service_busy(ipc->manager, name) ? 1 : 0,
+                      nx_manager_job_wait_ms(ipc->manager));
     } else {
         char clean[NX_EVENT_MESSAGE_MAX];
         nx_ipc_sanitize(clean, sizeof(clean), nx_manager_error_message(ipc->manager));

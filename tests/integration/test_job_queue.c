@@ -229,6 +229,33 @@ static void nx_test_stop_behind_queued_start(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+/* The synchronous wait budget is derived from the unit timeout, not a fixed
+ * 120 s wall clock that can expire while a legal TimeoutStartSec=300 job is
+ * still progressing. */
+static void nx_test_wait_budget_follows_unit_timeout(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-budget")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "setup.service",
+                          "[Lifecycle]\nKind=scripted\n[Service]\n"
+                          "ExecStart=/bin/true\nTimeoutStartSec=300\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "setup", NX_ACTIVATION_EXPLICIT), NX_OK);
+    NX_CHECK(nx_manager_job_wait_ms(&mgr) >= 300000u);
+    NX_CHECK(nx_manager_service_busy(&mgr, "setup"));
+    NX_CHECK(poll_until(&mgr, "setup", NX_SERVICE_RUNNING, 3000));
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 0);
+    NX_CHECK(!nx_manager_service_busy(&mgr, "setup"));
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -239,5 +266,6 @@ int main(void)
     NX_RUN(nx_test_stop_queued_behind_scripted_start);
     NX_RUN(nx_test_start_queued_behind_stop);
     NX_RUN(nx_test_stop_behind_queued_start);
+    NX_RUN(nx_test_wait_budget_follows_unit_timeout);
     NX_TEST_END();
 }

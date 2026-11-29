@@ -190,7 +190,7 @@ nx_error nx_mgr_run_plan(nx_manager *mgr, const nx_start_plan *plan, size_t serv
         *failed = 0;
         return NX_OK;
     }
-    err = nx_mgr_wait_jobs(mgr, 120000u);
+    err = nx_mgr_wait_jobs(mgr, 0);
     if (err == NX_ERR_TIMEOUT) {
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
                        "start plan did not complete in job queue");

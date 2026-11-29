@@ -38,6 +38,11 @@ typedef struct {
  * untouched; other files continue. */
 nx_error nx_check_fix_path(const char *path, nx_fix_summary *summary, FILE *log);
 
+/* Test seam for the durable temporary-file write path. The hook replaces the
+ * fsync call only; production leaves it NULL. */
+typedef int (*nx_fix_fsync_hook)(int fd);
+void nx_fix_set_fsync_hook(nx_fix_fsync_hook hook);
+
 #ifdef __cplusplus
 }
 #endif

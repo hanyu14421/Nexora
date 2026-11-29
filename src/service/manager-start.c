@@ -110,7 +110,7 @@ nx_error nx_manager_start_from(nx_manager *mgr, const char *name,
     if (nx_manager_state(mgr, name) == NX_SERVICE_STOPPING) {
         return NX_OK; /* queued behind the in-flight stop */
     }
-    err = nx_mgr_wait_jobs(mgr, 120000u);
+    err = nx_mgr_wait_jobs(mgr, 0);
     if (err == NX_ERR_TIMEOUT) {
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
                        "start of '%s' timed out in job queue", name);
@@ -167,7 +167,7 @@ nx_error nx_manager_start_all(nx_manager *mgr)
         return err;
     }
     nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, NX_OK, "start all queued");
-    err = nx_mgr_wait_jobs(mgr, 120000u);
+    err = nx_mgr_wait_jobs(mgr, 0);
     if (err == NX_OK) {
         for (i = 0; i < mgr->count; i++) {
             if (nx_lifecycle_state(&mgr->services[i].life) != NX_SERVICE_RUNNING) {

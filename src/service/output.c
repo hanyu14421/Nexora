@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +15,7 @@
 #define NX_OUTPUT_PIPE_BYTES (1024u * 1024u)
 #define NX_OUTPUT_READ_CHUNK 4096u
 #define NX_OUTPUT_POLL_BUDGET (64u * 1024u)
+#define NX_OUTPUT_FLUSH_GRACE_MS 2000u
 
 void nx_output_init(nx_service_output *out)
 {
@@ -259,34 +261,68 @@ unsigned nx_output_drain(nx_manager *mgr, nx_service_output *out,
  * budget. Loop until both streams hit EOF/EAGAIN or the safety ceiling; a
  * writer that keeps producing after the process-group was confirmed dead must
  * not pin the instance slot forever. */
+static void output_abandoned(nx_manager *mgr, nx_service_output *out,
+                              const char *module, const char *unit, const char *message)
+{
+    nx_log_record record;
+
+    out->dropped_lines++;
+    memset(&record, 0, sizeof(record));
+    record.level = NX_LOG_WARN;
+    record.module = module;
+    record.unit = unit;
+    record.type = "service-output-abandoned";
+    record.pid = out->pid > 0 ? out->pid : -1;
+    record.message = message;
+    (void)nx_log_write(mgr->log, &record);
+}
+
 unsigned nx_output_flush(nx_manager *mgr, nx_service_output *out,
                          const char *module, const char *unit, size_t max_bytes)
 {
     unsigned records = 0;
     size_t total = 0;
+    uint64_t deadline;
 
     if (mgr == NULL || out == NULL) {
         return 0;
     }
+    deadline = nx_mgr_now_ms() + NX_OUTPUT_FLUSH_GRACE_MS;
     while (total < max_bytes && (out->fd[0] >= 0 || out->fd[1] >= 0)) {
         size_t got = 0;
+        uint64_t now;
+        struct pollfd pfd[2];
+        int nfds = 0;
+        int i;
+
         records += output_drain_impl(mgr, out, module, unit, NX_OUTPUT_POLL_BUDGET, &got);
         total += got;
-        if (got == 0) {
+        if (got > 0 || out->fd[0] < 0 || out->fd[1] < 0) {
+            continue;
+        }
+        /* EAGAIN is not EOF: a descendant that escaped the original process
+         * group can still own the write end. Keep the read end briefly and
+         * wait for real EOF; otherwise a closing instance silently drops the
+         * tail. */
+        now = nx_mgr_now_ms();
+        if (now >= deadline) {
+            output_abandoned(mgr, out, module, unit,
+                             "output flush grace expired with writers still open");
             break;
         }
+        for (i = 0; i < 2; i++) {
+            if (out->fd[i] >= 0) {
+                pfd[nfds].fd = out->fd[i];
+                pfd[nfds].events = POLLIN;
+                pfd[nfds].revents = 0;
+                nfds++;
+            }
+        }
+        (void)poll(pfd, (nfds_t)nfds, (int)(deadline - now));
     }
     if (total >= max_bytes && (out->fd[0] >= 0 || out->fd[1] >= 0)) {
-        nx_log_record record;
-        out->dropped_lines++;
-        memset(&record, 0, sizeof(record));
-        record.level = NX_LOG_WARN;
-        record.module = module;
-        record.unit = unit;
-        record.type = "service-output-truncated";
-        record.pid = out->pid > 0 ? out->pid : -1;
-        record.message = "output flush ceiling reached; remaining stream closed";
-        (void)nx_log_write(mgr->log, &record);
+        output_abandoned(mgr, out, module, unit,
+                         "output flush ceiling reached; remaining stream closed");
     }
     return records;
 }

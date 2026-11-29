@@ -360,7 +360,7 @@ nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool releas
     if (svc != NULL && nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
         return NX_OK; /* the target queue applies the stop after readiness */
     }
-    err = nx_mgr_wait_jobs(mgr, 120000u);
+    err = nx_mgr_wait_jobs(mgr, 0);
     if (err == NX_ERR_TIMEOUT) {
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
                        "stop of '%s' timed out in job queue", name);
@@ -389,6 +389,40 @@ nx_error nx_manager_stop(nx_manager *mgr, const char *name)
 nx_error nx_manager_stop_async(nx_manager *mgr, const char *name)
 {
     return nx_mgr_stop_with_release_async(mgr, name, true);
+}
+
+nx_error nx_manager_restart_async(nx_manager *mgr, const char *name)
+{
+    nx_service *svc;
+    nx_error err;
+
+    if (mgr == NULL || name == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    svc = nx_mgr_find_service(mgr, name);
+    if (svc == NULL) {
+        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "unknown unit '%s'", name);
+        return NX_ERR_NOT_FOUND;
+    }
+    if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPED ||
+        (nx_lifecycle_state(&svc->life) == NX_SERVICE_FAILED && !svc->has_proc &&
+         !svc->exec_stop_active && !svc->restart_pending)) {
+        err = nx_manager_start_async(mgr, name, NX_ACTIVATION_EXPLICIT);
+    } else {
+        err = nx_mgr_stop_with_release_async(mgr, name, false);
+        if (err == NX_OK) {
+            svc = nx_mgr_find_service(mgr, name);
+            if (svc != NULL) {
+                svc->start_queued = true;
+                svc->explicit_active = true;
+                svc->release_pending = false;
+                svc->activation_sources |= NX_ACTIVATION_EXPLICIT;
+                nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
+            }
+            nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK, "restart queued");
+        }
+    }
+    return err;
 }
 
 nx_error nx_manager_restart(nx_manager *mgr, const char *name)

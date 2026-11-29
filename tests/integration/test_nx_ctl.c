@@ -40,6 +40,21 @@ static int write_web(const char *root)
                         "[Unit]\nDescription=web\n[Lifecycle]\nKind=internal\nReady=immediate\n");
 }
 
+static int write_slow(const char *root)
+{
+    return nx_tmp_write(root, "slow.service",
+                        "[Lifecycle]\nKind=scripted\n[Service]\n"
+                        "ExecStart=/bin/sh -c 'sleep 1'\nTimeoutStartSec=3\n");
+}
+
+static int write_stubborn(const char *root)
+{
+    return nx_tmp_write(root, "stubborn.service",
+                        "[Lifecycle]\nKind=process\nReady=exec\n[Service]\n"
+                        "ExecStart=/bin/sh -c 'trap \"\" TERM; sleep 30'\n"
+                        "TimeoutStopSec=2\n");
+}
+
 static int wait_for_path(const char *path, unsigned tries)
 {
     unsigned i;
@@ -70,6 +85,20 @@ static pid_t start_runtime(const char *root, const char *state)
         _exit(127);
     }
     return pid;
+}
+
+static void run_ctl_child(const char *control, const char *extra)
+{
+    char out_path[256];
+    char command[1200];
+
+    (void)snprintf(out_path, sizeof(out_path), "/tmp/nx-ctl-async-%ld.txt", (long)getpid());
+    (void)snprintf(command, sizeof(command), "%s ctl --control=%s %s > %s 2>&1", NX_CLI,
+                   control, extra, out_path);
+    if (fork() == 0) {
+        execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+        _exit(127);
+    }
 }
 
 static int run_ctl(const char *control, const char *extra, char *out, size_t cap)
@@ -196,6 +225,8 @@ static void nx_test_ctl_drives_runtime(void)
     (void)snprintf(state, sizeof(state), "%s/state", root);
     (void)snprintf(control, sizeof(control), "%s/control.sock", state);
     NX_CHECK(write_web(root));
+    NX_CHECK(write_slow(root));
+    NX_CHECK(write_stubborn(root));
     NX_CHECK(mkdir(state, 0700) == 0 || access(state, F_OK) == 0);
     pid = start_runtime(root, state);
     NX_CHECK(pid > 0);
@@ -218,6 +249,53 @@ static void nx_test_ctl_drives_runtime(void)
     NX_CHECK_INT(run_ctl(control, "status web", out, sizeof(out)), 0);
     NX_CHECK(strstr(out, "state=running") != NULL);
     NX_CHECK(strstr(out, "reason=\"ready (no process)\"") != NULL);
+    {
+        struct timespec before;
+        struct timespec after;
+        long elapsed_ms;
+        int starter_status = 0;
+
+        run_ctl_child(control, "start slow");
+        wait_ms(100);
+        (void)clock_gettime(CLOCK_MONOTONIC, &before);
+        NX_CHECK_INT(run_ctl(control, "ping", out, sizeof(out)), 0);
+        (void)clock_gettime(CLOCK_MONOTONIC, &after);
+        elapsed_ms = (after.tv_sec - before.tv_sec) * 1000L +
+                     (after.tv_nsec - before.tv_nsec) / 1000000L;
+        NX_CHECK(elapsed_ms < 500);
+        NX_CHECK_INT(run_ctl(control, "status slow", out, sizeof(out)), 0);
+        NX_CHECK(strstr(out, "state=starting") != NULL ||
+                 strstr(out, "state=running") != NULL);
+        while (waitpid(-1, &starter_status, WNOHANG) == 0) {
+            wait_ms(20);
+        }
+        NX_CHECK(WIFEXITED(starter_status) && WEXITSTATUS(starter_status) == 0);
+        NX_CHECK_INT(run_ctl(control, "status slow", out, sizeof(out)), 0);
+        NX_CHECK(strstr(out, "state=running") != NULL);
+        NX_CHECK_INT(run_ctl(control, "stop slow", out, sizeof(out)), 0);
+    }
+    NX_CHECK_INT(run_ctl(control, "start stubborn", out, sizeof(out)), 0);
+    {
+        struct timespec before;
+        struct timespec after;
+        long elapsed_ms;
+        int stopper_status = 0;
+
+        run_ctl_child(control, "stop stubborn");
+        wait_ms(100);
+        (void)clock_gettime(CLOCK_MONOTONIC, &before);
+        NX_CHECK_INT(run_ctl(control, "ping", out, sizeof(out)), 0);
+        (void)clock_gettime(CLOCK_MONOTONIC, &after);
+        elapsed_ms = (after.tv_sec - before.tv_sec) * 1000L +
+                     (after.tv_nsec - before.tv_nsec) / 1000000L;
+        NX_CHECK(elapsed_ms < 500);
+        while (waitpid(-1, &stopper_status, WNOHANG) == 0) {
+            wait_ms(20);
+        }
+        NX_CHECK(WIFEXITED(stopper_status) && WEXITSTATUS(stopper_status) == 0);
+        NX_CHECK_INT(run_ctl(control, "status stubborn", out, sizeof(out)), 0);
+        NX_CHECK(strstr(out, "state=stopped") != NULL);
+    }
     NX_CHECK_INT(run_ctl(control, "stop web", out, sizeof(out)), 0);
     NX_CHECK(strstr(out, "state=stopped") != NULL);
     NX_CHECK_INT(run_ctl(control, "status ghost", out, sizeof(out)), 1);
@@ -230,9 +308,11 @@ static void nx_test_ctl_drives_runtime(void)
     (void)snprintf(args, sizeof(args), "start web");
     NX_CHECK_INT(run_monitor(args, out, sizeof(out)), 2);
     NX_CHECK(strstr(out, "unexpected argument") != NULL);
-    (void)snprintf(args, sizeof(args), "logs --state-dir=%s -n 20", state);
+    (void)snprintf(args, sizeof(args), "logs --state-dir=%s -n 200", state);
     NX_CHECK_INT(run_nx(args, out, sizeof(out)), 0);
     NX_CHECK(strstr(out, "runtime started") != NULL);
+    NX_CHECK_INT(run_ctl(control, "restart web", out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "state=running") != NULL);
 
     (void)kill(pid, SIGTERM);
     {

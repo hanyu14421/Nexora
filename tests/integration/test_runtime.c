@@ -129,6 +129,29 @@ static int command(nx_runtime *runtime, conn *c, const char *line, char *out, si
     return 0;
 }
 
+static int wait_status(nx_runtime *runtime, conn *c, const char *unit, const char *want)
+{
+    unsigned i;
+
+    for (i = 0; i < 2000; i++) {
+        char status[1024];
+        char req[128];
+        char state[64];
+
+        (void)snprintf(req, sizeof(req), "status %s", unit);
+        if (!command(runtime, c, req, status, sizeof(status), NULL)) {
+            return 0;
+        }
+        (void)snprintf(state, sizeof(state), "state=%s", want);
+        if (strstr(status, state) != NULL && strstr(status, "busy=0") != NULL) {
+            return 1;
+        }
+        (void)nx_runtime_poll(runtime, 0);
+        sleep_ms(1);
+    }
+    return 0;
+}
+
 static int write_service(const char *root)
 {
     return nx_tmp_write(root, "app.service",
@@ -189,7 +212,7 @@ static void nx_test_ipc_restart_and_event_stream(void)
     ok = command(&runtime, &c, "start app", line, sizeof(line), NULL);
     NX_CHECK(ok);
     NX_CHECK(strstr(line, "OK start") != NULL);
-    NX_CHECK(strstr(line, "state=running") != NULL);
+    NX_CHECK(wait_status(&runtime, &c, "app", "running"));
 
     ok = command(&runtime, &c, "status app", line, sizeof(line), NULL);
     NX_CHECK(ok);
@@ -216,11 +239,12 @@ static void nx_test_ipc_restart_and_event_stream(void)
         }
     }
     NX_CHECK(saw_event);
+    NX_CHECK(wait_status(&runtime, &c, "app", "running"));
 
     ok = command(&runtime, &c, "stop app", line, sizeof(line), &saw_event);
     NX_CHECK(ok);
     NX_CHECK(strstr(line, "OK stop") != NULL);
-    NX_CHECK(strstr(line, "state=stopped") != NULL);
+    NX_CHECK(wait_status(&runtime, &c, "app", "stopped"));
 
     ok = command(&runtime, &c, "quit", line, sizeof(line), NULL);
     NX_CHECK(ok);

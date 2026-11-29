@@ -77,6 +77,13 @@ static nx_error read_all(const char *path, char **out, size_t *out_len)
     return NX_OK;
 }
 
+static nx_fix_fsync_hook fsync_hook;
+
+void nx_fix_set_fsync_hook(nx_fix_fsync_hook hook)
+{
+    fsync_hook = hook;
+}
+
 static nx_error write_all(const char *path, const char *text, size_t len)
 {
     struct stat st;
@@ -107,15 +114,25 @@ static nx_error write_all(const char *path, const char *text, size_t len)
             if (errno == EINTR) {
                 continue;
             }
-            close(fd);
+            (void)close(fd);
+            (void)unlink(tmp);
+            return NX_ERR_IO;
+        }
+        if (w == 0) {
+            (void)close(fd);
             (void)unlink(tmp);
             return NX_ERR_IO;
         }
         done += (size_t)w;
     }
-    if (fsync(fd) != 0 || close(fd) != 0) {
-        (void)unlink(tmp);
-        return NX_ERR_IO;
+    {
+        int sync_rc = fsync_hook != NULL ? fsync_hook(fd) : fsync(fd);
+        int close_rc = close(fd);
+
+        if (sync_rc != 0 || close_rc != 0) {
+            (void)unlink(tmp);
+            return NX_ERR_IO;
+        }
     }
     if (rename(tmp, resolved) != 0) {
         (void)unlink(tmp);
