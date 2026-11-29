@@ -33,12 +33,14 @@ static int parse_unit(const char *dir, nx_socket_unit *unit, nx_unit_diag *diag)
 
 static int make_listener(char *dir, char *path, int *fd)
 {
+    int s;
+
     if (!nx_tmp_make(dir, 256, "sockflags")) {
         return 0;
     }
     snprintf(path, 320, "%s/listen.sock", dir);
-    *fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (*fd < 0) {
+    s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s < 0) {
         return 0;
     }
     {
@@ -46,13 +48,16 @@ static int make_listener(char *dir, char *path, int *fd)
         memset(&un, 0, sizeof(un));
         un.sun_family = AF_UNIX;
         snprintf(un.sun_path, sizeof(un.sun_path), "%.107s", path);
-        if (bind(*fd, (struct sockaddr *)&un, sizeof(un)) != 0 ||
-            listen(*fd, 4) != 0) {
-            (void)close(*fd);
-            *fd = -1;
+        if (bind(s, (struct sockaddr *)&un, sizeof(un)) != 0) {
+            (void)close(s);
+            return 0;
+        }
+        if (listen(s, 4) != 0) {
+            (void)close(s);
             return 0;
         }
     }
+    *fd = s;
     return 1;
 }
 

@@ -287,9 +287,10 @@ static void nx_test_start_limit_stops_restarts(void)
         return;
     }
     NX_CHECK_INT(nx_manager_start(&mgr, "boom"), NX_OK);
-    for (i = 0; i < 300; i++) {
+    for (i = 0; i < 1000; i++) {
         const nx_service *svc = nx_manager_find_const(&mgr, "boom");
-        if (nx_lifecycle_state(&svc->life) == NX_SERVICE_FAILED && !svc->restart_pending) {
+        if (svc->restart_count >= 3 &&
+            nx_lifecycle_state(&svc->life) == NX_SERVICE_FAILED && !svc->restart_pending) {
             break;
         }
         (void)nx_manager_poll(&mgr, 10);

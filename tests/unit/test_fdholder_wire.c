@@ -125,7 +125,7 @@ static void nx_test_empty_scm_rights_rejected(void)
     size_t nfds = 0;
     size_t len = 7;
 
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     {
         int sent = raw_send_empty_rights(sv[0], header, 1);
         NX_CHECK_INT(sent, 6);
@@ -152,7 +152,7 @@ static void nx_test_frame_roundtrip(void)
     size_t nfds = 0;
     int fds[2] = {-1, -1};
 
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     NX_REQUIRE_INT(pipe(pipefd), 0);
     memset(payload, 'x', sizeof(payload));
     NX_CHECK_INT(nx_fdh_frame_send(sv[0], payload, sizeof(payload), &pipefd[0], 1), 0);
@@ -180,7 +180,7 @@ static void nx_test_short_header_closes_fd(void)
     size_t i;
 
     for (i = 0; i < 16; i++) fds[i] = -1;
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     NX_REQUIRE_INT(pipe(pipefd), 0);
     before = count_fds();
     NX_CHECK_INT(raw_send_header(sv[0], header, 3, pipefd[0], 1, 1), 3);
@@ -206,7 +206,7 @@ static void nx_test_header_count_mismatch(void)
     size_t i;
 
     for (i = 0; i < 16; i++) fds[i] = -1;
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     NX_REQUIRE_INT(pipe(pipefd), 0);
     before = count_fds();
     NX_CHECK_INT(raw_send_header(sv[0], header, 6, pipefd[0], 1, 2), 6);
@@ -234,7 +234,7 @@ static void nx_test_no_deadline_blocks(void)
     NX_CHECK(payload != NULL);
     if (payload == NULL) return;
     memset(payload, 'b', 4096);
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     NX_REQUIRE_INT(pipe(pipefd), 0);
     {
         int small = 1024;
@@ -280,7 +280,7 @@ static void nx_test_short_send_loop(void)
     NX_CHECK(payload != NULL);
     if (payload == NULL) return;
     memset(payload, 's', 4096);
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     NX_REQUIRE_INT(pipe(pipefd), 0);
     {
         int small = 1024;
@@ -324,7 +324,7 @@ static void nx_test_fd_count_boundaries(void)
         many[i] = -1;
         fds[i] = -1;
     }
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     NX_REQUIRE_INT(pipe(pipefd), 0);
     for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
         many[i] = pipefd[0];
@@ -434,7 +434,7 @@ static void nx_test_write_deadline_backpressure(void)
     long elapsed_ms;
     int rc;
 
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     NX_CHECK_INT(setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf)), 0);
     payload = malloc(8 * 1024 * 1024);
     NX_CHECK(payload != NULL);
@@ -558,7 +558,7 @@ static void nx_test_consume_retrieve_failure_keeps_fd(void)
     entry_fd = data[0];
     NX_CHECK_INT(nx_fdh_put_entry(&holder, "x", entry_fd, 0, false), 0);
 
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     close(sv[1]); /* peer is gone: sendmsg() will fail */
     payload[0] = '1';
     payload[1] = 1;

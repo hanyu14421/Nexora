@@ -33,7 +33,7 @@ static void nx_test_consume_ack_commits_on_confirmation(void)
     NX_REQUIRE(pipe(data) == 0);
     entry_fd = data[0];
     NX_CHECK_INT(nx_fdh_put_entry(&holder, "x", entry_fd, 0, false), 0);
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
 
     payload[0] = 2;
     payload[1] = 1;
@@ -89,7 +89,7 @@ static void nx_test_consume_lease_expiry_rolls_back(void)
     auth.permissive = true;
     NX_REQUIRE(pipe(data) == 0);
     NX_CHECK_INT(nx_fdh_put_entry(&holder, "y", data[0], 0, false), 0);
-    NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     payload[0] = 2;
     payload[1] = 1;
     payload[2] = 'y';
