@@ -368,8 +368,8 @@ static void activation_rearm_step(nx_runtime *runtime)
         }
         nx_activation_rearm(&runtime->activation, service);
         for (unsigned j = i + 1; j < runtime->activation_rearm_count; j++) {
-            (void)snprintf(runtime->activation_rearm_services[j - 1], NX_UNIT_NAME_MAX, "%s",
-                           runtime->activation_rearm_services[j]);
+            memcpy(runtime->activation_rearm_services[j - 1],
+                   runtime->activation_rearm_services[j], NX_UNIT_NAME_MAX);
         }
         runtime->activation_rearm_count--;
         runtime->activation_rearm_services[runtime->activation_rearm_count][0] = '\0';
