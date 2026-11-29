@@ -119,7 +119,7 @@ static int cmd_store(int argc, char **argv)
     return 0;
 }
 
-#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
 /* fd 0 is the intended exec-time stdin of the child, not a leak: the CLI
  * process either execs away or exits after reporting failure. */
 #pragma GCC diagnostic push
@@ -165,7 +165,7 @@ static int cmd_retrieve(int argc, char **argv)
     return 1;
 }
 
-#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
 #pragma GCC diagnostic pop
 #endif
 

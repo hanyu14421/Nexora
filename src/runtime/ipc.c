@@ -482,7 +482,7 @@ nx_error nx_ipc_start(nx_ipc_server *ipc, const char *path, nx_manager *manager,
     return NX_OK;
 }
 
-#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
 #pragma GCC diagnostic pop
 #endif
 
