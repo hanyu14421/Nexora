@@ -1,0 +1,5 @@
+12:cpu,cpuacct:/docker/abc
+11:memory:/system.slice/demo.service
+0::/docker/abc
+29 23 0:26 / / rw,relatime - ext4 /dev/root rw
+30 23 0:28 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw
