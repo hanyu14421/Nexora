@@ -27,8 +27,9 @@ static int fake_server(const char *path, int data_fd, int ready_fd)
     size_t nfds = 0;
     int fds[NX_FDHOLDER_WIRE_FDS_MAX];
     int listen_fd;
-    int client;
+    int client = -1;
     int one = data_fd;
+    int rc = 1;
     size_t i;
 
     for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
@@ -42,24 +43,35 @@ static int fake_server(const char *path, int data_fd, int ready_fd)
     addr.sun_family = AF_UNIX;
     (void)snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
     if (bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(listen_fd, 1) != 0) {
-        return 1;
+        goto out;
     }
     if (write(ready_fd, "r", 1) != 1) {
-        return 1;
+        goto out;
     }
     client = accept(listen_fd, NULL, NULL);
     if (client < 0 ||
         nx_fdh_frame_recv(client, payload, sizeof(payload), &len, fds, &nfds) != 0 || len == 0) {
-        return 1;
+        goto out;
     }
     if (nx_fdh_frame_send(client, reply, sizeof(reply), &one, 1) != 0) {
-        return 1;
+        goto out;
     }
     /* Read the ACK (commit), then exit without sending the confirmation. */
     if (nx_fdh_frame_recv(client, payload, sizeof(payload), &len, fds, &nfds) != 0) {
-        return 1;
+        goto out;
     }
-    _exit(0);
+    rc = 0;
+out:
+    if (client >= 0) {
+        (void)close(client);
+    }
+    for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
+        if (fds[i] >= 0) {
+            (void)close(fds[i]);
+        }
+    }
+    (void)close(listen_fd);
+    _exit(rc);
 }
 
 int main(void)
