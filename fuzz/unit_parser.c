@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "nexora/config/unit.h"
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -19,6 +20,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (fd < 0) return 0;
     while (written < size) {
         ssize_t n = write(fd, data + written, size - written);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) {
             (void)close(fd);
             (void)unlink(path);
