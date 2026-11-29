@@ -147,6 +147,37 @@ static void nx_test_pid1_reaper(void)
     NX_CHECK(waitpid(orphan, &status, WNOHANG) == -1);
 }
 
+static void nx_test_pid1_signal_forwarding(void)
+{
+    nx_pid1_signal_forward forward;
+    pid_t child;
+    int status;
+    sigset_t empty;
+
+    if (getpid() != 1) {
+        return;
+    }
+    child = fork();
+    NX_CHECK(child >= 0);
+    if (child == 0) {
+        (void)sigemptyset(&empty);
+        (void)sigprocmask(SIG_SETMASK, &empty, NULL);
+        (void)sleep(30);
+        _exit(0);
+    }
+    memset(&forward, 0, sizeof(forward));
+    forward.target = NX_PID1_SIGNAL_TARGET_SERVICE;
+    forward.target_pid = (int)child;
+    forward.signal_number = SIGUSR1;
+    NX_CHECK_INT(nx_pid1_signal_forward_request(&forward), NX_OK);
+    NX_CHECK_INT(waitpid(child, &status, 0), child);
+    NX_CHECK(WIFSIGNALED(status));
+    NX_CHECK_INT(WTERMSIG(status), SIGUSR1);
+
+    forward.target_pid = 1;
+    NX_CHECK_INT(nx_pid1_signal_forward_request(&forward), NX_ERR_INVALID_ARGUMENT);
+}
+
 static void nx_test_reserved_pid1_apis(void)
 {
     nx_pid1_bootstrap_config config;
@@ -169,14 +200,21 @@ static void nx_test_reserved_pid1_apis(void)
     }
     NX_CHECK_INT(nx_pid1_transition(NX_PID1_STAGE_EARLY, NX_PID1_STAGE_RUNNING),
                  NX_ERR_CONFLICT);
-    NX_CHECK_INT(nx_pid1_signal_install(), NX_ERR_UNSUPPORTED);
-    NX_CHECK_INT(nx_pid1_signal_forward_request(&forward), NX_ERR_UNSUPPORTED);
-    if (getpid() != 1) {
+    NX_CHECK_INT(nx_pid1_signal_forward_request(&forward), NX_ERR_INVALID_ARGUMENT);
+    if (getpid() == 1) {
+        NX_CHECK_INT(nx_pid1_signal_install(), NX_OK);
+        NX_CHECK_INT(nx_pid1_signal_install(), NX_OK);
+        NX_CHECK_INT(nx_pid1_signal_take(), 0);
+        NX_CHECK_INT(nx_pid1_signal_forward_request(&forward), NX_ERR_INVALID_ARGUMENT);
+    } else {
+        NX_CHECK_INT(nx_pid1_signal_install(), NX_ERR_UNSUPPORTED);
         NX_CHECK_INT(nx_pid1_reaper_start(NULL, NULL), NX_ERR_UNSUPPORTED);
         NX_CHECK_INT(nx_pid1_reap_orphans(&reaped), NX_ERR_UNSUPPORTED);
         NX_CHECK(reaped == 12345);
+        /* Never invoke the machine action outside PID 1: it is refused by
+         * design, and with PID 1 present it would really power off the test. */
+        NX_CHECK_INT(nx_pid1_shutdown_request(mode, 1000), NX_ERR_UNSUPPORTED);
     }
-    NX_CHECK_INT(nx_pid1_shutdown_request(mode, 1000), NX_ERR_UNSUPPORTED);
 }
 
 static void nx_test_expected_environment(void)
@@ -206,6 +244,7 @@ int main(void)
     NX_RUN(nx_test_auxiliary_information);
     NX_RUN(nx_test_pid1_identity);
     NX_RUN(nx_test_pid1_reaper);
+    NX_RUN(nx_test_pid1_signal_forwarding);
     NX_RUN(nx_test_reserved_pid1_apis);
     NX_RUN(nx_test_expected_environment);
     NX_TEST_END();

@@ -7,6 +7,8 @@
 #include "nexora/pid1/bootstrap.h"
 #include "nexora/pid1/console.h"
 #include "nexora/pid1/reaper.h"
+#include "nexora/pid1/shutdown.h"
+#include "nexora/pid1/signal.h"
 
 #include <errno.h>
 #include <stdbool.h>
@@ -18,10 +20,11 @@
 #include <unistd.h>
 
 static volatile sig_atomic_t g_stop = 0;
+static volatile sig_atomic_t g_stop_signal = 0;
 
 static void on_signal(int sig)
 {
-    (void)sig;
+    g_stop_signal = sig;
     g_stop = 1;
 }
 
@@ -31,10 +34,11 @@ static void usage(const char *argv0)
                   "usage: %s <unit-dir> [control-socket]\n"
                   "       %s --unit-dir=DIR [--control=PATH] [--state-dir=DIR] [--log=FILE]\n"
                   "          [--log-level=debug|info|notice|warn|error] [--log-unit=UNIT]\n"
-                  "          [--log-module=MODULE]\n"
+                  "          [--log-module=MODULE] [--shutdown=poweroff|reboot|halt]\n"
                   "Runs Service, Socket and Timer units in one loop. The control socket "
                   "is an Unix stream (NXIPC/1). Logs default to <state>/runtime.log; "
-                  "--log=- writes to stdout and --log=none disables them.\n",
+                  "--log=- writes to stdout and --log=none disables them. In PID 1 mode "
+                  "--shutdown selects the final action after an orderly stop.\n",
                   argv0, argv0);
 }
 
@@ -82,6 +86,8 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
     nx_log_level log_level = NX_LOG_INFO;
     nx_pid1_stage pid1_stage = NX_PID1_STAGE_NONE;
     nx_pid1_console boot_console = {-1, false};
+    nx_pid1_shutdown_mode shutdown_mode = NX_PID1_SHUTDOWN_POWEROFF;
+    bool shutdown_explicit = false;
     bool boot_console_open = false;
     bool pid1_mode = getpid() == 1;
     char default_control[640];
@@ -118,6 +124,18 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
             option(argv[i], "--log-module=", &log_module)) {
             continue;
         }
+        {
+            const char *shutdown_text = NULL;
+
+            if (option(argv[i], "--shutdown=", &shutdown_text)) {
+                if (nx_pid1_shutdown_mode_parse(shutdown_text, &shutdown_mode) != NX_OK) {
+                    usage(argv[0]);
+                    return 2;
+                }
+                shutdown_explicit = true;
+                continue;
+            }
+        }
         if (option(argv[i], "--unit-dir=", &unit_dir) ||
             option(argv[i], "--control=", &control) ||
             option(argv[i], "--state-dir=", &state_dir) ||
@@ -146,6 +164,13 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
         (void)fprintf(stderr, "%s: PID 1 entry point requires pid 1 (current pid=%ld)\n",
                       argv[0], (long)getpid());
         return 2;
+    }
+    if (pid1_mode) {
+        err = nx_pid1_signal_install();
+        if (err != NX_OK) {
+            (void)fprintf(stderr, "pid1 signal setup failed: %s\n", nx_error_name(err));
+            return 1;
+        }
     }
     if (pid1_mode) {
         nx_pid1_bootstrap_config boot_config;
@@ -234,10 +259,12 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
         }
         return 1;
     }
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = on_signal;
-    (void)sigaction(SIGINT, &sa, NULL);
-    (void)sigaction(SIGTERM, &sa, NULL);
+    if (!pid1_mode) {
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = on_signal;
+        (void)sigaction(SIGINT, &sa, NULL);
+        (void)sigaction(SIGTERM, &sa, NULL);
+    }
     nx_runtime_set_log_filter(&runtime, log_level, log_unit, log_module);
     (void)printf("runtime ready: services=%zu control=%s\n",
                  nx_runtime_service_count(&runtime), control);
@@ -250,6 +277,14 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
                               nx_runtime_service_count(&runtime), control);
     }
     while (!g_stop) {
+        if (pid1_mode) {
+            int sig = nx_pid1_signal_take();
+
+            if (sig != 0) {
+                g_stop_signal = sig;
+                break;
+            }
+        }
         err = nx_runtime_step(&runtime, 100);
         if (err != NX_OK) {
             (void)fprintf(stderr, "runtime step failed: %s\n", nx_runtime_error(&runtime));
@@ -279,6 +314,18 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
     }
     (void)nx_runtime_stop(&runtime);
     nx_runtime_close(&runtime);
+    if (pid1_mode && g_stop_signal != 0) {
+        if (g_stop_signal == SIGINT && !shutdown_explicit) {
+            shutdown_mode = NX_PID1_SHUTDOWN_REBOOT;
+        }
+        nx_pid1_console_write(&boot_console, "[shutdown] services stopped; action=%s\n",
+                              nx_pid1_shutdown_mode_name(shutdown_mode));
+        err = nx_pid1_shutdown_request(shutdown_mode, 2000);
+        if (err != NX_OK) {
+            nx_pid1_console_write(&boot_console, "[shutdown] final action failed: %s\n",
+                                  nx_error_name(err));
+        }
+    }
     if (boot_console_open) {
         nx_pid1_console_close(&boot_console);
     }

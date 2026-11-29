@@ -1,6 +1,6 @@
-# PID 1 早期启动边界
+# PID 1 生命周期边界
 
-Nexora 目前仍**不是完整的 PID 1**，但已经具备可运行的早期启动路径：身份识别、早期挂载、控制台启动日志和阶段状态机。本文件说明已实现的范围、预留的边界，以及为什么未实现的接口必须失败而不是“空成功”。
+Nexora 目前仍**不是完整的 PID 1**，但已经具备可运行的生命周期路径：身份识别、早期挂载、控制台启动日志、阶段状态机、孤儿回收、信号所有权与最终关机动作。本文件说明已实现的范围和仍然预留的边界。
 
 ## 已实现
 
@@ -107,23 +107,39 @@ PID 1 模式启动时按阶段打印：
 
 `nx_manager_owns_pid()` 只按精确 pid 判断 manager 是否仍持有 child 记录；它不把进程组里的孙进程当成已管理，因为 manager 只 wait 自己的直接子进程。
 
-## 预留但未实现
+### 信号所有权与转发
 
-| 头文件 | 入口 | 行为 |
-| --- | --- | --- |
-| `nexora/pid1/signal.h` | `nx_pid1_signal_install` / `nx_pid1_signal_forward_request` | 返回 `NX_ERR_UNSUPPORTED`，不安装 handler |
-| `nexora/pid1/shutdown.h` | `nx_pid1_shutdown_request` | 返回 `NX_ERR_UNSUPPORTED`，不做任何关机/重启 |
+`nx_pid1_signal_install()` / `nx_pid1_signal_take()` / `nx_pid1_signal_forward_request()`（`src/pid1/signal.c`）：
 
-仍未实现：
+- 仅 PID 1 可安装；普通进程返回 `NX_ERR_UNSUPPORTED`，重复安装幂等。
+- 为 SIGTERM、SIGINT、SIGPWR 安装只记录信号的 handler；`sigfillset` 后放行 SIGCHLD 与这三个终止信号，其余信号阻塞，避免 PID 1 被默认动作意外杀死。
+- 不安装 SIGCHLD handler，保持 child waitable，Service Manager 仍按精确 pid 回收。
+- 主循环用 `nx_pid1_signal_take()` 读取并清除待处理信号，再进入 `SHUTDOWN`。
+- 转发支持精确 `SERVICE` pid；`ALL` 使用 `kill(-1)`，仅 PID 1 可用，且不作为默认停机路径。
 
-- 信号安装、信号转发与孤儿进程**收养**（回收已实现，收养仍未实现）；
-- 关机 / 重启协调器、`reboot(2)` 调用与跨服务停机顺序；
-- cgroup 委派、`/dev` 设备节点管理与 console 所有权移交；
-- 完整 PID 1 生命周期与 host init 场景的生产级验证。
+### 最终关机动作
+
+`nx_pid1_shutdown_request()`（`src/pid1/shutdown.c`）：
+
+- 仅 PID 1 可调用；普通进程返回 `NX_ERR_UNSUPPORTED`。
+- 支持 `poweroff` / `reboot` / `halt`，分别映射 `RB_POWER_OFF` / `RB_AUTOBOOT` / `RB_HALT_SYSTEM`。
+- 调用前 runtime 已停止服务并关闭控制面；该函数只做带超时的 `sync()` 和最终 `reboot()`。
+- 容器 PID namespace init 缺少权限时返回 `NX_OK`，让 runtime 退出、容器结束；host init 失败时打印原因并 `pause()`，绝不从 PID 1 返回。
+- `nx-init` / `nx-runtime` 增加 `--shutdown=poweroff|reboot|halt`；默认 `poweroff`，PID 1 下 SIGINT 在未显式配置时映射为 `reboot`。
+
+更完整的 systemd / OpenRC 行为对照与取舍见 [PID 1 信号与关机设计](pid1-shutdown.md)。
+
+## 仍未实现
+
+- 孤儿进程**收养**（回收已实现，收养仍未实现）；
+- systemd 式 re-exec、SIGRTMIN 特殊目标映射与 watchdog；
+- cgroup 委派、关机时按 cgroup 收敛剩余进程；
+- `/dev` 设备节点管理与 console 所有权移交；
+- host init 真实 `reboot()` 路径的生产级验证；普通 CI 不触发真实关机。
 
 ## 为什么未实现接口返回失败
 
-“看起来成功”的空实现会让调用方误以为信号转发、僵尸回收或关机协调已经生效，从而在真实 PID 1 场景中静默丢信号、留下僵尸进程或卡住关机。返回 `NX_ERR_UNSUPPORTED` 使调用方必须显式选择降级路径，符合 `docs/environment-detection.md` 中“未实现即未支持”的原则。
+“看起来成功”的空实现会让调用方误以为信号转发、僵尸回收或关机协调已经生效，从而在真实 PID 1 场景中静默丢信号、留下僵尸进程或卡住关机。对于仍未实现的能力，入口继续返回 `NX_ERR_UNSUPPORTED`；已实现的能力则在非 PID 1 场景明确拒绝，符合 `docs/environment-detection.md` 中“未实现即未支持”的原则。
 
 ## 边界与依赖方向
 
@@ -139,4 +155,6 @@ PID 1 模式启动时按阶段打印：
 - `tests/integration/test_real_environment.c` 在真实 PID 1 下 fork 两个子进程：先验证 filter 为 true 的 child 不会被 reaper 偷走，再验证无主 child 被回收且计数为 1；普通进程则验证 reaper 入口返回 `NX_ERR_UNSUPPORTED`。
 - `tests/unit/test_nx_init.c` 校验 `nx-init -h` 可用，并验证普通进程启动 `nx-init` 以退出码 2 拒绝、输出明确原因。
 - `tests/integration/test_real_environment.c` 校验真实环境下的 PID 1 身份：PID 1 下 bootstrap 进入 `EARLY`（测试显式跳过挂载，避免改变容器挂载表），普通进程下返回 `NX_ERR_UNSUPPORTED` 且阶段不变。
+- `tests/integration/test_real_environment.c` 在真实 namespace PID 1 下安装信号所有权，并验证向精确 child 转发 SIGUSR1 后被信号终止；向 PID 1 自身转发被拒绝。
+- `tests/unit/test_pid1_control.c` 覆盖 shutdown 模式解析、非 PID 1 拒绝、信号转发参数校验与精确 pid 转发。
 - 真实挂载与 `/dev/console` 行为需要在 PID 1 / 特权容器中验证；普通 CI 只验证计划、错误路径和状态机，不伪造挂载成功。

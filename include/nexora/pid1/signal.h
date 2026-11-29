@@ -1,8 +1,9 @@
-/* RESERVED INTERFACE - NOT IMPLEMENTED.
+/* PID 1 signal ownership and forwarding.
  *
- * Future PID 1 signal ownership and forwarding. Nothing here installs a
- * handler or forwards a signal today; every entry point returns
- * NX_ERR_UNSUPPORTED. */
+ * PID 1 must not die from a stray default-action signal. Install blocks every
+ * signal except SIGCHLD/SIGTERM/SIGINT/SIGPWR, records the terminating
+ * signals for the single-threaded runtime loop, and leaves SIGCHLD waitable so
+ * the Service Manager keeps its exact-child ownership. */
 #ifndef NEXORA_PID1_SIGNAL_H
 #define NEXORA_PID1_SIGNAL_H
 
@@ -24,10 +25,15 @@ typedef struct {
     int target_pid; /* used only for NX_PID1_SIGNAL_TARGET_SERVICE */
 } nx_pid1_signal_forward;
 
-/* Reserved. Returns NX_ERR_UNSUPPORTED. */
+/* Requires PID 1; ordinary processes get NX_ERR_UNSUPPORTED. Idempotent. */
 nx_error nx_pid1_signal_install(void);
 
-/* Reserved. Returns NX_ERR_UNSUPPORTED. */
+/* Return the last recorded termination signal (0 when none), then clear it.
+ * Safe to call from the main loop, never from a signal handler. */
+int nx_pid1_signal_take(void);
+
+/* Forward a signal now. SERVICE requires a positive pid other than PID 1;
+ * ALL uses kill(-1) and is therefore restricted to PID 1. */
 nx_error nx_pid1_signal_forward_request(const nx_pid1_signal_forward *request);
 
 #ifdef __cplusplus

@@ -56,6 +56,7 @@ set(NX_ENV_TESTS
     test_namespace
     test_pid1_identity
     test_pid1_bootstrap
+    test_pid1_control
     test_capabilities
     test_detect)
 

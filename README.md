@@ -26,14 +26,14 @@
 | Socket Activation | TCP/UDP、Unix socket、多个 socket 关联服务、连接 handler 和 fd handoff 子集 |
 | 日志 | JSON Lines 结构化日志、大小轮转与保留、`nx logs` 过滤查询与 follow，默认读取 runtime 的 `<state>/runtime.log`；详情见 [日志子系统](docs/logging.md) |
 | Timer | 相对时间、OnCalendar、随机延迟、持久化触发与时钟变化处理子集 |
-| PID 1 | 身份识别、`/proc` `/sys` `/dev` `/run` 早期挂载、`/dev/console` 启动日志、阶段状态机与孤儿回收；信号转发、孤儿收养、关机协调仍预留 |
+| PID 1 | 身份识别、`/proc` `/sys` `/dev` `/run` 早期挂载、`/dev/console` 启动日志、阶段状态机、孤儿回收、信号所有权与最终关机动作；孤儿收养、cgroup 收敛仍预留 |
 
 ### 尚未完成的工作
 
 - 日志子系统已支持 Manager 事件与受管服务/实例 stdout/stderr 的结构化记录和查询；`Accept=yes` handler 仍可保留独立原始日志镜像。
 - `nx` 已是统一入口，`help`、`verify`、`ctl`、`logs` 与 `env`/`core`/`service`/`socket`/`timer`/`log`/`fdholder` 全部内建；只保留 `nx-runtime` 作为独立守护进程。每个子命令可用 `-h/--help` 查看自己的参数。
 - cgroup 资源限制与统计尚未实现。
-- PID 1 已支持早期挂载、启动阶段推进与孤儿回收；信号转发、孤儿收养、shutdown 协调仍属于预留范围。
+- PID 1 已支持早期挂载、启动阶段推进、孤儿回收、信号所有权与最终关机动作；孤儿收养、cgroup 收敛仍属于预留范围。
 - Unit 指令、Socket 和 Timer 的支持范围并不等同于完整 systemd 兼容性。
 - cgroup containment 使用 per-service cooperative 方式；不宣称在所有环境中都能提供无条件的进程成员边界。
 - Timer 目前仅支持文档明确列出的时区与唤醒语义；例如 `WakeSystem=yes` 会明确返回 unsupported。
@@ -78,7 +78,7 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 
 | Nexora | 对应 | 作用 |
 |---|---|---|
-| `nx-init` | PID 1 入口 | 先执行 PID 1 早期挂载与控制台启动日志，再运行 Service、Socket、Timer、日志与 NXIPC；非 PID 1 启动时退出码 2 |
+| `nx-init` | PID 1 入口 | 先执行 PID 1 早期挂载、控制台启动日志与信号所有权，再运行 Service、Socket、Timer、日志与 NXIPC；有序停机后按 `--shutdown` 执行最终动作；非 PID 1 启动时退出码 2 |
 | `nx-runtime` | 普通守护进程 | 事件循环守护进程：Service、Socket、Timer、日志、NXIPC；保留 PID 1 自动检测兼容路径 |
 | `nx` | `dinitctl` | 统一控制与查询入口：`ctl`、`verify`、`log`/`logs`、`env`、`core`、`service`、`socket`、`timer`、`fdholder`、`runtime` |
 | `nx-check` | `dinit-check` | 只读 Unit 检查，等价于 `nx verify` |
@@ -172,12 +172,14 @@ bash tools/check-core-boundary.sh
 
 ./build/nx-runtime --unit-dir=units --state-dir=units/.nexora-state
 # PID 1 场景使用专用入口（要求进程 PID=1）
-./build/nx-init --unit-dir=units --state-dir=units/.nexora-state
+./build/nx-init --unit-dir=units --state-dir=units/.nexora-state --shutdown=poweroff
 ./build/nx ctl --control=units/.nexora-state/control.sock list
 ./build/nx ctl --control=units/.nexora-state/control.sock start web
 ./build/nx-monitor --state-dir=units/.nexora-state --once since=0
 ./build/nx logs --unit-dir=units -n 20
 ```
+
+`--shutdown=poweroff|reboot|halt` 只在 PID 1 模式生效，默认 `poweroff`。容器内缺少重启权限时，Nexora 会同步后退出让容器结束；宿主机 PID 1 失败则停住，绝不以返回的方式让内核 panic。
 
 模块前端直接由 `nx` 提供，默认构建即可使用，不需要 `make dev`：
 
@@ -339,7 +341,8 @@ tools/                开发和质量检查脚本
 
 - [环境检测策略](docs/environment-detection.md)
 - [核心环境 API](docs/core-environment-api.md)
-- [PID 1 早期启动边界](docs/pid1-reserved.md)
+- [PID 1 生命周期边界](docs/pid1-reserved.md)
+- [PID 1 信号与关机设计](docs/pid1-shutdown.md)
 - [Service Manager 设计与支持范围](docs/service-manager.md)
 - [日志子系统](docs/logging.md)
 - [配置检查](docs/verify.md)
