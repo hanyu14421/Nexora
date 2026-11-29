@@ -34,6 +34,7 @@ static int unix_connect(const char *path)
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
 
     if (fd < 0) {
+        (void)close(fd);
         return -1;
     }
     memset(&addr, 0, sizeof(addr));
