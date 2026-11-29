@@ -481,6 +481,14 @@ if(NEXORA_BUILD_FUZZERS)
   target_link_libraries(nx-fuzz-lifecycle PRIVATE nexora_service)
   nx_apply_warnings(nx-fuzz-lifecycle)
   target_link_options(nx-fuzz-lifecycle PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-timer-transitions fuzz/timer_transitions.c)
+  target_include_directories(nx-fuzz-timer-transitions PRIVATE
+                             ${CMAKE_CURRENT_SOURCE_DIR}/src/timer)
+  target_link_libraries(nx-fuzz-timer-transitions PRIVATE nexora_timer)
+  nx_apply_warnings(nx-fuzz-timer-transitions)
+  target_link_options(nx-fuzz-timer-transitions PRIVATE
+                      -fsanitize=fuzzer,address,undefined)
 endif()
 
 if(NEXORA_BUILD_TESTS)
