@@ -123,6 +123,8 @@ static nx_error add_endpoint(nx_socket_unit *unit, nx_socket_source source, nx_s
 {
     size_t i;
     size_t same_kind = 0;
+    const char *provider_text = provider == NULL ? "" : provider;
+    const char *provider_id_text = provider_id == NULL ? "" : provider_id;
 
     if (unit->endpoint_count >= NX_SOCKET_ENDPOINT_MAX) {
         diag_set(diag, line, "too many socket endpoints (limit 8 per unit)");
@@ -134,8 +136,8 @@ static nx_error add_endpoint(nx_socket_unit *unit, nx_socket_source source, nx_s
             same_kind++;
         }
         if (e->source == source && e->kind == kind && e->kind != NX_SOCKET_KIND_ANY &&
-            strcmp(e->address, address) == 0 && strcmp(e->provider, provider) == 0 &&
-            strcmp(e->provider_id, provider_id) == 0) {
+            strcmp(e->address, address) == 0 && strcmp(e->provider, provider_text) == 0 &&
+            strcmp(e->provider_id, provider_id_text) == 0) {
             diag_set(diag, line, "duplicate socket endpoint");
             return NX_ERR_PARSE;
         }

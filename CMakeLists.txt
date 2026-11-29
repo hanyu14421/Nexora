@@ -63,6 +63,10 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebI
   list(APPEND NEXORA_FORTIFY_CHECK_FLAGS -O2)
 elseif(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
   list(APPEND NEXORA_FORTIFY_CHECK_FLAGS -Os)
+else()
+  # Debug/default builds add -Og in nx_apply_warnings(); some musl toolchains
+  # only predefine _FORTIFY_SOURCE under an optimizing mode, so inspect with it.
+  list(APPEND NEXORA_FORTIFY_CHECK_FLAGS -Og)
 endif()
 execute_process(
   COMMAND ${CMAKE_C_COMPILER} ${NEXORA_FORTIFY_CHECK_FLAGS} -E -dM -

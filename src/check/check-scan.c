@@ -381,9 +381,10 @@ static void check_service_reference(nx_check_catalog *catalog, size_t index)
 {
     nx_check_report *report = catalog->report;
     const nx_check_entry *entry = &catalog->entries[index];
-    const char *service = NULL;
+    char service[NX_UNIT_NAME_MAX];
     nx_unit_diag diag;
 
+    service[0] = '\0';
     memset(&diag, 0, sizeof(diag));
     if (entry->kind == NX_ENTRY_SOCKET) {
         nx_socket_unit unit = {0};
@@ -391,16 +392,16 @@ static void check_service_reference(nx_check_catalog *catalog, size_t index)
         if (nx_socket_unit_parse_file(entry->file, &unit, &diag) != NX_OK) {
             return;
         }
-        service = unit.service;
+        (void)snprintf(service, sizeof(service), "%s", unit.service);
     } else {
         nx_timer_unit unit = {0};
         unit.service[0] = '\0';
         if (nx_timer_unit_parse_file(entry->file, &unit, &diag) != NX_OK) {
             return;
         }
-        service = unit.service;
+        (void)snprintf(service, sizeof(service), "%s", unit.service);
     }
-    if (service == NULL || service[0] == '\0') {
+    if (service[0] == '\0') {
         return; /* reported as a missing target by the per-unit layer */
     }
     {
