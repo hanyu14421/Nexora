@@ -27,6 +27,24 @@ option(NEXORA_INSTALL_SHUTDOWN_ALIASES
 set(NEXORA_SANITIZE "" CACHE STRING
     "Sanitizer list for the whole build, e.g. address,undefined; empty disables")
 
+option(NEXORA_BUILD_FUZZERS "Build opt-in libFuzzer targets (Clang only)" OFF)
+if(NEXORA_BUILD_FUZZERS)
+  if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "NEXORA_BUILD_FUZZERS requires Clang with libFuzzer support")
+  endif()
+  if(NEXORA_LTO)
+    message(FATAL_ERROR "Configure fuzz builds with -DNEXORA_LTO=OFF")
+  endif()
+  if(NEXORA_SANITIZE)
+    message(FATAL_ERROR "Do not combine NEXORA_BUILD_FUZZERS with NEXORA_SANITIZE; NSF enables ASan+UBSan itself")
+  endif()
+  # Instrument the production libraries as well as the harness translation
+  # units. Fuzzer-no-link avoids adding a second libFuzzer main to normal
+  # executables in this dedicated build tree.
+  add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 set(NEXORA_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
                     -Wmissing-prototypes -Wvla -Wpointer-arith -Wformat=2)
 if(NEXORA_WERROR)
@@ -445,6 +463,24 @@ if(NEXORA_BUILD_DEV_TOOLS)
   target_compile_definitions(nx-timer PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-timer PRIVATE nexora_timer)
   nx_apply_warnings(nx-timer)
+endif()
+
+if(NEXORA_BUILD_FUZZERS)
+  add_executable(nx-fuzz-unit fuzz/unit_parser.c)
+  target_link_libraries(nx-fuzz-unit PRIVATE nexora_service)
+  target_compile_definitions(nx-fuzz-unit PRIVATE _POSIX_C_SOURCE=200809L)
+  nx_apply_warnings(nx-fuzz-unit)
+  target_link_options(nx-fuzz-unit PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-mountinfo fuzz/mountinfo_parser.c)
+  target_link_libraries(nx-fuzz-mountinfo PRIVATE nexora_environment)
+  nx_apply_warnings(nx-fuzz-mountinfo)
+  target_link_options(nx-fuzz-mountinfo PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-lifecycle fuzz/lifecycle_sequence.c)
+  target_link_libraries(nx-fuzz-lifecycle PRIVATE nexora_service)
+  nx_apply_warnings(nx-fuzz-lifecycle)
+  target_link_options(nx-fuzz-lifecycle PRIVATE -fsanitize=fuzzer,address,undefined)
 endif()
 
 if(NEXORA_BUILD_TESTS)
