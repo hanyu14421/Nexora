@@ -126,6 +126,9 @@ static int echo_roundtrip(int fd, const char *message)
     size_t n = strlen(message);
     ssize_t r;
 
+    if (fd < 0) {
+        return 0;
+    }
     if (write(fd, message, n) != (ssize_t)n) {
         return 0;
     }
@@ -393,7 +396,7 @@ static void nx_test_unix_datagram_activation(void)
         return;
     }
     client = unix_dgram_client(sockpath);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK(write(client, "dgram", 5) == 5);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);

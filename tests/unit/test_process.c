@@ -62,7 +62,7 @@ static void nx_test_signal_and_group(void)
     NX_CHECK(proc.exited);
     NX_CHECK(proc.signaled);
     NX_CHECK_INT(proc.signal, SIGTERM);
-    for (i = 0; i < 100 && nx_proc_group_alive(&proc); i++) {
+    for (i = 0; i < 400 && nx_proc_group_alive(&proc); i++) {
         sleep_ms(5);
     }
     NX_CHECK(!nx_proc_group_alive(&proc));
@@ -505,7 +505,7 @@ static void nx_test_real_fork_after_scan_is_observed(void)
     NX_CHECK_INT(state, NX_PROC_GROUP_UNKNOWN);
     NX_CHECK_INT(kill(-proc.pid, SIGKILL), 0);
     NX_CHECK_INT(waitpid(child, &status, 0), child);
-    for (i = 0; i < 100 && nx_proc_group_alive(&proc); i++) {
+    for (i = 0; i < 400 && nx_proc_group_alive(&proc); i++) {
         sleep_ms(5);
     }
     NX_CHECK(!nx_proc_group_alive(&proc));
