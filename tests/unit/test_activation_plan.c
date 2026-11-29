@@ -77,7 +77,7 @@ static void nx_test_empty_and_close(void)
     NX_CHECK_INT(plan.listen_count, 0);
     NX_CHECK(!plan.export_env);
 
-    NX_CHECK_INT(pipe(fds), 0);
+    NX_REQUIRE_INT(pipe(fds), 0);
     fill_packet(&pkt, NX_ACTIVATION_SERVICE, NX_FD_LAYOUT_SYSTEMD, 2);
     pkt.fds[0] = fds[0];
     pkt.fds[1] = fds[1];

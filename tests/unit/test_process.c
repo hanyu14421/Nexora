@@ -486,7 +486,7 @@ static void nx_test_real_fork_after_scan_is_observed(void)
     pid_t child;
 
     nx_proc_set_cgroup_root("");
-    NX_CHECK_INT(pipe(late_pipe), 0);
+    NX_REQUIRE_INT(pipe(late_pipe), 0);
     late_child = 0;
     late_observer_armed = true;
     NX_CHECK_INT(nx_proc_spawn("exit 0", &proc, 1000), NX_OK);

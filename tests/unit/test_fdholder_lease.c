@@ -30,7 +30,7 @@ static void nx_test_consume_ack_commits_on_confirmation(void)
     memset(&holder, 0, sizeof(holder));
     memset(&auth, 0, sizeof(auth));
     auth.permissive = true;
-    NX_CHECK(pipe(data) == 0);
+    NX_REQUIRE(pipe(data) == 0);
     entry_fd = data[0];
     NX_CHECK_INT(nx_fdh_put_entry(&holder, "x", entry_fd, 0, false), 0);
     NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
@@ -87,7 +87,7 @@ static void nx_test_consume_lease_expiry_rolls_back(void)
     nx_fdholder_init(&holder);
     memset(&auth, 0, sizeof(auth));
     auth.permissive = true;
-    NX_CHECK(pipe(data) == 0);
+    NX_REQUIRE(pipe(data) == 0);
     NX_CHECK_INT(nx_fdh_put_entry(&holder, "y", data[0], 0, false), 0);
     NX_CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
     payload[0] = 2;

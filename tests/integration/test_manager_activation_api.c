@@ -32,7 +32,7 @@ static void nx_test_null_manager_closes_packet(void)
     nx_activation_packet packet;
     int pipefd[2];
 
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     memset(&packet, 0, sizeof(packet));
     packet.kind = NX_ACTIVATION_SERVICE;
     packet.fds[0] = pipefd[0];
@@ -44,7 +44,7 @@ static void nx_test_null_manager_closes_packet(void)
     NX_CHECK_INT(packet.fds[0], -1);
     (void)close(pipefd[1]);
 
-    NX_CHECK_INT(pipe(pipefd), 0);
+    NX_REQUIRE_INT(pipe(pipefd), 0);
     memset(&packet, 0, sizeof(packet));
     packet.kind = NX_ACTIVATION_CONNECTION;
     packet.fds[0] = pipefd[0];
