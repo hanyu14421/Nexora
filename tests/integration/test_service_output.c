@@ -285,7 +285,7 @@ static void nx_test_instance_exit_drains_queued_tail(void)
                           "[Service]\nType=simple\n"
                           "ExecStart=awk 'BEGIN{line=\"\"; for(i=0;i<380;i++) "
                           "line=line \"o\"; for(i=0;i<600;i++) print line \" out-\" i; "
-                          "for(i=0;i<600;i++) print line \" err-\" i > \"/dev/stderr\"}'\n"
+                          "for(i=0;i<600;i++) print line \" err-\" i > \"/dev/stderr\"; exit}'\n"
                           "TimeoutStopSec=2\n"));
     nx_manager_init(&mgr);
     nx_log_init(&log);

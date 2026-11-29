@@ -431,8 +431,11 @@ static nx_proc_group_scan scan_group_once(pid_t pgid, pid_t exclude)
             }
             continue;
         }
+        errno = 0;
         if (fgets(buf, sizeof(buf), f) == NULL) {
-            unknown = true;
+            if (errno != ENOENT && errno != ESRCH) {
+                unknown = true;
+            }
             (void)fclose(f);
             continue;
         }

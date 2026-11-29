@@ -54,6 +54,16 @@ if(NEXORA_SANITIZE AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   add_link_options(-fsanitize=${NEXORA_SANITIZE})
 endif()
 
+# GCC only recognizes -Wanalyzer-fd-leak from release 13 onward. Probe the
+# warning itself so 12/13/14+ and Clang all get a valid pragma guard.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  include(CheckCCompilerFlag)
+  check_c_compiler_flag("-Werror -Wanalyzer-fd-leak" NEXORA_CC_HAS_ANALYZER_FD_LEAK)
+  if(NEXORA_CC_HAS_ANALYZER_FD_LEAK)
+    add_compile_definitions(NEXORA_CC_HAS_ANALYZER_FD_LEAK=1)
+  endif()
+endif()
+
 # Some toolchains define _FORTIFY_SOURCE in their built-in preamble under an
 # optimization level. Inspect the compiler's own predefined macros with the
 # same optimization settings before adding a fallback level; otherwise a
@@ -69,7 +79,7 @@ else()
   list(APPEND NEXORA_FORTIFY_CHECK_FLAGS -Og)
 endif()
 execute_process(
-  COMMAND ${CMAKE_C_COMPILER} ${NEXORA_FORTIFY_CHECK_FLAGS} -E -dM -
+  COMMAND ${CMAKE_C_COMPILER} ${NEXORA_FORTIFY_CHECK_FLAGS} -x c -E -dM -
   INPUT_FILE /dev/null
   OUTPUT_VARIABLE NEXORA_PREDEFINED_MACROS
   ERROR_QUIET

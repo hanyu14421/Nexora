@@ -123,6 +123,7 @@ static nx_error add_endpoint(nx_socket_unit *unit, nx_socket_source source, nx_s
 {
     size_t i;
     size_t same_kind = 0;
+    const char *address_text = address == NULL ? "" : address;
     const char *provider_text = provider == NULL ? "" : provider;
     const char *provider_id_text = provider_id == NULL ? "" : provider_id;
 
@@ -136,7 +137,7 @@ static nx_error add_endpoint(nx_socket_unit *unit, nx_socket_source source, nx_s
             same_kind++;
         }
         if (e->source == source && e->kind == kind && e->kind != NX_SOCKET_KIND_ANY &&
-            strcmp(e->address, address) == 0 && strcmp(e->provider, provider_text) == 0 &&
+            strcmp(e->address, address_text) == 0 && strcmp(e->provider, provider_text) == 0 &&
             strcmp(e->provider_id, provider_id_text) == 0) {
             diag_set(diag, line, "duplicate socket endpoint");
             return NX_ERR_PARSE;
@@ -149,11 +150,11 @@ static nx_error add_endpoint(nx_socket_unit *unit, nx_socket_source source, nx_s
     unit->endpoints[unit->endpoint_count].source = source;
     unit->endpoints[unit->endpoint_count].kind = kind;
     (void)snprintf(unit->endpoints[unit->endpoint_count].address, NX_SOCKET_ADDR_MAX, "%s",
-                   address == NULL ? "" : address);
+                   address_text);
     (void)snprintf(unit->endpoints[unit->endpoint_count].provider, NX_SOCKET_ADDR_MAX, "%s",
-                   provider == NULL ? "" : provider);
+                   provider_text);
     (void)snprintf(unit->endpoints[unit->endpoint_count].provider_id, NX_SOCKET_NAME_MAX, "%s",
-                   provider_id == NULL ? "" : provider_id);
+                   provider_id_text);
     unit->endpoint_count++;
     return NX_OK;
 }

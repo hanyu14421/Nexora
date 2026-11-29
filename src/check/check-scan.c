@@ -384,22 +384,23 @@ static void check_service_reference(nx_check_catalog *catalog, size_t index)
     char service[NX_UNIT_NAME_MAX];
     nx_unit_diag diag;
 
+    nx_socket_unit socket_unit = {0};
+    nx_timer_unit timer_unit = {0};
+
     service[0] = '\0';
     memset(&diag, 0, sizeof(diag));
+    socket_unit.service[0] = '\0';
+    timer_unit.service[0] = '\0';
     if (entry->kind == NX_ENTRY_SOCKET) {
-        nx_socket_unit unit = {0};
-        unit.service[0] = '\0';
-        if (nx_socket_unit_parse_file(entry->file, &unit, &diag) != NX_OK) {
+        if (nx_socket_unit_parse_file(entry->file, &socket_unit, &diag) != NX_OK) {
             return;
         }
-        (void)snprintf(service, sizeof(service), "%s", unit.service);
+        (void)snprintf(service, sizeof(service), "%s", socket_unit.service);
     } else {
-        nx_timer_unit unit = {0};
-        unit.service[0] = '\0';
-        if (nx_timer_unit_parse_file(entry->file, &unit, &diag) != NX_OK) {
+        if (nx_timer_unit_parse_file(entry->file, &timer_unit, &diag) != NX_OK) {
             return;
         }
-        (void)snprintf(service, sizeof(service), "%s", unit.service);
+        (void)snprintf(service, sizeof(service), "%s", timer_unit.service);
     }
     if (service[0] == '\0') {
         return; /* reported as a missing target by the per-unit layer */
