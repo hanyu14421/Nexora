@@ -939,6 +939,10 @@ ERR start req=8 unit=web result=io msg="unit 'web' is not running"
 终态（start/restart 为 `running`，stop 为 `stopped`），因此慢启动不会冻结 runtime 的
 socket/timer/IPC 循环。
 
+在 Runtime poll 内启动一个与运行中 Unit 存在 `Conflicts=` 关系的目标时，同样不会同步等待：
+冲突停止先异步入队，目标标记为 `conflict_start_pending`，由后续正常 poll 在冲突释放后继续
+启动。外部同步 API 仍保留“等待到终态”的语义。
+
 `list` 返回 `OK list ...`、若干 `SVC`/`SOCKET`/`TIMER` 行和 `END`。`subscribe` 后服务端按
 `EVENT seq=... type=... unit=... old=... new=... phase=... result=... pid=... req=... msg="..."`
 推送；`since=` 可重放环内记录，环外记录以 `EVENT gap` 声明，不伪造完整历史。

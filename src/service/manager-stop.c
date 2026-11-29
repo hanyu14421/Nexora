@@ -73,6 +73,35 @@ nx_error nx_mgr_stop_conflicts(nx_manager *mgr, const nx_start_plan *plan)
     return NX_OK;
 }
 
+/* Runtime-context variant: queue the conflicting stops and report that one
+ * still owns the unit. It never waits for a job, so the socket/timer/IPC poll
+ * loop keeps making progress. */
+bool nx_mgr_stop_conflicts_async(nx_manager *mgr, const nx_start_plan *plan)
+{
+    size_t i;
+    size_t j;
+    bool pending = false;
+
+    for (i = 0; i < mgr->count; i++) {
+        nx_service *other = &mgr->services[i];
+        if (!conflict_still_owns(other) || plan_contains_index(plan, i)) {
+            continue;
+        }
+        for (j = 0; j < plan->count; j++) {
+            if (nx_mgr_unit_conflicts(&other->unit,
+                                      &mgr->services[plan->entries[j].index].unit)) {
+                pending = true;
+                if (!other->stop_queued &&
+                    nx_lifecycle_state(&other->life) != NX_SERVICE_STOPPING) {
+                    (void)nx_mgr_stop_with_release_async(mgr, other->unit.name, false);
+                }
+                break;
+            }
+        }
+    }
+    return pending;
+}
+
 nx_error nx_mgr_stop_conflicts_units(nx_manager *mgr, const nx_unit *units, size_t count,
                                      const nx_start_plan *plan)
 {
@@ -311,6 +340,7 @@ nx_error nx_mgr_stop_with_release_async(nx_manager *mgr, const char *name, bool 
         return NX_ERR_NOT_FOUND;
     }
     svc->explicit_active = false;
+    svc->conflict_start_pending = false;
     svc->release_pending = release;
     svc->release_retry_at_ms = 0;
     svc->start_queued = false;

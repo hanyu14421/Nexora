@@ -536,6 +536,7 @@ static unsigned poll_once(nx_manager *mgr)
         }
     }
     changed += nx_mgr_jobs_step(mgr);
+    changed += nx_mgr_pending_starts_step(mgr);
     mgr->in_poll = false;
     return changed;
 }

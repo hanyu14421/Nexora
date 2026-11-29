@@ -147,6 +147,10 @@ typedef struct {
     unsigned transient_leases;
     /* Unit activated outside the manager (prepared .socket/.timer node). */
     bool prepared;
+    /* A start request arrived while a Conflicts= unit was stopping and the
+     * request was accepted asynchronously. The normal poll loop starts this
+     * unit once the conflicting owner releases. */
+    bool conflict_start_pending;
 
     /* stdout/stderr captured into the structured sink while the manager has
      * one configured. fds stay readable after exit until both streams EOF. */
@@ -190,6 +194,11 @@ typedef struct {
     /* Handler stdout/stderr. The raw mirror preserves the historical
      * <log_dir>/<instance>.log while structured records go to the sink. */
     nx_service_output output;
+    /* The process group is gone but an escaped descendant may still hold the
+     * write ends. Keep the instance slot alive across poll iterations until
+     * both streams reach EOF or the bounded grace expires. */
+    bool output_closing;
+    uint64_t output_deadline_ms;
 } nx_instance;
 
 struct nx_manager {

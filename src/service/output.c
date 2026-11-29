@@ -261,8 +261,8 @@ unsigned nx_output_drain(nx_manager *mgr, nx_service_output *out,
  * budget. Loop until both streams hit EOF/EAGAIN or the safety ceiling; a
  * writer that keeps producing after the process-group was confirmed dead must
  * not pin the instance slot forever. */
-static void output_abandoned(nx_manager *mgr, nx_service_output *out,
-                              const char *module, const char *unit, const char *message)
+void nx_output_abandon(nx_manager *mgr, nx_service_output *out,
+                       const char *module, const char *unit, const char *message)
 {
     nx_log_record record;
 
@@ -306,7 +306,7 @@ unsigned nx_output_flush(nx_manager *mgr, nx_service_output *out,
          * tail. */
         now = nx_mgr_now_ms();
         if (now >= deadline) {
-            output_abandoned(mgr, out, module, unit,
+            nx_output_abandon(mgr, out, module, unit,
                              "output flush grace expired with writers still open");
             break;
         }
@@ -321,7 +321,7 @@ unsigned nx_output_flush(nx_manager *mgr, nx_service_output *out,
         (void)poll(pfd, (nfds_t)nfds, (int)(deadline - now));
     }
     if (total >= max_bytes && (out->fd[0] >= 0 || out->fd[1] >= 0)) {
-        output_abandoned(mgr, out, module, unit,
+        nx_output_abandon(mgr, out, module, unit,
                          "output flush ceiling reached; remaining stream closed");
     }
     return records;

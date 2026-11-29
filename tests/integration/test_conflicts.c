@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "nexora/service/manager.h"
 #include "nexora/service/process.h"
@@ -81,6 +82,67 @@ static void nx_test_conflicts_stop_failure_blocks_start(void)
 
 
 
+/* Runtime-context start must not synchronously wait for the conflicting unit
+ * to stop. The request is accepted, the stop runs through normal poll jobs,
+ * and the start is resumed after the conflict releases. */
+static void nx_test_conflicts_start_is_async_in_poll(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_unit_diag diag;
+    nx_service *a;
+    nx_service *b;
+    struct timespec before;
+    struct timespec after;
+    long us;
+
+    if (!nx_tmp_make(root, sizeof(root), "conflictasync")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "a.service",
+                          "[Service]\nType=simple\n"
+                          "ExecStart=/bin/sh -c 'trap \"\" TERM; sleep 30'\n"
+                          "TimeoutStopSec=1\n"));
+    NX_CHECK(nx_tmp_write(root, "b.service",
+                          "[Unit]\nConflicts=a\n[Service]\nType=simple\n"
+                          "ExecStart=/bin/sleep 30\nTimeoutStopSec=1\n"));
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    if (nx_manager_count(&mgr) < 2) {
+        return;
+    }
+    NX_CHECK_INT(nx_manager_start(&mgr, "a"), NX_OK);
+    a = nx_manager_find(&mgr, "a");
+    b = nx_manager_find(&mgr, "b");
+    NX_CHECK(a != NULL && b != NULL);
+    NX_CHECK_INT(nx_lifecycle_state(&a->life), NX_SERVICE_RUNNING);
+
+    mgr.in_poll = true;
+    (void)clock_gettime(CLOCK_MONOTONIC, &before);
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "b", NX_ACTIVATION_EXPLICIT), NX_OK);
+    (void)clock_gettime(CLOCK_MONOTONIC, &after);
+    mgr.in_poll = false;
+    us = (after.tv_sec - before.tv_sec) * 1000000L +
+         (after.tv_nsec - before.tv_nsec) / 1000L;
+    NX_CHECK(us < 200000L);
+    NX_CHECK(b->conflict_start_pending);
+
+    {
+        size_t i;
+        for (i = 0; i < 500 && nx_lifecycle_state(&b->life) != NX_SERVICE_RUNNING; i++) {
+            struct timespec ts = {0, 5 * 1000 * 1000};
+            (void)nx_manager_poll(&mgr, 0);
+            (void)nanosleep(&ts, NULL);
+        }
+    }
+    NX_CHECK_INT(nx_lifecycle_state(&a->life), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_lifecycle_state(&b->life), NX_SERVICE_RUNNING);
+    NX_CHECK(!b->conflict_start_pending);
+    NX_CHECK(b->has_proc);
+    NX_CHECK_INT(nx_manager_stop(&mgr, "b"), NX_OK);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 /* start_all builds one plan containing both ends of a Conflicts= pair. That
  * plan can never be valid: reject it before any unit is spawned, instead of
  * starting the first and failing on the second. */
@@ -122,6 +184,7 @@ int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_conflicts_stop_failure_blocks_start);
+    NX_RUN(nx_test_conflicts_start_is_async_in_poll);
     NX_RUN(nx_test_conflicts_reject_plan_with_both_units);
     NX_TEST_END();
 }

@@ -12,6 +12,7 @@ static void start_failed_target(nx_manager *mgr, const char *name)
         return;
     }
     target->explicit_active = false;
+    target->conflict_start_pending = false;
     target->release_pending = true;
     target->start_queued = false;
     nx_lifecycle_set_target(&target->life, NX_TARGET_STOPPED);
@@ -53,6 +54,11 @@ static nx_error start_async_internal(nx_manager *mgr, const char *name,
             nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK, "already running");
             return NX_OK;
         }
+        if (requested->conflict_start_pending) {
+            nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK,
+                                  "start already queued behind conflict stop");
+            return NX_OK;
+        }
         if (requested->has_proc) {
             (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
                            "unit '%s' still owns a supervised process group", name);
@@ -66,6 +72,16 @@ static nx_error start_async_internal(nx_manager *mgr, const char *name,
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s", nx_unit_diag_message(&diag));
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, nx_unit_diag_message(&diag));
         return err;
+    }
+    if (mgr->in_poll && nx_mgr_stop_conflicts_async(mgr, &plan)) {
+        if (requested != NULL) {
+            requested->conflict_start_pending = true;
+            requested->explicit_active = true;
+            requested->release_pending = false;
+        }
+        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK,
+                              "start queued behind conflict stop");
+        return NX_OK;
     }
     err = nx_mgr_stop_conflicts(mgr, &plan);
     if (err != NX_OK) {
@@ -89,6 +105,52 @@ static nx_error start_async_internal(nx_manager *mgr, const char *name,
     }
     nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK, "start queued");
     return NX_OK;
+}
+
+unsigned nx_mgr_pending_starts_step(nx_manager *mgr)
+{
+    unsigned changed = 0;
+    size_t i;
+
+    for (i = 0; i < mgr->count; i++) {
+        nx_service *svc = &mgr->services[i];
+        nx_start_plan plan;
+        nx_unit_diag diag;
+        nx_error err;
+
+        if (!svc->conflict_start_pending) {
+            continue;
+        }
+        err = nx_service_graph_plan(&mgr->graph, svc->unit.name, &plan, &diag);
+        if (err != NX_OK) {
+            svc->conflict_start_pending = false;
+            (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s",
+                           nx_unit_diag_message(&diag));
+            nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, svc->unit.name, err,
+                                  mgr->last_error);
+            start_failed_target(mgr, svc->unit.name);
+            changed++;
+            continue;
+        }
+        if (nx_mgr_stop_conflicts_async(mgr, &plan)) {
+            continue;
+        }
+        svc->conflict_start_pending = false;
+        svc->explicit_active = true;
+        svc->release_pending = false;
+        nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
+        err = nx_mgr_enqueue_start_plan(mgr, &plan, svc->unit.name, true);
+        if (err != NX_OK) {
+            nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, svc->unit.name, err,
+                                  mgr->last_error);
+            start_failed_target(mgr, svc->unit.name);
+        } else {
+            nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, svc->unit.name, NX_OK,
+                                  "start queued after conflict stopped");
+        }
+        changed++;
+    }
+    return changed;
 }
 
 nx_error nx_manager_start_async(nx_manager *mgr, const char *name,
