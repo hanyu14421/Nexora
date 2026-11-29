@@ -320,7 +320,7 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
         }
         nx_pid1_console_write(&boot_console, "[shutdown] services stopped; action=%s\n",
                               nx_pid1_shutdown_mode_name(shutdown_mode));
-        err = nx_pid1_shutdown_request(shutdown_mode, 2000);
+        err = nx_pid1_shutdown_request(shutdown_mode, 5000);
         if (err != NX_OK) {
             nx_pid1_console_write(&boot_console, "[shutdown] final action failed: %s\n",
                                   nx_error_name(err));

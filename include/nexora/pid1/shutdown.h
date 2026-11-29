@@ -24,8 +24,9 @@ typedef enum {
 nx_error nx_pid1_shutdown_mode_parse(const char *text, nx_pid1_shutdown_mode *mode);
 const char *nx_pid1_shutdown_mode_name(nx_pid1_shutdown_mode mode);
 
-/* Requires PID 1. timeout_ms is the caller's service-stop budget and is
- * recorded for diagnostics only; the caller has already stopped services.
+/* Requires PID 1. The caller has already stopped services. timeout_ms bounds
+ * the final sync() so a stuck flush cannot hang shutdown forever; 0 means no
+ * bound.
  *
  * On success the kernel does not return. If this is a PID namespace init and
  * reboot() lacks privilege (normal in containers), the function returns
