@@ -134,7 +134,7 @@ static void nx_test_commands_and_request_ids(void)
         return;
     }
     fd = connect_control(control);
-    NX_CHECK(fd >= 0);
+    NX_REQUIRE(fd >= 0);
     if (fd >= 0) {
         NX_CHECK(read_line_wait(&runtime, fd, line, sizeof(line), 300));
         NX_CHECK(strstr(line, "OK welcome") != NULL);
@@ -190,7 +190,7 @@ static void nx_test_overlong_line_is_closed(void)
         return;
     }
     fd = connect_control(control);
-    NX_CHECK(fd >= 0);
+    NX_REQUIRE(fd >= 0);
     if (fd >= 0) {
         NX_CHECK(read_line_wait(&runtime, fd, line, sizeof(line), 300));
         NX_CHECK(strstr(line, "OK welcome") != NULL);
@@ -270,7 +270,7 @@ static void nx_test_second_server_conflicts(void)
     NX_CHECK(nx_runtime_start(&b) != NX_OK);
 
     fd = connect_control(control_a);
-    NX_CHECK(fd >= 0);
+    NX_REQUIRE(fd >= 0);
     if (fd >= 0) {
         NX_CHECK(read_line_wait(&a, fd, line, sizeof(line), 300));
         NX_CHECK(strstr(line, "OK welcome") != NULL);
@@ -300,7 +300,7 @@ static void nx_test_quit_discards_trailing_commands(void)
         return;
     }
     fd = connect_control(control);
-    NX_CHECK(fd >= 0);
+    NX_REQUIRE(fd >= 0);
     if (fd >= 0) {
         NX_CHECK(read_line_wait(&runtime, fd, line, sizeof(line), 300));
         NX_CHECK(strstr(line, "OK welcome") != NULL);

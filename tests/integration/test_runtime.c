@@ -329,14 +329,14 @@ static void nx_test_socket_activation_keeps_listener(void)
     NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
 
     trigger_fd = connect_control(sock_path);
-    NX_CHECK(trigger_fd >= 0);
+    NX_REQUIRE(trigger_fd >= 0);
     wait_running(&runtime, "app", 2000);
     NX_CHECK_INT(nx_manager_state(&runtime.manager, "app"), NX_SERVICE_RUNNING);
     (void)nx_runtime_poll(&runtime, 0);
     NX_CHECK(runtime.socket_activations >= 1);
 
     second_fd = connect_control(sock_path);
-    NX_CHECK(second_fd >= 0);
+    NX_REQUIRE(second_fd >= 0);
     (void)nx_runtime_poll(&runtime, 0);
     NX_CHECK(runtime.duplicate_suppressed >= 1);
     NX_CHECK_INT(nx_manager_state(&runtime.manager, "app"), NX_SERVICE_RUNNING);

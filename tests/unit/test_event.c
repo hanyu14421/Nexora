@@ -107,7 +107,7 @@ static void nx_test_full_log_pipe_drops_without_blocking(void)
 
     NX_REQUIRE(pipe(fds) == 0);
     flags = fcntl(fds[1], F_GETFL);
-    NX_CHECK(flags >= 0);
+    NX_REQUIRE(flags >= 0);
     NX_CHECK(fcntl(fds[1], F_SETFL, flags | O_NONBLOCK) == 0);
     memset(fill, 'x', sizeof(fill));
     for (i = 0; i < 64; i++) {

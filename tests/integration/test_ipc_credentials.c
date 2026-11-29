@@ -144,7 +144,7 @@ static void nx_test_credentials_fail_closed(void)
     accepted = runtime.ipc.accepted;
     rejected = runtime.ipc.rejected;
     fd = connect_and_poll(&runtime, control);
-    NX_CHECK(fd >= 0);
+    NX_REQUIRE(fd >= 0);
     if (fd >= 0) {
         NX_CHECK(read_line(&runtime, fd, line, sizeof(line), 200));
         NX_CHECK(strstr(line, "ERR unauthorized") != NULL);
@@ -158,7 +158,7 @@ static void nx_test_credentials_fail_closed(void)
     accepted = runtime.ipc.accepted;
     rejected = runtime.ipc.rejected;
     fd = connect_and_poll(&runtime, control);
-    NX_CHECK(fd >= 0);
+    NX_REQUIRE(fd >= 0);
     if (fd >= 0) {
         NX_CHECK(read_line(&runtime, fd, line, sizeof(line), 200));
         NX_CHECK(strstr(line, "ERR unauthorized") != NULL);
@@ -172,7 +172,7 @@ static void nx_test_credentials_fail_closed(void)
     runtime.ipc.peercred_reader = self_credentials;
     accepted = runtime.ipc.accepted;
     fd = connect_and_poll(&runtime, control);
-    NX_CHECK(fd >= 0);
+    NX_REQUIRE(fd >= 0);
     if (fd >= 0) {
         NX_CHECK(read_line(&runtime, fd, line, sizeof(line), 200));
         NX_CHECK(strstr(line, "OK welcome") != NULL);
@@ -183,7 +183,7 @@ static void nx_test_credentials_fail_closed(void)
     runtime.ipc.peercred_reader = NULL;
     accepted = runtime.ipc.accepted;
     fd = connect_and_poll(&runtime, control);
-    NX_CHECK(fd >= 0);
+    NX_REQUIRE(fd >= 0);
     if (fd >= 0) {
         NX_CHECK(read_line(&runtime, fd, line, sizeof(line), 200));
         NX_CHECK(strstr(line, "OK welcome") != NULL);

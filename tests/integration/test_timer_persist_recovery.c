@@ -192,7 +192,7 @@ static void nx_test_stamp_symlink_is_not_followed(void)
         char text[32];
         int fd = open(victim, O_RDONLY);
         ssize_t n;
-        NX_CHECK(fd >= 0);
+        NX_REQUIRE(fd >= 0);
         n = read(fd, text, sizeof(text) - 1);
         close(fd);
         NX_CHECK(n >= 0);

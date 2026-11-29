@@ -113,7 +113,7 @@ static void nx_test_socket_activation_is_async(void)
     NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
 
     trigger_fd = unix_connect(sock_path);
-    NX_CHECK(trigger_fd >= 0);
+    NX_REQUIRE(trigger_fd >= 0);
     (void)clock_gettime(CLOCK_MONOTONIC, &before);
     (void)nx_runtime_poll(&runtime, 0);
     (void)clock_gettime(CLOCK_MONOTONIC, &after);
@@ -121,7 +121,7 @@ static void nx_test_socket_activation_is_async(void)
     NX_CHECK_INT(runtime.socket_activations, 1);
 
     ctl_fd = unix_connect(control);
-    NX_CHECK(ctl_fd >= 0);
+    NX_REQUIRE(ctl_fd >= 0);
     if (ctl_fd >= 0) {
         ssize_t n = -1;
         unsigned welcome_waited = 0;
@@ -257,7 +257,7 @@ static void nx_test_slow_socket_does_not_block_other_service(void)
     NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
 
     a_fd = unix_connect(a_path);
-    NX_CHECK(a_fd >= 0);
+    NX_REQUIRE(a_fd >= 0);
     (void)nx_runtime_poll(&runtime, 0);
     /* The first poll accepts the request after the manager poll; the next
      * poll advances the queued start job to STARTING. */
@@ -266,7 +266,7 @@ static void nx_test_slow_socket_does_not_block_other_service(void)
     NX_CHECK_INT(nx_manager_state(&runtime.manager, "a"), NX_SERVICE_STARTING);
 
     b_fd = unix_connect(b_path);
-    NX_CHECK(b_fd >= 0);
+    NX_REQUIRE(b_fd >= 0);
     while (waited < 300 && runtime.socket_activations < 2) {
         (void)nx_runtime_poll(&runtime, 0);
         sleep_ms(5);

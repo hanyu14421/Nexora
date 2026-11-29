@@ -248,7 +248,7 @@ static void nx_test_accept_fd_is_cloexec(void)
     NX_CHECK_INT(req.fd_count, 1);
 
     flags = fcntl(req.fds[0], F_GETFD);
-    NX_CHECK(flags >= 0);
+    NX_REQUIRE(flags >= 0);
     NX_CHECK((flags & FD_CLOEXEC) != 0);
 
     nx_activation_packet_close(&req);

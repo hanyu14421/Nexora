@@ -362,7 +362,7 @@ static void nx_test_instance_external_writer_closes_across_polls(void)
     NX_CHECK(inst->active && inst->proc.pid > 0);
     (void)snprintf(proc_fd, sizeof(proc_fd), "/proc/%d/fd/1", (int)inst->proc.pid);
     wfd = open(proc_fd, O_WRONLY | O_CLOEXEC);
-    NX_CHECK(wfd >= 0);
+    NX_REQUIRE(wfd >= 0);
     if (wfd < 0) {
         close(peer);
         return;

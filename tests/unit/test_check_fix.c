@@ -219,7 +219,7 @@ static void test_bare_cr_and_nul_are_not_rewritten(void)
     NX_CHECK(nx_tmp_write(dir, "nul.service", "[Service]\nExecStart=/bin/true\n"));
     (void)snprintf(path, sizeof(path), "%s/nul.service", dir);
     fd = open(path, O_WRONLY | O_APPEND);
-    NX_CHECK(fd >= 0);
+    NX_REQUIRE(fd >= 0);
     if (fd >= 0) {
         NX_CHECK(write(fd, "\0Bogus=1\n", 9) == 9);
         (void)close(fd);
