@@ -115,7 +115,8 @@ jobs:
               clang --version
               gmake --version
               cmake --version
-              cmake -S /src -B /tmp/nexora-build -G Ninja \
+              cmake -S /src -B /tmp/nexora-build -G "Unix Makefiles" \
+                -DCMAKE_MAKE_PROGRAM=gmake \
                 -DCMAKE_BUILD_TYPE=Debug \
                 -DCMAKE_C_COMPILER=clang \
                 -DNEXORA_WERROR=ON \
