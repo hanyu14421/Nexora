@@ -91,6 +91,8 @@ static size_t signal_proc_members(int sig)
     return sent;
 }
 
+static bool any_other_process(void);
+
 /* Freeze the namespace first so a process cannot fork while the /proc scan
  * runs. PID 1 is excluded by the kernel from kill(-1). Resume after the scan
  * so SIGTERM/SIGKILL can be delivered to stopped tasks. */
@@ -98,7 +100,13 @@ static void broadcast_signal(int sig)
 {
     (void)kill(-1, SIGSTOP);
     if (proc_is_own_namespace()) {
-        (void)signal_proc_members(sig);
+        size_t sent = signal_proc_members(sig);
+
+        /* An unreadable /proc is not proof that there is nobody left. Fall
+         * back to the bounded namespace broadcast only in that case. */
+        if (sent == 0 && any_other_process()) {
+            (void)kill(-1, sig);
+        }
     } else {
         /* Without our own /proc we cannot verify per-pid identity; keep the
          * bounded namespace broadcast, but still exclude PID 1 by kernel
