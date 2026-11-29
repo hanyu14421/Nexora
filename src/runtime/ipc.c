@@ -368,7 +368,7 @@ static int unlink_owned_path(nx_ipc_server *ipc)
     return 0;
 }
 
-#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
 /* The listener fd is handed to nx_ipc_server and closed by nx_ipc_close();
  * GCC's fd state machine does not model ownership escaping into a struct. */
 #pragma GCC diagnostic push

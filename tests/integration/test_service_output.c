@@ -283,7 +283,7 @@ static void nx_test_instance_exit_drains_queued_tail(void)
     (void)snprintf(log_path, sizeof(log_path), "%s/manager.log", root);
     NX_CHECK(nx_tmp_write(root, "handler@.service",
                           "[Service]\nType=simple\n"
-                          "ExecStart=/bin/awk 'BEGIN{line=\"\"; for(i=0;i<380;i++) "
+                          "ExecStart=awk 'BEGIN{line=\"\"; for(i=0;i<380;i++) "
                           "line=line \"o\"; for(i=0;i<600;i++) print line \" out-\" i; "
                           "for(i=0;i<600;i++) print line \" err-\" i > \"/dev/stderr\"}'\n"
                           "TimeoutStopSec=2\n"));
