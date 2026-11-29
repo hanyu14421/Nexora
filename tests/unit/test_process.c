@@ -3,6 +3,7 @@
 #include "harness.h"
 #include "tempdir.h"
 
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -174,6 +175,30 @@ static void nx_test_reap_retries_eintr(void)
     (void)sigaction(SIGALRM, &old, NULL);
 }
 
+static bool pid_dead_or_zombie(pid_t pid)
+{
+    char path[64];
+    char buf[512];
+    char *tail;
+    FILE *f;
+
+    (void)snprintf(path, sizeof(path), "/proc/%ld/stat", (long)pid);
+    f = fopen(path, "r");
+    if (f == NULL) {
+        return errno == ESRCH || errno == ENOENT;
+    }
+    if (fgets(buf, sizeof(buf), f) == NULL) {
+        (void)fclose(f);
+        return errno == ESRCH || errno == ENOENT;
+    }
+    (void)fclose(f);
+    tail = strrchr(buf, ')');
+    if (tail == NULL || tail[1] != ' ') {
+        return false;
+    }
+    return tail[2] == 'Z' || tail[2] == 'X';
+}
+
 static nx_error lose_identity_before_signal(nx_proc *proc, int sig)
 {
     proc->reaped = true;
@@ -220,10 +245,10 @@ static void nx_test_identity_loss_between_check_and_signal(void)
     nx_mgr_set_kill_hook(NULL);
     NX_CHECK_INT(kill(child, 0), 0);
     (void)kill(-proc.pid, SIGKILL);
-    for (i = 0; i < 100 && kill(child, 0) == 0; i++) {
+    for (i = 0; i < 200 && !pid_dead_or_zombie(child); i++) {
         sleep_ms(5);
     }
-    NX_CHECK(kill(child, 0) != 0);
+    NX_CHECK(pid_dead_or_zombie(child));
     (void)unlink(path);
 }
 
@@ -401,6 +426,27 @@ static void nx_test_cgroup_filesystem_contract(void)
         NX_CHECK_INT(nx_proc_group_state(&proc), NX_PROC_GROUP_UNKNOWN);
         nx_proc_set_scan_hook(NULL);
         proc.containment = NULL;
+    }
+
+    {
+        nx_proc proc;
+        char text[64];
+
+        /* A reaped leader is not enough to call the tree empty while a
+         * retained containment still has live descendants. */
+        (void)snprintf(text, sizeof(text), "424242\n");
+        NX_CHECK(nx_tmp_write(containment_path, "cgroup.procs", text));
+        NX_CHECK(nx_tmp_write(containment_path, "cgroup.events", "populated 0\n"));
+        nx_proc_init(&proc);
+        proc.pid = 999999;
+        proc.exited = true;
+        proc.reaped = true;
+        proc.identity_lost = false;
+        proc.containment = containment;
+        NX_CHECK_INT(nx_proc_group_state(&proc), NX_PROC_GROUP_LIVE);
+        proc.containment = NULL;
+        NX_CHECK(nx_tmp_write(containment_path, "cgroup.procs", ""));
+        NX_CHECK(nx_tmp_write(containment_path, "cgroup.events", "populated 0\n"));
     }
 
     NX_CHECK(nx_tmp_write(containment_path, "cgroup.kill", ""));

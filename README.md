@@ -186,6 +186,8 @@ bash tools/check-core-boundary.sh
 
 `poweroff`、`reboot`、`halt`、`shutdown` 是 `nx ctl shutdown ...` 的构建别名：`shutdown` 默认 `poweroff`，可用 `-p`/`-r`/`-h` 选择动作；它们只提交 NXIPC/1 请求，由 `nx-runtime`/PID 1 完成实际关机。别名默认连 `/run/nexora/control.sock`，可用 `--control`、`--state-dir`、`--unit-dir` 或 `NEXORA_CONTROL` 覆盖。安装别名需显式 opt-in；目标路径已有非 Nexora 文件或符号链接时安装会拒绝覆盖。
 
+已安装别名可用 `cmake --build build --target uninstall-shutdown-aliases` 卸载；卸载目标只删除仍指向 `nx` 的链接，管理员替换过的文件或其他链接会保留。
+
 `--shutdown=poweroff|reboot|halt` 只在 PID 1 模式生效，默认 `poweroff`。PID namespace init 不调用宿主机 `reboot()`，同步后退出让容器结束；宿主机 PID 1 失败则停住，绝不以返回的方式让内核 panic。
 
 `--boot=UNIT|none` / `--recovery=UNIT|none` 控制 Dinit 式启动事务：PID 1 下存在 `boot` Unit 时默认启动；存在 `recovery` Unit 时 boot 失败会先停掉已启动服务再进入 recovery。`--recovery-mode=prompt` 在宿主控制台提供 `[e]covery/[r]eboot/[p]oweroff/[h]alt` 菜单；默认 `auto`。没有 recovery 时 fail-closed 为 `poweroff`。namespace init 不自动进入 recovery。详见 [PID 1 启动失败 recovery](docs/pid1-recovery.md)。

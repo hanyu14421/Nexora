@@ -539,7 +539,7 @@ nx_proc_group_quiescence nx_proc_group_state(const nx_proc *proc)
     if (proc == NULL || proc->pid <= 0) {
         return NX_PROC_GROUP_UNKNOWN;
     }
-    if (proc->reaped && !proc->identity_lost) {
+    if (proc->reaped && !proc->identity_lost && proc->containment == NULL) {
         return NX_PROC_GROUP_EMPTY_KERNEL;
     }
     if (proc->identity_lost && proc->containment == NULL) {

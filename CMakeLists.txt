@@ -369,6 +369,14 @@ nx_apply_warnings(nx-init)
 
 install(TARGETS nx nx-check nx-monitor nx-runtime nx-init RUNTIME DESTINATION bin)
 
+if(UNIX)
+    add_custom_target(uninstall-shutdown-aliases
+        COMMAND ${CMAKE_COMMAND}
+            "-DALIAS_DIR=$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/uninstall-shutdown-aliases.cmake"
+        COMMENT "Removing Nexora-owned shutdown command aliases")
+endif()
+
 if(UNIX AND NEXORA_INSTALL_SHUTDOWN_ALIASES)
     install(CODE [[
         set(alias_dir "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin")

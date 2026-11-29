@@ -79,7 +79,8 @@ Dinit 风格的 `poweroff`、`reboot`、`halt`、`shutdown` 命令不是独立�
 并接受 `-p`/`-r`/`-h`。默认控制路径为 `/run/nexora/control.sock`，可用 `--control`、
 `--state-dir`、`--unit-dir` 或 `NEXORA_CONTROL` 覆盖。别名只提交请求，仍由 runtime 完成
 服务停止、收敛和最终 `reboot(2)`，因此不会出现第二个关机执行者，也不会绕过 manager 直接
-`kill` 进程。
+`kill` 进程。安装可用 `cmake --build build --target uninstall-shutdown-aliases` 撤销；该目标
+只删除仍指向 `nx` 的符号链接，普通文件或指向其他目标的链接会被保留。
 
 ### 为什么把全局广播放在最后一步
 
