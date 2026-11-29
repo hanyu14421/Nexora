@@ -227,6 +227,12 @@ struct nx_manager {
 
 void nx_manager_init(nx_manager *mgr);
 
+/* Set the cgroup base used for automatic per-service containment. PID 1 uses
+ * this after migrating itself into init.scope so services stay siblings under
+ * the manager root instead of nesting inside init.scope. Call before the first
+ * start. NULL restores discovery from the manager's own cgroup. */
+void nx_manager_set_cgroup_root(nx_manager *mgr, const char *root);
+
 nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *diag);
 
 /* Register units whose activation is owned outside the Service Manager

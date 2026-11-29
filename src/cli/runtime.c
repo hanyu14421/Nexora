@@ -5,6 +5,7 @@
 #include "nexora/runtime/runtime.h"
 
 #include "nexora/pid1/bootstrap.h"
+#include "nexora/pid1/cgroup.h"
 #include "nexora/pid1/console.h"
 #include "nexora/pid1/reaper.h"
 #include "nexora/pid1/shutdown.h"
@@ -232,8 +233,23 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
         return 1;
     }
     if (pid1_mode) {
+        char cgroup_root[NX_PID1_CGROUP_PATH_MAX];
+        char cgroup_scope[NX_PID1_CGROUP_PATH_MAX];
+        nx_error cgroup_err;
+
         nx_pid1_console_write(&boot_console, "[services] loaded %zu unit(s)\n",
                               nx_runtime_service_count(&runtime));
+        cgroup_err = nx_pid1_cgroup_scope_setup(cgroup_root, sizeof(cgroup_root),
+                                                cgroup_scope, sizeof(cgroup_scope));
+        if (cgroup_err == NX_OK) {
+            nx_manager_set_cgroup_root(&runtime.manager, cgroup_root);
+            nx_pid1_console_write(&boot_console, "[cgroup] adopted into %s\n",
+                                  cgroup_scope);
+        } else {
+            nx_pid1_console_write(&boot_console,
+                                  "[cgroup] init.scope unavailable: %s\n",
+                                  nx_error_name(cgroup_err));
+        }
         err = nx_pid1_reaper_start(runtime_pid1_owns_pid, &runtime);
         if (err != NX_OK) {
             nx_pid1_console_write(&boot_console, "[reaper] start failed: %s\n",

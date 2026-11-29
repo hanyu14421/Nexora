@@ -9,7 +9,7 @@
 - PID 1 在启动早期设置 `reboot(RB_DISABLE_CAD)`，并安装 `signalfd`；SIGCHLD 保持 `SIG_DFL`，其余信号被阻塞后由事件循环读取。
 - 收到 SIGCHLD 时唤醒 child 管理事件源；SIGINT 映射为 ctrl-alt-del，SIGTERM 在 system manager 中是“重新执行”语义，而不是直接退出。
 - 最终由独立 shutdown 路径协调 Unit 停止，非容器场景先 `sync`，再按 verb 调用 `reboot(RB_AUTOBOOT / RB_POWER_OFF / RB_HALT_SYSTEM)`；容器里没有权限时允许退出，让容器结束。
-- 进程收敛不依赖 cgroup 委派：Unit 由 Service Manager 按精确 PID 停止，PID 1 最后在可见 PID namespace 内做有界 SIGTERM/ SIGKILL 收敛。
+- `init.scope` 继承 systemd 的收养边界：PID 1 启动时把 root cgroup 中未受管的直接成员迁入 scope，Unit 仍按精确 PID 停止；最终信号使用 systemd `killall` 的 `/proc` 枚举，而不是无差别 `kill(-1)`。
 
 ### OpenRC
 
@@ -24,7 +24,7 @@ Nexora 不复刻两套完整实现，原因是现有架构已经不同：
 
 - Service Manager 按**精确 PID**管理直接子进程，运行期间不能用无条件 `waitpid(-1)` 或默认 `kill(-1)` 抢走管理权；孤儿回收已用 `waitid(WNOWAIT)` 加 ownership filter 解决，全局广播只出现在最终关机阶段。
 - `pid1` 模块不能依赖 Service Manager；服务停止仍由 runtime 层调用 `nx_runtime_stop()` 完成。
-- 没有实现 cgroup 委派，因此不复刻 systemd 的 cgroup 收敛流程；改用 PID namespace 广播作为最终兜底。
+- 没有控制器委派和资源限制，但复刻了 systemd 的 `init.scope` 归属与 `broadcast_signal` 目标筛选；不使用 `cgroup.kill` 终止 scope，因为 PID 1 也在 scope 内。
 - 当前 runtime 是单线程 100ms 步进循环，不需要 self-pipe 或 signalfd 也能安全处理信号：handler 只写 `sig_atomic_t`，主循环读取后再动作。
 
 ### 信号所有权
@@ -77,7 +77,7 @@ OpenRC 的全局广播适合“init 拥有整台机器”的模型。Nexora 吸�
 - runtime 正常运行时从不广播；常规 `stop`/`restart` 只影响 manager 管理的 Unit；
 - 孤儿回收继续使用 ownership filter，不靠广播抢 manager 的 child；
 - 只有服务停止成功、阶段进入 `SHUTDOWN` 后，才调用 `nx_pid1_shutdown_converge()`；
-- 广播使用 `kill(-1)`，PID 1 自身由内核排除；范围是当前可见 PID namespace；
+- 广播先 `SIGSTOP`，再用 `/proc` 枚举跳过 PID 1、内核线程和空 cmdline 进程后发送 TERM/KILL，最后 `SIGCONT`；范围是当前可见 PID namespace；
 - 先 SIGTERM，窗口结束再 SIGKILL；每轮都回收直接 child，避免僵尸让收敛窗口空转；
 - `/proc` 不属于当前 PID namespace 时不读取 `/proc/1`，避免把宿主 init 的 children 当成本命名空间进程。
 
@@ -86,6 +86,6 @@ OpenRC 的全局广播适合“init 拥有整台机器”的模型。Nexora 吸�
 ## 已知限制
 
 - 没有 systemd 的 re-exec、SIGRTMIN 特殊目标映射和 watchdog 语义；
-- 关机收敛只覆盖可见 PID namespace，不覆盖其他 PID namespace 或 cgroup 隔离域；不可杀进程在 `poweroff` 下由内核最终清理；
+- 关机收敛覆盖可见 PID namespace；其他 PID namespace 不可见，cgroup 仅用于 `init.scope` 收养，不是信号选择边界；不可杀进程在 `poweroff` 下由内核最终清理；
 - host init 的真实 `reboot()` 路径无法在普通 CI 执行，CI 只验证非 PID 1 拒绝、模式解析和容器内退出路径；
-- 孤儿**session 收养**（为孤儿安装新的 session/信号语义）尚未实现；回收和停机收敛已实现。
+- 孤儿 **session ID/控制终端**语义尚未实现；`init.scope` 成员收养、回收和停机收敛已实现。

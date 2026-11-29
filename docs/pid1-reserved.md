@@ -1,6 +1,6 @@
 # PID 1 生命周期边界
 
-Nexora 目前仍**不是完整的 PID 1**，但已经具备可运行的生命周期路径：身份识别、早期挂载、控制台启动日志、阶段状态机、孤儿回收、信号所有权、最终关机动作与停机进程收敛。本文件说明已实现的范围和仍然预留的边界。
+Nexora 目前仍**不是完整的 PID 1**，但已经具备可运行的生命周期路径：身份识别、早期挂载、控制台启动日志、阶段状态机、孤儿回收、信号所有权、最终关机动作、停机进程收敛与 `init.scope` 收养。本文件说明已实现的范围和仍然预留的边界。
 
 ## 已实现
 
@@ -117,17 +117,30 @@ PID 1 模式启动时按阶段打印：
 - 主循环用 `nx_pid1_signal_take()` 读取并清除待处理信号，再进入 `SHUTDOWN`。
 - 转发支持精确 `SERVICE` pid；`ALL` 使用 `kill(-1)`，仅 PID 1 可用，且不作为默认停机路径。
 
+### `init.scope` 收养
+
+`nx_pid1_cgroup_scope_setup()`（`src/pid1/cgroup.c`）在 PID 1 启动、服务尚未 spawn 前执行，吸收 systemd 的 `init.scope` 行为：
+
+- 从统一 cgroup v2 的 self path 与 mountinfo 发现 manager root；若 self 已在 `init.scope`，先剥掉该层。
+- 创建 `<root>/init.scope`，把 PID 1 自身写入该 scope 的 `cgroup.procs`。
+- 把仍直接位于 `<root>` 的其它进程逐个迁移到 `init.scope`；子 cgroup 中的进程不会被递归拉入，符合 systemd `cg_migrate(root, scope)` 的“只收养 root 直接成员”边界。
+- 内核线程、迁移过程中已退出或写失败的进程只跳过，不阻断启动。
+- 返回 manager root，runtime 调用 `nx_manager_set_cgroup_root()`，让 Service Manager 的服务 cgroup 继续作为 `init.scope` 的**兄弟**创建，而不是嵌套在 `init.scope` 内。
+- cgroup v2 缺失、只读、发现不完整或无法创建 scope 时返回 `NX_ERR_UNSUPPORTED`，runtime 打印 `[cgroup] init.scope unavailable` 并继续使用无 cgroup 的 cooperative 路径；不伪造“已收养”。
+- `init.scope` 是所有权/停机边界，不是安全边界：不改变 uid、不启用控制器、不做资源限制，也不宣称不可逃逸。
+
 ### 停机进程收敛
 
 `nx_pid1_shutdown_converge()`（`src/pid1/converge.c`）只由 runtime 在**服务全部停止后**调用，把命名空间内仍存活的进程收进停机域：
 
 - 仅 PID 1 可调用；普通进程返回 `NX_ERR_UNSUPPORTED`。
-- 先 `kill(-1, SIGTERM)`，Linux 会排除 PID 1 自身；随后 `waitpid(WNOHANG)` 回收已退出的直接 child，最多等待调用方给的窗口（runtime 传 2 秒）。
-- 窗口结束仍有存活进程时升级 `kill(-1, SIGKILL)`，再用最多 1 秒回收。
+- 先 `kill(-1, SIGSTOP)` 冻结命名空间，再按 systemd `killall` 方式枚举 `/proc`：跳过 PID 1、空 cmdline 的内核线程/僵尸，只对可验证身份的进程发 `SIGTERM`，随后 `SIGCONT` 恢复；只有 `/proc` 不属于当前 PID namespace 时才退回 `kill(-1)`。
+- 窗口结束仍有存活进程时按同样方式升级 `SIGSTOP` + `/proc` 枚举 + `SIGKILL` + `SIGCONT`，再用最多 1 秒回收。
 - 用 `/proc/1/task/1/children` 判断直接 child 是否清空；只有 `/proc/self/ns/pid` 与 `/proc/1/ns/pid` 是同一 inode 时才信任这份列表，避免嵌套 PID namespace 误读宿主 `/proc/1`。
 - `/proc` 不属于当前 PID namespace 时退回有界等待加 `kill(-1, 0)` 存活探测，不据此做信号决策。
 - 收敛失败打印 `[shutdown] convergence failed: ...`，但仍继续最终 `sync()` / `reboot()`；`poweroff` 最终由内核清理不可杀进程。
-- 这不是 cgroup 收敛：可见 PID namespace 之外的进程、以及内核线程不在发送范围；cgroup 委派仍是后续工作。
+- 这不是 `cgroup.kill`：`init.scope` 可能包含 PID 1 自身，直接 `cgroup.kill` 会连 PID 1 一起杀；停机信号仍走系统级 `killall`，cgroup 负责收养和归属，不负责最终信号目标选择。
+- 可见 PID namespace 之外的进程、以及内核线程不在发送范围。
 
 ### 最终关机动作
 
@@ -144,9 +157,9 @@ PID 1 模式启动时按阶段打印：
 
 ## 仍未实现
 
-- 孤儿**session 收养**（回收和停机收敛已实现，但没有为孤儿建立新的 session/控制终端语义）；
+- 孤儿**session 收养**（`init.scope` 成员收养已实现；没有为孤儿建立新的 session ID/控制终端语义）；
 - systemd 式 re-exec、SIGRTMIN 特殊目标映射与 watchdog；
-- cgroup 委派、关机时按 cgroup 收敛剩余进程；当前收敛范围是可见 PID namespace；
+- cgroup 控制器委派（`cgroup.subtree_control`）、资源限制/统计；`init.scope` 收养与停机收敛已实现，但不以 `cgroup.kill` 作为最终信号选择；
 - `/dev` 设备节点管理与 console 所有权移交；
 - host init 真实 `reboot()` 路径的生产级验证；普通 CI 不触发真实关机。
 
@@ -170,5 +183,6 @@ PID 1 模式启动时按阶段打印：
 - `tests/integration/test_real_environment.c` 校验真实环境下的 PID 1 身份：PID 1 下 bootstrap 进入 `EARLY`（测试显式跳过挂载，避免改变容器挂载表），普通进程下返回 `NX_ERR_UNSUPPORTED` 且阶段不变。
 - `tests/integration/test_real_environment.c` 在真实 namespace PID 1 下安装信号所有权，并验证向精确 child 转发 SIGUSR1 后被信号终止；向 PID 1 自身转发被拒绝。
 - `tests/integration/test_real_environment.c` 在真实 PID 1 下 fork 一个忽略关闭流程的 child，调用 `nx_pid1_shutdown_converge()` 验证其被终止并回收。
+- `tests/unit/test_pid1_control.c` 验证非 PID 1 调用 `nx_pid1_cgroup_scope_setup()` 返回 `NX_ERR_UNSUPPORTED`；真实 cgroup 创建/迁移路径由仓库外宿主机验收覆盖。
 - `tests/unit/test_pid1_control.c` 覆盖 shutdown 模式解析、非 PID 1 拒绝、停机收敛非 PID 1 拒绝、信号转发参数校验与精确 pid 转发。
 - 真实挂载与 `/dev/console` 行为需要在 PID 1 / 特权容器中验证；普通 CI 只验证计划、错误路径和状态机，不伪造挂载成功。

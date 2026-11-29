@@ -2,9 +2,12 @@
 
 #include "nexora/pid1/shutdown.h"
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -35,6 +38,74 @@ static bool proc_is_own_namespace(void)
         return false;
     }
     return self_ns.st_dev == init_ns.st_dev && self_ns.st_ino == init_ns.st_ino;
+}
+
+static bool kernel_or_dead_process(pid_t pid)
+{
+    char path[64];
+    char byte;
+    int fd;
+    ssize_t n;
+
+    (void)snprintf(path, sizeof(path), "/proc/%ld/cmdline", (long)pid);
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return true;
+    }
+    n = read(fd, &byte, 1);
+    (void)close(fd);
+    return n <= 0;
+}
+
+/* systemd's killall walks /proc after stopping everyone, instead of relying
+ * on a blind kill(-1) that cannot exclude kernel threads or verify identity.
+ * We do the same when /proc describes this PID namespace. */
+static size_t signal_proc_members(int sig)
+{
+    DIR *dir;
+    struct dirent *entry;
+    size_t sent = 0;
+
+    dir = opendir("/proc");
+    if (dir == NULL) {
+        return 0;
+    }
+    while ((entry = readdir(dir)) != NULL) {
+        char *end = NULL;
+        long pid;
+
+        errno = 0;
+        pid = strtol(entry->d_name, &end, 10);
+        if (errno != 0 || end == entry->d_name || *end != '\0' ||
+            pid <= 1 || pid == (long)getpid()) {
+            continue;
+        }
+        if (kernel_or_dead_process((pid_t)pid)) {
+            continue;
+        }
+        if (kill((pid_t)pid, sig) == 0) {
+            sent++;
+        }
+    }
+    (void)closedir(dir);
+    return sent;
+}
+
+/* Freeze the namespace first so a process cannot fork while the /proc scan
+ * runs. PID 1 is excluded by the kernel from kill(-1). Resume after the scan
+ * so SIGTERM/SIGKILL can be delivered to stopped tasks. */
+static void broadcast_signal(int sig)
+{
+    (void)kill(-1, SIGSTOP);
+    if (proc_is_own_namespace()) {
+        (void)signal_proc_members(sig);
+    } else {
+        /* Without our own /proc we cannot verify per-pid identity; keep the
+         * bounded namespace broadcast, but still exclude PID 1 by kernel
+         * semantics. */
+        (void)kill(-1, sig);
+    }
+    (void)kill(-1, SIGCONT);
 }
 
 /* 0 = no children, >0 = child count, -1 = unreadable. */
@@ -124,7 +195,7 @@ nx_error nx_pid1_shutdown_converge(unsigned timeout_ms, size_t *reaped)
         *reaped = 0;
     }
     own_proc = proc_is_own_namespace();
-    (void)kill(-1, SIGTERM);
+    broadcast_signal(SIGTERM);
     if (wait_until_gone(timeout_ms, own_proc, &count)) {
         if (reaped != NULL) {
             *reaped = count;
@@ -132,7 +203,7 @@ nx_error nx_pid1_shutdown_converge(unsigned timeout_ms, size_t *reaped)
         return NX_OK;
     }
 
-    (void)kill(-1, SIGKILL);
+    broadcast_signal(SIGKILL);
     if (wait_until_gone(1000, own_proc, &count)) {
         if (reaped != NULL) {
             *reaped = count;

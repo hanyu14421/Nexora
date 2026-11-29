@@ -163,7 +163,8 @@ set(NEXORA_ENVIRONMENT_SOURCES
     src/pid1/signal.c
     src/pid1/reaper.c
     src/pid1/shutdown.c
-    src/pid1/converge.c)
+    src/pid1/converge.c
+    src/pid1/cgroup.c)
 
 add_library(nexora_environment STATIC ${NEXORA_ENVIRONMENT_SOURCES})
 add_library(Nexora::environment ALIAS nexora_environment)
@@ -220,6 +221,7 @@ set(NEXORA_SERVICE_SOURCES
     src/service/manager-instance.c
     src/service/manager-instance-output.c
     src/service/manager-lease.c
+    src/service/manager-cgroup.c
     src/service/output.c)
 
 add_library(nexora_service STATIC ${NEXORA_SERVICE_SOURCES})

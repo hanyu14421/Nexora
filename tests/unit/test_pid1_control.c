@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "nexora/pid1/cgroup.h"
 #include "nexora/pid1/shutdown.h"
 #include "nexora/pid1/signal.h"
 
@@ -34,6 +35,14 @@ static void nx_test_non_pid1_refusals(void)
     NX_CHECK_INT(nx_pid1_shutdown_request(NX_PID1_SHUTDOWN_POWEROFF, 1000),
                  NX_ERR_UNSUPPORTED);
     NX_CHECK_INT(nx_pid1_shutdown_converge(0, NULL), NX_ERR_UNSUPPORTED);
+    {
+        char root[NX_PID1_CGROUP_PATH_MAX];
+        char scope[NX_PID1_CGROUP_PATH_MAX];
+
+        NX_CHECK_INT(nx_pid1_cgroup_scope_setup(root, sizeof(root),
+                                                scope, sizeof(scope)),
+                     NX_ERR_UNSUPPORTED);
+    }
 }
 
 static void nx_test_forward_validation(void)
