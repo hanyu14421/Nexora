@@ -9,7 +9,6 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nx-ctl.h"
-
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -24,19 +23,16 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
-
 #define NX_CTL_PATH_MAX 4096
 #define NX_CTL_LINE_MAX 1024
 #define NX_CTL_TIMEOUT_MS 2000
 
 static volatile sig_atomic_t g_stop;
-
 static void on_signal(int sig)
 {
     (void)sig;
     g_stop = 1;
 }
-
 static void usage(FILE *out, const char *argv0)
 {
     (void)fprintf(out,
@@ -61,7 +57,6 @@ static void usage(FILE *out, const char *argv0)
                   "runtime.\n",
                   argv0);
 }
-
 static bool option(const char *arg, const char *prefix, const char **out)
 {
     size_t len = strlen(prefix);
@@ -72,7 +67,6 @@ static bool option(const char *arg, const char *prefix, const char **out)
     }
     return false;
 }
-
 static bool join_path(char *out, size_t cap, const char *base, const char *suffix)
 {
     size_t base_len = strlen(base);

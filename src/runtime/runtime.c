@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/runtime/runtime.h"
-
+#include "shutdown-internal.h"
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,7 +15,6 @@ static void set_error(nx_runtime *runtime, const char *message)
     }
     (void)snprintf(runtime->last_error, sizeof(runtime->last_error), "%s", message);
 }
-
 static void append_cleanup_error(char *summary, size_t cap, const char *name,
                                  const char *message)
 {
@@ -31,7 +30,6 @@ static void append_cleanup_error(char *summary, size_t cap, const char *name,
     (void)snprintf(summary + used, cap - used, "%s%s: %s", used == 0 ? "" : "; ",
                    name, message == NULL || message[0] == '\0' ? "failed" : message);
 }
-
 static void name_with_suffix(char *dst, size_t cap, const char *stem, const char *suffix)
 {
     size_t stem_len = strlen(stem);
@@ -294,37 +292,6 @@ static nx_error rollback_start(nx_runtime *runtime, const char *stage, nx_error 
     return cause;
 }
 
-static nx_error runtime_ipc_shutdown(const char *action, void *ctx)
-{
-    return nx_runtime_request_shutdown(ctx, action);
-}
-
-nx_error nx_runtime_request_shutdown(nx_runtime *runtime, const char *action)
-{
-    const char *requested = action;
-
-    if (runtime == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    if (!runtime->started || runtime->stopping) {
-        return NX_ERR_CONFLICT;
-    }
-    if (runtime->shutdown_requested) {
-        return NX_ERR_CONFLICT;
-    }
-    if (requested == NULL || requested[0] == '\0') {
-        requested = "poweroff";
-    }
-    if (strcmp(requested, "poweroff") != 0 && strcmp(requested, "reboot") != 0 &&
-        strcmp(requested, "halt") != 0) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    (void)snprintf(runtime->shutdown_action, sizeof(runtime->shutdown_action), "%s",
-                   requested);
-    runtime->shutdown_requested = true;
-    return NX_OK;
-}
-
 nx_error nx_runtime_start(nx_runtime *runtime)
 {
     nx_error err;
@@ -363,7 +330,7 @@ nx_error nx_runtime_start(nx_runtime *runtime)
             return rollback_start(runtime, "control socket start", err,
                                   nx_ipc_error(&runtime->ipc));
         }
-        runtime->ipc.shutdown_request = runtime_ipc_shutdown;
+        runtime->ipc.shutdown_request = nx_runtime_ipc_shutdown_request;
         runtime->ipc.shutdown_ctx = runtime;
     }
     runtime->started = true;

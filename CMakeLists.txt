@@ -270,7 +270,8 @@ nx_apply_warnings(nexora_timer)
 set(NEXORA_RUNTIME_SOURCES
     src/runtime/ipc.c
     src/runtime/ipc-command.c
-    src/runtime/runtime.c)
+    src/runtime/runtime.c
+    src/runtime/shutdown.c)
 
 add_library(nexora_runtime STATIC ${NEXORA_RUNTIME_SOURCES})
 add_library(Nexora::runtime ALIAS nexora_runtime)
