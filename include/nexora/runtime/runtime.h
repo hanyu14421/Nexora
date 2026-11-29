@@ -29,8 +29,9 @@ extern "C" {
  * boot transaction when interactive recovery is enabled. Return 'e' for
  * recovery, 'r' for reboot, 'p' for poweroff, 'h' for halt, or 0 to use the
  * non-interactive fallback (recovery when configured, otherwise poweroff).
- * It may block while the console is being read; the runtime loop is already
- * in the boot-failure path, not in steady-state supervision. */
+ * It may block while the console is being read, but must return
+ * NX_RECOVERY_PROMPT_ABORTED when a lifecycle signal becomes pending. */
+#define NX_RECOVERY_PROMPT_ABORTED (-1)
 typedef int (*nx_recovery_prompt_fn)(void *ctx, const char *reason, bool recovery_available);
 
 typedef struct {

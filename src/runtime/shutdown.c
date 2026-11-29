@@ -30,6 +30,12 @@ nx_error nx_runtime_request_shutdown(nx_runtime *runtime, const char *action)
     (void)snprintf(runtime->shutdown_action, sizeof(runtime->shutdown_action), "%s",
                    requested);
     runtime->shutdown_requested = true;
+    /* An explicit shutdown wins over an in-progress recovery transaction.
+     * The manager will stop the recovery unit with every other unit. */
+    if (runtime->recovery_active) {
+        runtime->recovery_active = false;
+        runtime->recovery_done = true;
+    }
     return NX_OK;
 }
 

@@ -2,15 +2,20 @@
 
 #include "recovery-prompt.h"
 
+#include "nexora/pid1/signal.h"
+#include "nexora/runtime/runtime.h"
+
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
-#define NX_RECOVERY_PROMPT_TIMEOUT_MS 30000
+#define NX_RECOVERY_PROMPT_TIMEOUT_MS 30000u
 
 static int open_console_read(void)
 {
@@ -28,26 +33,63 @@ static int open_console_read(void)
     return -1;
 }
 
+static uint64_t monotonic_ms(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
 static int read_choice(int fd)
 {
     struct pollfd pfd;
     char line[16];
-    int timeout_ms = NX_RECOVERY_PROMPT_TIMEOUT_MS;
+    uint64_t start = monotonic_ms();
+    uint64_t deadline;
 
+    if (start == 0) {
+        start = (uint64_t)time(NULL) * 1000u;
+        if (start == 0) {
+            start = 1;
+        }
+    }
+    deadline = start + NX_RECOVERY_PROMPT_TIMEOUT_MS;
     pfd.fd = fd;
     pfd.events = POLLIN;
     pfd.revents = 0;
-    while (timeout_ms > 0) {
-        int ready = poll(&pfd, 1, 1000);
+    for (;;) {
+        uint64_t now;
+        uint64_t remaining;
+        int wait_ms;
+        int ready;
 
+        /* A pending PID 1 shutdown must win over the interactive menu. */
+        if (nx_pid1_signal_peek() != 0) {
+            return NX_RECOVERY_PROMPT_ABORTED;
+        }
+        now = monotonic_ms();
+        if (now == 0) {
+            now = (uint64_t)time(NULL) * 1000u;
+            if (now == 0) {
+                now = start;
+            }
+        }
+        if (now >= deadline) {
+            return 0;
+        }
+        remaining = deadline - now;
+        wait_ms = remaining > 1000u ? 1000 : (int)remaining;
+        ready = poll(&pfd, 1, wait_ms);
         if (ready < 0) {
             if (errno == EINTR) {
-                continue;
+                continue; /* recompute deadline and check pending signal */
             }
             return 0;
         }
         if (ready == 0) {
-            timeout_ms -= 1000;
             continue;
         }
         if ((pfd.revents & (POLLIN | POLLHUP | POLLERR)) == 0) {
@@ -65,7 +107,6 @@ static int read_choice(int fd)
         }
         return 0;
     }
-    return 0;
 }
 
 int nx_recovery_prompt_console(void *ctx, const char *reason, bool recovery_available)

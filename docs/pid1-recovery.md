@@ -35,7 +35,8 @@ OpenRC 的 `single` runlevel；后者仍可作为运维人员的手动入口，�
 2. boot 在到达 `RUNNING` 前进入 `FAILED`：进入 recovery；
 3. boot 启动请求被拒绝：进入 recovery；
 4. boot 在启动预算（10 秒）内仍是 `STOPPED` 且 manager 不忙：进入 recovery；
-5. boot 曾经 `RUNNING`，之后进入 `FAILED`：进入 recovery。
+5. boot 在启动预算（10 秒）到期时仍未到达 `RUNNING`，包括长期停留在 `STARTING`：进入 recovery；
+6. boot 曾经 `RUNNING`，之后进入 `FAILED`：进入 recovery。
 
 正常 `shutdown` 请求不触发 recovery。boot 成功后被操作者显式 `stop` 也不当成启动失败；
 只有 `FAILED` 才视为启动事务失败。
@@ -46,7 +47,10 @@ OpenRC 的 `single` runlevel；后者仍可作为运维人员的手动入口，�
 
 - 有 recovery Unit：显示 `[e]nter recovery [r]eboot [p]oweroff [h]alt`；
 - 无 recovery Unit：只显示 `[r]eboot [p]oweroff [h]alt`；
-- 读取 `/dev/console` 或 `/dev/tty`，30 秒无输入按可用 recovery/`poweroff` 回退；
+- 读取 `/dev/console` 或 `/dev/tty`，用 `CLOCK_MONOTONIC` 绝对 deadline，30 秒无输入按可用
+  recovery/`poweroff` 回退；`poll()` 被 `EINTR` 中断后重算剩余时间，不会延长等待；
+- PID 1 生命周期信号到达时，prompt 通过 `nx_pid1_signal_peek()` 放弃读取并返回
+  `NX_RECOVERY_PROMPT_ABORTED`，主循环优先处理 shutdown/reboot，而不是继续阻塞菜单；
 - 回调只能返回一个字符，不能直接执行命令；runtime 再走 `nx_runtime_request_recovery()` 或
   `nx_runtime_request_shutdown()`，保持单一生命周期所有者。
 - `nx ctl recovery` 是同一入口的控制面命令，用于 OpenRC 式手动进入 recovery。
@@ -58,8 +62,12 @@ OpenRC 的 `single` runlevel；后者仍可作为运维人员的手动入口，�
 - 进入 recovery 后，runtime 暂停 socket/timer 激活，避免普通服务被重新拉起。
 - 如果没有配置 recovery，或 recovery 启动失败，采取 fail-closed：请求 `poweroff`，由 runtime
   的正常停机路径停止服务并执行最终动作，不留下“所有服务都停了但 PID 1 继续空转”的状态。
-- recovery Unit 退出或失败后不自动重启 boot，也不自动 reboot/poweroff；runtime 记录
-  `recovery_done`，由操作者通过控制面选择下一步。这样避免 recovery shell 意外退出造成重启环。
+- recovery Unit 正常到达 `RUNNING` 后退出，或进入 `FAILED`，只记录 `recovery_done`，不自动
+  重启 boot；由操作者通过控制面选择下一步，避免 recovery shell 意外退出造成重启环。
+- 如果 recovery Unit 在首次到达 `RUNNING` 前就落到 `STOPPED`（例如依赖失败），视为 recovery
+  启动失败并 fail-closed 到 `poweroff`，不会让 `recovery_active` 永久挂起。
+- 显式 shutdown/reboot 请求优先于正在进行的 recovery：请求会结束 recovery 活跃状态，随后由
+  manager 统一停止 recovery 与其余 Unit，不允许两套生命周期事务交错。
 
 ## 与三种参考实现的关系
 
@@ -78,7 +86,10 @@ OpenRC 的 `single` runlevel；后者仍可作为运维人员的手动入口，�
 - 显式 shutdown 不会被误判为 boot failure；
 - 手动 `nx_runtime_request_recovery()` 先停 boot 再进入 recovery；
 - `prompt` 回调选择 `e` 进入 recovery、选择 `r` 请求 reboot；
-- group boot 的依赖启动失败也会进入 recovery。
+- group boot 的依赖启动失败也会进入 recovery；
+- recovery 在到达 `RUNNING` 前停止时 fail-closed 到 `poweroff`；
+- recovery active 时显式 shutdown 胜出，并清除 recovery 活跃状态；
+- prompt 返回 `NX_RECOVERY_PROMPT_ABORTED` 时不进入 recovery，等待主循环处理生命周期信号。
 
 `tests/integration/test_real_environment.c` 继续覆盖 namespace init 的退出路径；真实 host
 `reboot()` 和 recovery 交互式提示仍需宿主机/一次性测试机验收。

@@ -22,6 +22,8 @@ option(NEXORA_WERROR "Treat compiler warnings as errors" ON)
 option(NEXORA_BUILD_TESTS "Build the unit and behaviour tests" OFF)
 option(NEXORA_BUILD_DEV_TOOLS "Build module-specific diagnostic front ends" OFF)
 option(NEXORA_LTO "Use link-time optimisation for optimised builds" ON)
+option(NEXORA_INSTALL_SHUTDOWN_ALIASES
+       "Install poweroff/reboot/halt/shutdown symlinks to nx (opt-in)" OFF)
 set(NEXORA_SANITIZE "" CACHE STRING
     "Sanitizer list for the whole build, e.g. address,undefined; empty disables")
 
@@ -367,13 +369,25 @@ nx_apply_warnings(nx-init)
 
 install(TARGETS nx nx-check nx-monitor nx-runtime nx-init RUNTIME DESTINATION bin)
 
-if(UNIX)
+if(UNIX AND NEXORA_INSTALL_SHUTDOWN_ALIASES)
     install(CODE [[
         set(alias_dir "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin")
+        file(MAKE_DIRECTORY "${alias_dir}")
         foreach(alias poweroff reboot halt shutdown)
-            execute_process(COMMAND ${CMAKE_COMMAND} -E rm -f "${alias_dir}/${alias}")
+            set(alias_path "${alias_dir}/${alias}")
+            if(IS_SYMLINK "${alias_path}")
+                file(READ_SYMLINK "${alias_path}" existing_target)
+                if(existing_target STREQUAL "nx")
+                    continue()
+                endif()
+                message(FATAL_ERROR
+                    "refusing to replace existing ${alias} symlink -> ${existing_target}")
+            elseif(EXISTS "${alias_path}")
+                message(FATAL_ERROR
+                    "refusing to replace existing ${alias} file; uninstall it first")
+            endif()
             execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink nx
-                "${alias_dir}/${alias}" RESULT_VARIABLE link_result)
+                "${alias_path}" RESULT_VARIABLE link_result)
             if(NOT link_result EQUAL 0)
                 message(FATAL_ERROR "failed to install ${alias} alias")
             endif()

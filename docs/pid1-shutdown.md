@@ -63,6 +63,9 @@ Nexora 不复刻两套完整实现，原因是现有架构已经不同：
   - `reboot` → `RB_AUTOBOOT`
   - `halt` → `RB_HALT_SYSTEM`
 - 若 host init 的 `reboot()` 失败，打印原因并 `pause()` 停住，**绝不从 PID 1 返回**，否则内核会 panic。
+- `nx_runtime_main()` 在 host PID 1 上还有最后一层返回护栏：无论 bootstrap、加载、reaper 或
+  runtime start 的哪条错误路径让实现返回，都会重新检测 host PID 1 并 `pause()` 停驻，避免早期
+  失败直接退出触发内核 panic。namespace init 和普通进程保持正常返回契约。
 
 默认动作是 `poweroff`；`nx-init` / `nx-runtime` 的 `--shutdown=poweroff|reboot|halt` 可覆盖。PID 1 下 SIGTERM 使用配置动作，SIGINT 在未显式配置时映射为 `reboot`，对应 OpenRC 的交互语义。
 
@@ -88,6 +91,12 @@ OpenRC 的全局广播适合“init 拥有整台机器”的模型。Nexora 吸�
 - 广播先 `SIGSTOP`，再用 `/proc` 枚举跳过 PID 1、内核线程和空 cmdline 进程后发送 TERM/KILL，最后 `SIGCONT`；范围是当前可见 PID namespace；
 - 先 SIGTERM，窗口结束再 SIGKILL；每轮回收直接 child，并用 `/proc` 统计仍存活的非 PID 1 进程，避免只凭 child 数提前判定收敛完成；
 - `/proc` 不属于当前 PID namespace 时不读取 `/proc/1`，避免把宿主 init 的 children 当成本命名空间进程。
+- `/proc/1/task/1/children` 读取失败返回 `-1`，与“成功读到零个 child”严格区分；只有
+  `live == 0 && children == 0` 才确认收敛，读取失败转入保守等待和独立存活探测，不会把错误
+  当成空集。
+
+PID namespace init 在 `nx_pid1_shutdown_request()` 中先判定作用域，再决定是否 `sync()`；
+namespace init 不执行系统级 `sync`，直接退出容器，避免容器关机触发宿主范围 I/O。
 
 控制面 `shutdown` 只负责提交动作，不直接广播，也不创建第二个关机执行者。
 

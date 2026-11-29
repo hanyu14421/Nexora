@@ -155,12 +155,18 @@ static int child_count(void)
     FILE *f = fopen("/proc/1/task/1/children", "r");
     int count = 0;
     int pid;
+    int rc;
 
     if (f == NULL) {
         return -1;
     }
-    while (fscanf(f, "%d", &pid) == 1) {
+    while ((rc = fscanf(f, "%d", &pid)) == 1) {
         count++;
+    }
+    /* EOF after a valid list is the only success case. A read error or a
+     * malformed token must not look like an empty child list. */
+    if (rc != EOF || ferror(f)) {
+        count = -1;
     }
     (void)fclose(f);
     return count;
@@ -209,7 +215,9 @@ static bool wait_until_gone(unsigned timeout_ms, bool own_proc, size_t *reaped)
 
             live = live_proc_count();
             children = child_count();
-            if (live == 0 && children <= 0) {
+            /* -1 means the children file was unreadable, not empty. Only an
+             * explicit zero may shorten the convergence wait. */
+            if (live == 0 && children == 0) {
                 return true;
             }
             if (live == SIZE_MAX) {

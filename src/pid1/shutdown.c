@@ -125,19 +125,20 @@ nx_error nx_pid1_shutdown_request(nx_pid1_shutdown_mode mode, unsigned timeout_m
         return NX_ERR_INVALID_ARGUMENT;
     }
 
-    /* Filesystems need an explicit flush before reboot(). Bound it: a stuck
-     * sync must not turn an orderly shutdown into an indefinite hang. */
-    sync_with_timeout(timeout_ms);
-
     /* A PID namespace init is a container's init, not the host's. Even when a
      * nested user namespace happens to grant CAP_SYS_BOOT, reboot() would
-     * target the host kernel; never issue it from a namespace init. Exiting
-     * PID 1 is how the container ends. */
+     * target the host kernel; never issue it from a namespace init. Exit
+     * before sync too: sync() is system-wide and must not turn a container
+     * shutdown into host-wide I/O. */
     if (namespace_init()) {
         (void)fprintf(stderr, "pid1: %s in PID namespace; exiting container\n",
                       nx_pid1_shutdown_mode_name(mode));
         return NX_OK;
     }
+
+    /* Filesystems need an explicit flush before reboot(). Bound it: a stuck
+     * sync must not turn an orderly shutdown into an indefinite hang. */
+    sync_with_timeout(timeout_ms);
     if (reboot(command) == 0) {
         /* SysV semantics: a successful reboot never returns. */
         return NX_ERR_IO;

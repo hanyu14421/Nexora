@@ -24,6 +24,11 @@ int nx_pid1_signal_take(void)
     return sig;
 }
 
+int nx_pid1_signal_peek(void)
+{
+    return (int)pending_signal;
+}
+
 nx_error nx_pid1_signal_install(void)
 {
     struct sigaction sa;

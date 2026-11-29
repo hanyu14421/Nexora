@@ -9,6 +9,7 @@ BUILD_TESTS ?= OFF
 BUILD_DEV_TOOLS ?= OFF
 LTO ?= ON
 SANITIZE ?=
+INSTALL_SHUTDOWN_ALIASES ?= OFF
 BUILD_DIR ?= build
 GENERATOR ?=
 DESTDIR ?=
@@ -22,7 +23,8 @@ NX_CMAKE_FLAGS = -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
                  -DNEXORA_BUILD_TESTS=$(BUILD_TESTS) \
                  -DNEXORA_BUILD_DEV_TOOLS=$(BUILD_DEV_TOOLS) \
                  -DNEXORA_LTO=$(LTO) \
-                 -DNEXORA_SANITIZE=$(SANITIZE)
+                 -DNEXORA_SANITIZE=$(SANITIZE) \
+                 -DNEXORA_INSTALL_SHUTDOWN_ALIASES=$(INSTALL_SHUTDOWN_ALIASES)
 
 .PHONY: all release debug check check-igr check-all dev install clean distclean configure
 

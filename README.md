@@ -74,7 +74,7 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 
 ### 构建产物
 
-默认构建只生成 **5 个发布二进制**，并额外生成 4 个 Dinit 风格关机命令别名（`poweroff`、`reboot`、`halt`、`shutdown`，均为指向 `nx` 的符号链接）：
+默认构建只生成 **5 个发布二进制**；构建目录额外生成 4 个 Dinit 风格关机命令别名（`poweroff`、`reboot`、`halt`、`shutdown`，均为指向 `nx` 的符号链接），但**默认不安装**，需显式 opt-in：`./configure --enable-install-shutdown-aliases` 或 `cmake -DNEXORA_INSTALL_SHUTDOWN_ALIASES=ON`。
 
 | Nexora | 对应 | 作用 |
 |---|---|---|
@@ -83,7 +83,7 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 | `nx` | `dinitctl` | 统一控制与查询入口：`ctl`、`verify`、`log`/`logs`、`env`、`core`、`service`、`socket`、`timer`、`fdholder`、`runtime` |
 | `nx-check` | `dinit-check` | 只读 Unit 检查，等价于 `nx verify` |
 | `nx-monitor` | `dinit-monitor` | 只订阅 runtime 事件流，不接受 start/stop 等生命周期命令 |
-| `poweroff` / `reboot` / `halt` / `shutdown` | dinit 的关机命令 | 安装为指向 `nx` 的符号链接；按 `argv[0]` 路由到 `nx ctl shutdown <action>`，只是 NXIPC/1 客户端，不直接发信号或调用 `reboot(2)`；默认控制 `/run/nexora/control.sock` |
+| `poweroff` / `reboot` / `halt` / `shutdown` | dinit 的关机命令 | 构建时生成、安装时可选；为指向 `nx` 的符号链接；按 `argv[0]` 路由到 `nx ctl shutdown <action>`，只是 NXIPC/1 客户端，不直接发信号或调用 `reboot(2)`；默认控制 `/run/nexora/control.sock` |
 
 所有模块前端都已经编进 `nx`：默认构建不需要额外程序就能使用 `env`、`core`、`service`、
 `socket`、`timer`、`log`、`fdholder`，发布构建和 Debug 构建的功能集合一致。`nx-manager`、
@@ -112,7 +112,7 @@ make check                  # 构建并运行 unit 测试套件
 make check-igr              # 构建并运行 integration 测试套件
 make check-all              # 运行全部测试
 make dev                    # 额外构建模块诊断前端
-make install                # 安装 5 个发布二进制和 4 个命令别名
+make install                # 安装 5 个发布二进制；默认不安装命令别名
 ```
 
 `./configure` 常用选项：
@@ -120,6 +120,7 @@ make install                # 安装 5 个发布二进制和 4 个命令别名
 ```bash
 ./configure --prefix=/usr --build-type=Debug --enable-tests --enable-dev-tools
 ./configure --sanitize=address,undefined --disable-lto
+./configure --enable-install-shutdown-aliases   # 安装 poweroff/reboot/halt/shutdown 别名
 ```
 
 `make check` / `check-igr` 会自动打开测试；测试额外拉入 `nx-manager`、`nx-fdholder`、
@@ -183,7 +184,7 @@ bash tools/check-core-boundary.sh
 ./build/nx logs --unit-dir=units -n 20
 ```
 
-`poweroff`、`reboot`、`halt`、`shutdown` 是 `nx ctl shutdown ...` 的安装别名：`shutdown` 默认 `poweroff`，可用 `-p`/`-r`/`-h` 选择动作；它们只提交 NXIPC/1 请求，由 `nx-runtime`/PID 1 完成实际关机。别名默认连 `/run/nexora/control.sock`，可用 `--control`、`--state-dir`、`--unit-dir` 或 `NEXORA_CONTROL` 覆盖。
+`poweroff`、`reboot`、`halt`、`shutdown` 是 `nx ctl shutdown ...` 的构建别名：`shutdown` 默认 `poweroff`，可用 `-p`/`-r`/`-h` 选择动作；它们只提交 NXIPC/1 请求，由 `nx-runtime`/PID 1 完成实际关机。别名默认连 `/run/nexora/control.sock`，可用 `--control`、`--state-dir`、`--unit-dir` 或 `NEXORA_CONTROL` 覆盖。安装别名需显式 opt-in；目标路径已有非 Nexora 文件或符号链接时安装会拒绝覆盖。
 
 `--shutdown=poweroff|reboot|halt` 只在 PID 1 模式生效，默认 `poweroff`。PID namespace init 不调用宿主机 `reboot()`，同步后退出让容器结束；宿主机 PID 1 失败则停住，绝不以返回的方式让内核 panic。
 

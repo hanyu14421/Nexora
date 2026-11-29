@@ -81,7 +81,7 @@ static bool runtime_pid1_owns_pid(pid_t pid, void *ctx)
     return nx_manager_owns_pid(&runtime->manager, pid);
 }
 
-int nx_runtime_main(int argc, char **argv, bool require_pid1)
+static int runtime_main_impl(int argc, char **argv, bool require_pid1)
 {
     nx_runtime runtime;
     struct sigaction sa;
@@ -492,4 +492,27 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
         nx_pid1_console_close(&boot_console);
     }
     return err == NX_OK ? 0 : 1;
+}
+
+/* Keep the last-resort guard next to the CLI entry point rather than trusting
+ * every bootstrap/load/start error path to remember the host PID 1 rule. If
+ * the implementation returns for any reason while this process is the host
+ * init, parking is safer than letting the kernel panic on PID 1 exit. */
+int nx_runtime_main(int argc, char **argv, bool require_pid1)
+{
+    int result = runtime_main_impl(argc, argv, require_pid1);
+
+    if (getpid() == 1) {
+        nx_pid1_identity identity;
+
+        nx_pid1_identity_init(&identity);
+        if (nx_pid1_identity_detect(NULL, NULL, &identity) == NX_OK &&
+            identity.scope == NX_PID_SCOPE_HOST_INIT) {
+            (void)fprintf(stderr, "pid1: runtime returned unexpectedly; parking host PID 1\n");
+            for (;;) {
+                (void)pause();
+            }
+        }
+    }
+    return result;
 }

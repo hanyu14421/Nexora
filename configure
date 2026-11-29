@@ -10,6 +10,7 @@ build_tests=OFF
 build_dev_tools=OFF
 lto=ON
 sanitize=""
+install_shutdown_aliases=OFF
 generator=
 
 usage() {
@@ -30,6 +31,10 @@ Generates config.mk for the Nexora Makefile.
       --enable-lto           use link-time optimisation for optimised builds [default]
       --disable-lto          disable link-time optimisation
       --sanitize=LIST        build with sanitizers, e.g. address,undefined
+      --enable-install-shutdown-aliases
+                             opt in to installing poweroff/reboot/halt/shutdown symlinks
+      --disable-install-shutdown-aliases
+                             do not install shutdown aliases [default]
       --generator=NAME       CMake generator, for example Ninja
 USAGE
 }
@@ -48,6 +53,8 @@ for arg in "$@"; do
         --enable-lto) lto=ON ;;
         --disable-lto) lto=OFF ;;
         --sanitize=*) sanitize=${arg#*=} ;;
+        --enable-install-shutdown-aliases) install_shutdown_aliases=ON ;;
+        --disable-install-shutdown-aliases) install_shutdown_aliases=OFF ;;
         --generator=*) generator=${arg#*=} ;;
         *) echo "configure: unknown option '$arg'" >&2; usage >&2; exit 2 ;;
     esac
@@ -61,8 +68,9 @@ BUILD_TESTS := $build_tests
 BUILD_DEV_TOOLS := $build_dev_tools
 LTO := $lto
 SANITIZE := $sanitize
+INSTALL_SHUTDOWN_ALIASES := $install_shutdown_aliases
 GENERATOR := $generator
 MK
 
 echo "configure: wrote config.mk"
-echo "  prefix=$prefix build_type=$build_type werror=$werror tests=$build_tests dev_tools=$build_dev_tools lto=$lto sanitize=$sanitize"
+echo "  prefix=$prefix build_type=$build_type werror=$werror tests=$build_tests dev_tools=$build_dev_tools lto=$lto sanitize=$sanitize install_shutdown_aliases=$install_shutdown_aliases"

@@ -32,6 +32,10 @@ nx_error nx_pid1_signal_install(void);
  * Safe to call from the main loop, never from a signal handler. */
 int nx_pid1_signal_take(void);
 
+/* Inspect a pending termination signal without clearing it. Used by the
+ * recovery prompt so a blocking console read can yield to PID 1 shutdown. */
+int nx_pid1_signal_peek(void);
+
 /* Forward a signal now. SERVICE requires a positive pid other than PID 1;
  * ALL uses kill(-1) and is therefore restricted to PID 1. */
 nx_error nx_pid1_signal_forward_request(const nx_pid1_signal_forward *request);

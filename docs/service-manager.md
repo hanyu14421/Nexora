@@ -1035,9 +1035,10 @@ Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有
 `shutdown [poweroff|reboot|halt]` 请求有序停机；普通 `nx-runtime` 只停止服务并退出，PID 1
 入口在服务停止后收敛可见 PID namespace 内剩余进程，再按动作执行最终 `sync()` 与 `reboot()`。
 
-安装的 `poweroff`、`reboot`、`halt`、`shutdown` 不是独立 ELF，而是指向 `nx` 的符号链接；`nx`
+构建出的 `poweroff`、`reboot`、`halt`、`shutdown` 不是独立 ELF，而是指向 `nx` 的符号链接；`nx`
 按 `argv[0]` 等价转发到 `nx ctl shutdown ...`（`shutdown` 默认 `poweroff`，`-p`/`-r`/`-h` 选择动作），
-不绕过 runtime 直接 `kill` 或调用 `reboot(2)`。
+不绕过 runtime 直接 `kill` 或调用 `reboot(2)`。安装别名默认关闭，需显式
+`--enable-install-shutdown-aliases`；目标路径已有非 Nexora 文件或链接时拒绝覆盖。
 
 `subscribe [since=N]` 持续输出 `EVENT ...`（以及 `EVENT gap`），Ctrl-C/SIGTERM 结束并返回 0；
 `--once` 只输出下一条事件后退出，适合脚本。`since=N` 可重放事件环内的记录，`since=0` 从环中

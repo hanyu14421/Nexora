@@ -225,6 +225,14 @@ void nx_runtime_recovery_step(nx_runtime *runtime)
                                   ? "boot target did not reach running before deadline"
                                   : "boot target stopped without reaching running");
         }
+        if (!runtime->boot_reached_running && !runtime->boot_failed &&
+            now >= runtime->boot_start_deadline_ms) {
+            /* The manager may stay STARTING/queued without a terminal state;
+             * the boot budget must still end the transaction. */
+            runtime->boot_failed = true;
+            runtime->recovery_requested = true;
+            set_reason(runtime, "boot target did not reach running before deadline");
+        }
     } else if (runtime->boot_requested && runtime->boot_reached_running &&
                !runtime->boot_failed) {
         state = nx_manager_state(&runtime->manager, runtime->boot_unit);
@@ -243,6 +251,11 @@ void nx_runtime_recovery_step(nx_runtime *runtime)
         choice = runtime->recovery_prompt(runtime->recovery_prompt_ctx,
                                           runtime->recovery_reason,
                                           runtime->recovery_unit[0] != '\0');
+        if (choice == NX_RECOVERY_PROMPT_ABORTED) {
+            /* Let the main loop process the pending lifecycle signal. */
+            runtime->recovery_prompted = false;
+            return;
+        }
         switch (choice == 0 ? 0 : tolower(choice)) {
         case 'r':
             (void)nx_runtime_request_shutdown(runtime, "reboot");
@@ -283,10 +296,15 @@ void nx_runtime_recovery_step(nx_runtime *runtime)
         runtime->recovery_active = false;
         runtime->recovery_done = true;
         recovery_emit(runtime, runtime->recovery_unit, NX_ERR_IO, "recovery service failed");
-    } else if (runtime->recovery_reached_running && state == NX_SERVICE_STOPPED &&
+    } else if (state == NX_SERVICE_STOPPED &&
                !nx_manager_service_busy(&runtime->manager, runtime->recovery_unit)) {
-        runtime->recovery_active = false;
-        runtime->recovery_done = true;
-        recovery_emit(runtime, runtime->recovery_unit, NX_OK, "recovery service exited");
+        if (runtime->recovery_reached_running) {
+            runtime->recovery_active = false;
+            runtime->recovery_done = true;
+            recovery_emit(runtime, runtime->recovery_unit, NX_OK,
+                          "recovery service exited");
+        } else {
+            fail_closed(runtime, "recovery service stopped before reaching running");
+        }
     }
 }
