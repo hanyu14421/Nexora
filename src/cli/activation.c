@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "frontends.h"
 #include "nexora/activation/socket.h"
 #include "nexora/service/manager.h"
 
@@ -69,7 +70,7 @@ static void print_listeners(const nx_activation *act)
     }
 }
 
-int main(int argc, char **argv)
+int nx_activation_cli(int argc, char **argv)
 {
     nx_manager mgr;
     nx_activation act;
@@ -142,3 +143,10 @@ int main(int argc, char **argv)
     (void)nx_manager_shutdown(&mgr);
     return 0;
 }
+
+#ifdef NX_FRONTEND_STANDALONE
+int main(int argc, char **argv)
+{
+    return nx_activation_cli(argc, argv);
+}
+#endif

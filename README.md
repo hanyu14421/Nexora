@@ -80,13 +80,14 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 | Nexora | dinit 对应 | 作用 |
 |---|---|---|
 | `nx-runtime` | `dinit` | 唯一的事件循环守护进程：Service、Socket、Timer、日志、NXIPC |
-| `nx` | `dinitctl` | 统一控制与查询入口：`ctl`、`verify`、`logs`、`runtime` |
+| `nx` | `dinitctl` | 统一控制与查询入口：`ctl`、`verify`、`log`/`logs`、`env`、`core`、`service`、`socket`、`timer`、`fdholder`、`runtime` |
 | `nx-check` | `dinit-check` | 只读 Unit 检查，等价于 `nx verify` |
 | `nx-monitor` | `dinit-monitor` | 只订阅 runtime 事件流，不接受 start/stop 等生命周期命令 |
 
-`nx-manager`、`nx-fdholder`、`nx-log`、`nx-envinfo` 是测试直接调用的支撑程序；
-`nx-core-view`、`nx-activate`、`nx-timer` 属于额外开发工具。它们都不进入默认构建，也不安装。
-`NEXORA_BUILD_TESTS=ON` 只额外构建测试实际用到的四个支撑程序，不再一次性打开全部开发前端。
+所有模块前端都已经编进 `nx`：默认构建不需要额外程序就能使用 `env`、`core`、`service`、
+`socket`、`timer`、`log`、`fdholder`，发布构建和 Debug 构建的功能集合一致。`nx-manager`、
+`nx-fdholder`、`nx-log`、`nx-envinfo` 等独立可执行文件只是测试和 `make dev` 使用的薄包装，
+用于保留各自的进程身份与旧调用方式；它们不安装。
 
 ### 优化与构建类型
 
@@ -120,8 +121,8 @@ make install                # 安装 4 个发布二进制
 ./configure --sanitize=address,undefined --disable-lto
 ```
 
-`make check` / `check-igr` 会自动打开测试；测试只额外拉入 `nx-manager`、`nx-fdholder`、
-`nx-log`、`nx-envinfo` 四个被直接调用的支撑程序，其余开发前端仍需 `--enable-dev-tools`。测试与发布
+`make check` / `check-igr` 会自动打开测试；测试额外拉入 `nx-manager`、`nx-fdholder`、
+`nx-log`、`nx-envinfo` 四个独立包装程序，其余开发前端仍需 `--enable-dev-tools`。测试与发布
 二进制使用同一套 CMake 目标，不维护第二套编译图。
 
 测试套件的两层划分与 dinit 的 `make check` / `make check-igr` 对齐：`check` 跑 unit 标签，
@@ -176,16 +177,20 @@ bash tools/check-core-boundary.sh
 ./build/nx logs --unit-dir=units -n 20
 ```
 
-`make dev` 后可用模块前端（不安装）：
+模块前端直接由 `nx` 提供，默认构建即可使用，不需要 `make dev`：
 
 ```bash
-./build/nx-envinfo --evidence
-./build/nx-core-view
-./build/nx-manager units list
-./build/nx-activate units
-./build/nx-timer units state
-./build/nx-log --file /tmp/nexora.log --unit web --level warn -n 20
+./build/nx env --evidence
+./build/nx core
+./build/nx service units list
+./build/nx socket units
+./build/nx timer units state
+./build/nx log --file /tmp/nexora.log --unit web --level warn -n 20
+./build/nx fdholder --help
 ```
+
+`make dev` 仍会生成 `nx-envinfo`、`nx-manager`、`nx-activate`、`nx-timer` 等独立包装程序，
+便于按旧路径直接调用；这些包装程序不安装。
 
 命令参数和运行前提以对应程序的帮助信息及设计文档为准。
 

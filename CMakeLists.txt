@@ -286,8 +286,19 @@ nx_apply_warnings(nexora_check)
 #   nx          unified control/query entry point
 #   nx-check    read-only unit checker
 #   nx-monitor  runtime event stream subscriber
-add_executable(nx src/cli/nx.c src/cli/nx-ctl.c src/cli/log.c)
-target_link_libraries(nx PRIVATE nexora_check nexora_log)
+add_executable(nx
+    src/cli/nx.c
+    src/cli/nx-ctl.c
+    src/cli/log.c
+    src/cli/env-report.c
+    src/cli/core-view.c
+    src/cli/service-manager.c
+    src/cli/activation.c
+    src/cli/timer.c
+    src/cli/fdholder.c)
+target_link_libraries(nx PRIVATE
+    nexora_check nexora_log nexora_environment nexora_smcore_adapter
+    nexora_service nexora_activation nexora_timer)
 nx_apply_warnings(nx)
 
 add_executable(nx-check src/cli/nx-check.c)
@@ -303,23 +314,23 @@ nx_apply_warnings(nx-runtime)
 
 install(TARGETS nx nx-check nx-monitor nx-runtime RUNTIME DESTINATION bin)
 
-# Module front ends are diagnostic/dedicated-process tools. They are not part
-# of the release set; `make dev` or NEXORA_BUILD_DEV_TOOLS=ON builds them.
-# The test suite invokes these four front ends directly. Build them whenever
-# tests are requested; other module front ends stay behind NEXORA_BUILD_DEV_TOOLS
-# so a test build does not inflate the installable/release binary set.
+# The module front ends are compiled into `nx` above, so Release and Debug
+# builds expose the same functionality without extra executables. These targets
+# are thin standalone wrappers for tests and `make dev`; none of them is installed,
+# keeping the release set at four binaries.
 if(NEXORA_BUILD_DEV_TOOLS OR NEXORA_BUILD_TESTS)
-  target_compile_definitions(nx PRIVATE NEXORA_DEV_TOOLS=1)
-
   add_executable(nx-envinfo src/cli/env-report.c)
+  target_compile_definitions(nx-envinfo PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-envinfo PRIVATE nexora_environment)
   nx_apply_warnings(nx-envinfo)
 
   add_executable(nx-manager src/cli/service-manager.c)
+  target_compile_definitions(nx-manager PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-manager PRIVATE nexora_service)
   nx_apply_warnings(nx-manager)
 
   add_executable(nx-fdholder src/cli/fdholder.c)
+  target_compile_definitions(nx-fdholder PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-fdholder PRIVATE nexora_activation)
   nx_apply_warnings(nx-fdholder)
 
@@ -330,14 +341,17 @@ endif()
 
 if(NEXORA_BUILD_DEV_TOOLS)
   add_executable(nx-core-view src/cli/core-view.c)
+  target_compile_definitions(nx-core-view PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-core-view PRIVATE nexora_smcore_adapter)
   nx_apply_warnings(nx-core-view)
 
   add_executable(nx-activate src/cli/activation.c)
+  target_compile_definitions(nx-activate PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-activate PRIVATE nexora_activation)
   nx_apply_warnings(nx-activate)
 
   add_executable(nx-timer src/cli/timer.c)
+  target_compile_definitions(nx-timer PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-timer PRIVATE nexora_timer)
   nx_apply_warnings(nx-timer)
 endif()

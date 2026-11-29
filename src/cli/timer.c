@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "frontends.h"
 #include "nexora/service/manager.h"
 #include "nexora/timer/timer.h"
 
@@ -25,7 +26,7 @@ static void usage(const char *argv0)
                   argv0);
 }
 
-int main(int argc, char **argv)
+int nx_timer_cli(int argc, char **argv)
 {
     nx_manager mgr;
     nx_timers timers;
@@ -93,3 +94,10 @@ int main(int argc, char **argv)
     (void)nx_manager_shutdown(&mgr);
     return 0;
 }
+
+#ifdef NX_FRONTEND_STANDALONE
+int main(int argc, char **argv)
+{
+    return nx_timer_cli(argc, argv);
+}
+#endif

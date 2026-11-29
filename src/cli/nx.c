@@ -14,6 +14,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "frontends.h"
 #include "nx-ctl.h"
 #include "log-cli.h"
 #include "nexora/check/check.h"
@@ -26,21 +27,21 @@
 
 typedef struct {
     const char *command;
-    const char *binary;
+    const char *binary;              /* delegated executable, or NULL */
+    int (*run)(int argc, char **argv); /* built-in implementation, or NULL */
     const char *summary;
 } nx_subcommand;
 
 static const nx_subcommand nx_commands[] = {
-#ifdef NEXORA_DEV_TOOLS
-    {"env", "nx-envinfo", "print the detected Linux environment"},
-    {"core", "nx-core-view", "print the core environment view and policy"},
-    {"service", "nx-manager", "service operations: list, status, plan, start, stop, restart"},
-    {"socket", "nx-activate", "socket activation runtime and listener status"},
-    {"timer", "nx-timer", "timer units: triggers, state and polling"},
-    {"log", "nx-log", "query and follow the JSON Lines log"},
-    {"fdholder", "nx-fdholder", "s6 style fd holding daemon and client"},
-#endif
-    {"runtime", "nx-runtime", "unified runtime: manager + socket + timer + ipc"},
+    {"env", NULL, nx_env_cli, "print the detected Linux environment"},
+    {"core", NULL, nx_core_view_cli, "print the core environment view and policy"},
+    {"service", NULL, nx_service_cli,
+     "service operations: list, status, plan, start, stop, restart"},
+    {"socket", NULL, nx_activation_cli, "socket activation runtime and listener status"},
+    {"timer", NULL, nx_timer_cli, "timer units: triggers, state and polling"},
+    {"log", NULL, nx_log_cli, "query and follow the JSON Lines log"},
+    {"fdholder", NULL, nx_fdholder_cli, "s6 style fd holding daemon and client"},
+    {"runtime", "nx-runtime", NULL, "unified runtime: manager + socket + timer + ipc"},
 };
 
 static void nx_overview(FILE *out)
@@ -63,11 +64,8 @@ static void nx_overview(FILE *out)
                       nx_commands[i].summary);
     }
     (void)fprintf(out,
-                  "\nEach command accepts -h/--help. `nx verify`, `nx ctl` and `nx logs` are\n"
-                  "built in;\n"
-                  "the other commands delegate to their module front end, which keeps\n"
-                  "its own arguments, output and exit codes. Long running daemons stay\n"
-                  "separate binaries because they need their own process identity.\n"
+                  "\nEach command accepts -h/--help. All query and control front ends are\n"
+                  "built into nx; only the runtime daemon stays a separate executable.\n"
                   "\nexit codes: 0 success, 1 operation failed, 2 usage error\n");
 }
 
@@ -207,8 +205,11 @@ static int nx_delegate(const nx_subcommand *command, int argc, char **argv)
     char *child_argv[32];
     int i;
 
+    if (command->run != NULL) {
+        return command->run(argc - 1, argv + 1);
+    }
     if (command->binary == NULL) {
-        (void)fprintf(stderr, "nx: %s is built in and must not be delegated\n", command->command);
+        (void)fprintf(stderr, "nx: %s has no implementation\n", command->command);
         return 127;
     }
     if (!nx_sibling_path(command->binary, path, sizeof(path)) || access(path, X_OK) != 0) {

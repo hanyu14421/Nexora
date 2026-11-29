@@ -3,6 +3,7 @@
  * This is a diagnostic front end. It only reads; it never changes host state
  * and exits with 0 even when the answer is Unknown, because Unknown is a
  * valid, honest result rather than a failure. */
+#include "frontends.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -72,7 +73,7 @@ static void nx_print_environment(const nx_environment *env)
     printf("\npartial               : %s\n", env->partial ? "yes" : "no");
 }
 
-int main(int argc, char **argv)
+int nx_env_cli(int argc, char **argv)
 {
     nx_environment env;
     nx_pid1_identity identity;
@@ -115,3 +116,10 @@ int main(int argc, char **argv)
     }
     return 0;
 }
+
+#ifdef NX_FRONTEND_STANDALONE
+int main(int argc, char **argv)
+{
+    return nx_env_cli(argc, argv);
+}
+#endif
