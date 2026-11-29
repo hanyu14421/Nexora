@@ -2,6 +2,9 @@ name: deep-ci
 
 # ChatGPT-owned verification workflow.
 # Manual-only by design. The ref input is the exact source under test.
+# GitHub requires a workflow_dispatch file to exist on the default branch
+# before the Actions UI/API can dispatch it. Keep this file on this branch;
+# do not silently add a second copy to main without repository-owner approval.
 on:
   workflow_dispatch:
     inputs:
@@ -247,7 +250,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:/src" -w /src \
             chimeralinux/chimera:latest sh -euxc '
               apk update
-              apk add cmake clang lld llvm musl-devel make ninja
+              apk add cmake clang lld llvm musl-devel ninja
               export CC=clang
               clang --version
               cmake -S . -B build-chimera -G Ninja \
@@ -275,11 +278,11 @@ jobs:
           set -euo pipefail
           docker run --rm --platform linux/386 \
             -v "$GITHUB_WORKSPACE:/src" -w /src \
-            i386/debian:bookworm sh -euxc '
+            debian:bookworm sh -euxc '
               apt-get update
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
                 build-essential cmake ninja-build
-              gcc -m32 -v
+              gcc -dumpmachine | grep -Eq 'i[3-6]86'
               cmake -S . -B build-i386 -G Ninja \
                 -DCMAKE_BUILD_TYPE=Debug \
                 -DCMAKE_C_COMPILER=gcc \
