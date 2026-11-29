@@ -130,6 +130,6 @@ summary: 9 unit file(s), 6 error(s), 1 warning(s), 0 unverified
 
 ## 与统一入口的关系
 
-`nx` 是统一入口：`help` 与 `verify` 内建，其余子命令（`env`/`core`/`service`/`socket`/`timer`/`log`/`fdholder`/`runtime`）委派给各自模块的前端程序，保留它们原有的参数、输出与退出码。需要独立进程身份或独立部署的常驻组件（manager、runtime、fdholder、log 查询）仍作为单独二进制存在，这是 issue 第 9 节允许的例外。
+`nx` 是统一入口：`help`、`verify`、`ctl`、`logs` 以及 `env`/`core`/`service`/`socket`/`timer`/`log`/`fdholder` 全部内建，模块前端不再需要单独安装。`nx-runtime` 仍作为独立守护进程存在；`nx-manager` 等独立包装程序只在测试或 `make dev` 时构建。
 
 `nx help` 输出总览；`nx <命令> -h` 由被委派的前端程序打印它自己的帮助。

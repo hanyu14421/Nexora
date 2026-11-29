@@ -31,7 +31,7 @@
 ### 尚未完成的工作
 
 - 日志子系统已支持 Manager 事件与受管服务/实例 stdout/stderr 的结构化记录和查询；`Accept=yes` handler 仍可保留独立原始日志镜像。
-- `nx` 已是统一入口，`help`、`verify` 与 `ctl` 内建；其余子命令委派给各模块前端程序（保留原参数与退出码），按子命令分层的帮助内容仍是部分实现。
+- `nx` 已是统一入口，`help`、`verify`、`ctl`、`logs` 与 `env`/`core`/`service`/`socket`/`timer`/`log`/`fdholder` 全部内建；只保留 `nx-runtime` 作为独立守护进程。每个子命令可用 `-h/--help` 查看自己的参数。
 - cgroup 资源限制与统计尚未实现。
 - PID 1 bootstrap、reaper、shutdown 等接口目前属于预留范围。
 - Unit 指令、Socket 和 Timer 的支持范围并不等同于完整 systemd 兼容性。
@@ -259,12 +259,12 @@ Service=web
 启动：
 
 ```bash
-./build/nx-activate units
+./build/nx socket units
 ```
 
 当前实现覆盖 TCP/UDP、Unix stream/datagram、多个 socket 关联同一 service，以及文档所列的 connection handler、IPv6、fd handoff 和 fdholder 能力子集。
 
-对于 s6 风格 fdholder，可使用 `nx-fdholder serve` 启动 daemon，并通过 `nx-fdholder bind` 在独立进程中提前 bind 和保存 listener。
+对于 s6 风格 fdholder，可使用 `nx fdholder serve` 启动 daemon，并通过 `nx fdholder bind` 在独立进程中提前 bind 和保存 listener。
 
 Socket 的配置语义、fd 布局、身份校验和限制见 [Service Manager 设计文档](docs/service-manager.md)。
 
@@ -285,7 +285,7 @@ Unit=backup.service
 运行：
 
 ```bash
-./build/nx-timer units ./state
+./build/nx timer units ./state
 ```
 
 当前实现包括相对时间触发、多个 OnCalendar 表达式、日历范围/列表/步长、随机延迟、Persistent stamp、AccuracySec，以及时钟和时区变化处理的已实现子集。
