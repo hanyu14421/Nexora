@@ -309,12 +309,14 @@ uint64_t nx_manager_job_wait_ms(const nx_manager *mgr);
  * packet and the same descriptor planner in the process layer. A non-NULL
  * packet transfers fd ownership on entry; every path closes them, including
  * an invalid manager. A NULL packet carries no fds and is rejected without
- * side effects. */
-nx_error nx_manager_start_activation(nx_manager *mgr, const nx_activation_packet *packet);
+ * side effects. The parameter is intentionally non-const because rejection
+ * paths clear fd_count and mark descriptors closed, so callers must not pass
+ * a read-only or static packet. */
+nx_error nx_manager_start_activation(nx_manager *mgr, nx_activation_packet *packet);
 /* Runtime variant: transfers packet ownership and returns without waiting for
  * the start job to reach its terminal state. */
 nx_error nx_manager_start_activation_async(nx_manager *mgr,
-                                           const nx_activation_packet *packet);
+                                           nx_activation_packet *packet);
 size_t nx_manager_instance_count(const nx_manager *mgr);
 size_t nx_manager_instance_count_service(const nx_manager *mgr, const char *service);
 nx_service_state nx_manager_instance_state(const nx_manager *mgr, const char *name);

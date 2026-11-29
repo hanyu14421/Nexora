@@ -484,7 +484,9 @@ per-instance `ExecStartPre/Post`、实例级冲突解析或独立的依赖生命
 4. `nx_manager_start_activation()` 是唯一公开入口：`kind=SERVICE` 走长驻服务生命周期，
    `kind=CONNECTION` 走受管 transient handler 生命周期。差异只在生命周期类别，fd 交付模型完全
    相同；依赖服务不会拿到目标 service 的 socket fd。长驻 service 已在运行时新 fd 会被关闭；
-   `STOPPING` 或已有 pending fd 返回 `NX_ERR_CONFLICT`。
+   `STOPPING` 或已有 pending fd 返回 `NX_ERR_CONFLICT`。参数类型是
+   `nx_activation_packet *` 而不是 const：入口即转移 FD 所有权，拒绝路径也会 close 并清空
+   `fd_count`，调用方不能传只读或静态 packet。
 5. process 层只有一个 `nx_proc_spawn_plan()`：`nx_fd_plan_from_packet()` 先把所有 source fd
    `F_DUPFD` 到目标区间之外，再统一 `dup2()` 到 target。SERVICE 的 listener 依次到 `3..3+N-1`，
    导出 `LISTEN_FDS` 与冒号分隔的 `LISTEN_FDNAMES`；CONNECTION+SYSTEMD 到 fd 3，导出

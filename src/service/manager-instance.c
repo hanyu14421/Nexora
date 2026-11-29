@@ -273,7 +273,7 @@ static nx_error restart_instance(nx_manager *mgr, nx_instance *inst, uint64_t no
     return spawn_instance(mgr, inst);
 }
 
-nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_packet *packet)
+nx_error nx_mgr_start_connection_packet(nx_manager *mgr, nx_activation_packet *packet)
 {
     nx_service *base = NULL;
     nx_instance *slot = NULL;
@@ -287,7 +287,7 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_pac
 
     if (mgr == NULL || packet == NULL || packet->kind != NX_ACTIVATION_CONNECTION ||
         packet->fd_count != 1 || packet->fds[0] < 0) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         return NX_ERR_INVALID_ARGUMENT;
     }
     limit = packet->max_handlers == 0 ? NX_INSTANCE_MAX : packet->max_handlers;
@@ -305,7 +305,7 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_pac
             char base_name[NX_UNIT_NAME_MAX];
             size_t n = (size_t)(at - lookup) + 1;
             if (n >= sizeof(base_name)) {
-                nx_activation_packet_close((nx_activation_packet *)packet);
+                nx_activation_packet_close(packet);
                 instance_set_error(mgr, "template name too long for '%s'", packet->service);
                 return NX_ERR_INVALID_ARGUMENT;
             }
@@ -315,14 +315,14 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_pac
         }
     }
     if (base == NULL) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         instance_set_error(mgr, "connection handler refers to unknown service '%s'",
                            packet->service);
         return NX_ERR_NOT_FOUND;
     }
     if (nx_manager_instance_count_service(mgr, base->unit.name) >= limit ||
         nx_manager_instance_count(mgr) >= NX_INSTANCE_MAX) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         instance_set_error(mgr, "connection limit reached for '%s'", packet->service);
         return NX_ERR_CONFLICT;
     }
@@ -333,7 +333,7 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_pac
         }
     }
     if (slot == NULL) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         instance_set_error(mgr, "no free connection handler slot for '%s'", packet->service);
         return NX_ERR_CONFLICT;
     }
@@ -355,7 +355,7 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_pac
     }
     err = nx_mgr_start_dependency_closure_for(mgr, &template_unit, slot);
     if (err != NX_OK) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         memset(slot, 0, sizeof(*slot));
         nx_output_init(&slot->output);
         slot->connection.fd_count = 0;

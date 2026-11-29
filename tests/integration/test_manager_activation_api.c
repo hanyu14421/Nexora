@@ -40,6 +40,8 @@ static void nx_test_null_manager_closes_packet(void)
     (void)snprintf(packet.service, sizeof(packet.service), "web");
     NX_CHECK_INT(nx_manager_start_activation(NULL, &packet), NX_ERR_INVALID_ARGUMENT);
     expect_closed(pipefd[0]);
+    NX_CHECK_INT(packet.fd_count, 0);
+    NX_CHECK_INT(packet.fds[0], -1);
     (void)close(pipefd[1]);
 
     NX_CHECK_INT(pipe(pipefd), 0);
@@ -51,6 +53,8 @@ static void nx_test_null_manager_closes_packet(void)
     NX_CHECK_INT(nx_manager_start_activation_async(NULL, &packet),
                  NX_ERR_INVALID_ARGUMENT);
     expect_closed(pipefd[0]);
+    NX_CHECK_INT(packet.fd_count, 0);
+    NX_CHECK_INT(packet.fds[0], -1);
     (void)close(pipefd[1]);
 }
 

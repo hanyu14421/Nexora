@@ -204,7 +204,7 @@ static int setup_units(const char *root, const char *socket_name, const char *so
     return setenv("NX_ECHO_LOG", log_path, 1) == 0;
 }
 
-static nx_error start_request(nx_manager *mgr, const nx_activation_request *req)
+static nx_error start_request(nx_manager *mgr, nx_activation_request *req)
 {
     return nx_manager_start_activation(mgr, req);
 }

@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <unistd.h>
 
-static nx_error start_service_packet(nx_manager *mgr, const nx_activation_packet *packet,
+static nx_error start_service_packet(nx_manager *mgr, nx_activation_packet *packet,
                                      bool async_start)
 {
     nx_service *svc;
@@ -13,28 +13,28 @@ static nx_error start_service_packet(nx_manager *mgr, const nx_activation_packet
     nx_error err;
 
     if (packet->fd_count > NX_ACTIVATION_FD_MAX) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         return NX_ERR_INVALID_ARGUMENT;
     }
     for (i = 0; i < packet->fd_count; i++) {
         if (packet->fds[i] < 0) {
-            nx_activation_packet_close((nx_activation_packet *)packet);
+            nx_activation_packet_close(packet);
             return NX_ERR_INVALID_ARGUMENT;
         }
     }
     svc = nx_mgr_find_service(mgr, packet->service);
     if (svc == NULL) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "unknown unit '%s'",
                        packet->service);
         return NX_ERR_NOT_FOUND;
     }
     if (nx_lifecycle_state(&svc->life) == NX_SERVICE_RUNNING || nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         return NX_OK;
     }
     if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPING || svc->activation.fd_count > 0) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
                        "unit '%s' is busy and cannot accept activation", packet->service);
         return NX_ERR_CONFLICT;
@@ -53,13 +53,13 @@ static nx_error start_service_packet(nx_manager *mgr, const nx_activation_packet
     return err;
 }
 
-nx_error nx_manager_start_activation(nx_manager *mgr, const nx_activation_packet *packet)
+nx_error nx_manager_start_activation(nx_manager *mgr, nx_activation_packet *packet)
 {
     if (packet == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (mgr == NULL) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (packet->kind == NX_ACTIVATION_SERVICE) {
@@ -68,18 +68,18 @@ nx_error nx_manager_start_activation(nx_manager *mgr, const nx_activation_packet
     if (packet->kind == NX_ACTIVATION_CONNECTION) {
         return nx_mgr_start_connection_packet(mgr, packet);
     }
-    nx_activation_packet_close((nx_activation_packet *)packet);
+    nx_activation_packet_close(packet);
     return NX_ERR_INVALID_ARGUMENT;
 }
 
 nx_error nx_manager_start_activation_async(nx_manager *mgr,
-                                           const nx_activation_packet *packet)
+                                           nx_activation_packet *packet)
 {
     if (packet == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (mgr == NULL) {
-        nx_activation_packet_close((nx_activation_packet *)packet);
+        nx_activation_packet_close(packet);
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (packet->kind == NX_ACTIVATION_SERVICE) {
@@ -90,6 +90,6 @@ nx_error nx_manager_start_activation_async(nx_manager *mgr,
     if (packet->kind == NX_ACTIVATION_CONNECTION) {
         return nx_mgr_start_connection_packet(mgr, packet);
     }
-    nx_activation_packet_close((nx_activation_packet *)packet);
+    nx_activation_packet_close(packet);
     return NX_ERR_INVALID_ARGUMENT;
 }

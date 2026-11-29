@@ -103,6 +103,6 @@ nx_stop_result nx_mgr_stop_process(nx_proc *proc, bool *has_proc, uint64_t deadl
                                    bool *timeout_hit);
 unsigned nx_mgr_poll_instances(nx_manager *mgr);
 nx_error nx_mgr_stop_instances(nx_manager *mgr);
-nx_error nx_mgr_start_connection_packet(nx_manager *mgr, const nx_activation_packet *packet);
+nx_error nx_mgr_start_connection_packet(nx_manager *mgr, nx_activation_packet *packet);
 
 #endif /* NEXORA_SERVICE_MANAGER_INTERNAL_H */
