@@ -7,14 +7,13 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-
-#define NX_CONVERGE_CHILDREN_MAX 512
 
 static void tick(unsigned ms)
 {
@@ -116,22 +115,33 @@ static void broadcast_signal(int sig)
     (void)kill(-1, SIGCONT);
 }
 
-/* 0 = no children, >0 = child count, -1 = unreadable. */
-static int child_count(void)
+/* Count live processes other than PID 1 that /proc can see. Empty cmdline
+ * means a kernel thread or an already-dead task; both are not kill targets. */
+static size_t live_proc_count(void)
 {
-    FILE *f = fopen("/proc/1/task/1/children", "r");
-    int count = 0;
-    int pid;
+    DIR *dir;
+    struct dirent *entry;
+    size_t count = 0;
 
-    if (f == NULL) {
-        return -1;
+    dir = opendir("/proc");
+    if (dir == NULL) {
+        return SIZE_MAX;
     }
-    while (fscanf(f, "%d", &pid) == 1) {
-        if (count < NX_CONVERGE_CHILDREN_MAX) {
+    while ((entry = readdir(dir)) != NULL) {
+        char *end = NULL;
+        long pid;
+
+        errno = 0;
+        pid = strtol(entry->d_name, &end, 10);
+        if (errno != 0 || end == entry->d_name || *end != '\0' ||
+            pid <= 1 || pid == (long)getpid()) {
+            continue;
+        }
+        if (!kernel_or_dead_process((pid_t)pid)) {
             count++;
         }
     }
-    (void)fclose(f);
+    (void)closedir(dir);
     return count;
 }
 
@@ -166,7 +176,7 @@ static bool wait_until_gone(unsigned timeout_ms, bool own_proc, size_t *reaped)
     unsigned waited = 0;
 
     while (waited <= timeout_ms) {
-        int children;
+        size_t live;
 
         reap_children(reaped);
         if (!own_proc) {
@@ -174,11 +184,11 @@ static bool wait_until_gone(unsigned timeout_ms, bool own_proc, size_t *reaped)
                 return true;
             }
         } else {
-            children = child_count();
-            if (children == 0) {
+            live = live_proc_count();
+            if (live == 0) {
                 return true;
             }
-            if (children < 0) {
+            if (live == SIZE_MAX) {
                 own_proc = false;
             }
         }

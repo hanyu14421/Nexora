@@ -78,7 +78,7 @@ OpenRC 的全局广播适合“init 拥有整台机器”的模型。Nexora 吸�
 - 孤儿回收继续使用 ownership filter，不靠广播抢 manager 的 child；
 - 只有服务停止成功、阶段进入 `SHUTDOWN` 后，才调用 `nx_pid1_shutdown_converge()`；
 - 广播先 `SIGSTOP`，再用 `/proc` 枚举跳过 PID 1、内核线程和空 cmdline 进程后发送 TERM/KILL，最后 `SIGCONT`；范围是当前可见 PID namespace；
-- 先 SIGTERM，窗口结束再 SIGKILL；每轮都回收直接 child，避免僵尸让收敛窗口空转；
+- 先 SIGTERM，窗口结束再 SIGKILL；每轮回收直接 child，并用 `/proc` 统计仍存活的非 PID 1 进程，避免只凭 child 数提前判定收敛完成；
 - `/proc` 不属于当前 PID namespace 时不读取 `/proc/1`，避免把宿主 init 的 children 当成本命名空间进程。
 
 控制面 `shutdown` 只负责提交动作，不直接广播，也不创建第二个关机执行者。
