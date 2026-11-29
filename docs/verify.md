@@ -46,7 +46,7 @@ Service 的依赖列表可以写 `db`、`db.service`、`web.socket`、`job.timer
 - 未知 section 或代码块之后不会沿用上一个 section 的 key 表；
 - 读取或写回失败的文件保持原样，其他文件继续修复。
 
-写回采用 `realpath` 后的目标文件 + 同目录临时文件 + `rename`，保留原文件权限位；没有实际改动的文件不会被重写。日志形如：
+写回采用 `realpath` 后的目标文件 + 同目录临时文件 + `fsync` + `rename` + 父目录 `fsync`，保留原文件权限位；`rename` 只保证原子可见，父目录 `fsync` 成功才把提交推进到崩溃持久化。没有实际改动的文件不会被重写。日志形如：
 
 ```
 fixed units/web.service:2: directive typo 'execstart' -> ExecStart

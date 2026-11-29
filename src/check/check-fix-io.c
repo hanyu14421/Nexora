@@ -84,6 +84,39 @@ void nx_fix_set_fsync_hook(nx_fix_fsync_hook hook)
     fsync_hook = hook;
 }
 
+/* Make the rename durable across a crash, not merely atomically visible. */
+static int sync_parent_dir(const char *resolved)
+{
+    char parent[NX_FIX_PATH_MAX];
+    const char *slash = strrchr(resolved, '/');
+    int dfd;
+    int rc;
+
+    if (slash == NULL) {
+        (void)snprintf(parent, sizeof(parent), ".");
+    } else if (slash == resolved) {
+        (void)snprintf(parent, sizeof(parent), "/");
+    } else {
+        size_t n = (size_t)(slash - resolved);
+        if (n >= sizeof(parent)) {
+            return -1;
+        }
+        memcpy(parent, resolved, n);
+        parent[n] = '\0';
+    }
+    dfd = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dfd < 0) {
+        return errno;
+    }
+    rc = fsync(dfd);
+    {
+        int saved = errno;
+        (void)close(dfd);
+        errno = saved;
+    }
+    return rc == 0 ? 0 : (errno != 0 ? errno : EIO);
+}
+
 static nx_error write_all(const char *path, const char *text, size_t len)
 {
     struct stat st;
@@ -136,6 +169,9 @@ static nx_error write_all(const char *path, const char *text, size_t len)
     }
     if (rename(tmp, resolved) != 0) {
         (void)unlink(tmp);
+        return NX_ERR_IO;
+    }
+    if (sync_parent_dir(resolved) != 0) {
         return NX_ERR_IO;
     }
     return NX_OK;
