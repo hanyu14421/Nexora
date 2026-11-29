@@ -9,6 +9,8 @@
  * Byte-coded stateful operations against the production lifecycle record and
  * event ring: 0..4 transition, 5 set target, 6 publish, 7 consume.
  */
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     nx_lifecycle life;
