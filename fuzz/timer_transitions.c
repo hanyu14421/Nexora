@@ -8,6 +8,8 @@
 
 #define NX_FUZZ_TRANSITION_MAX 512u
 
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     nx_timer_unit unit;
