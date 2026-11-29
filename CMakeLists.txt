@@ -157,6 +157,8 @@ set(NEXORA_ENVIRONMENT_SOURCES
     src/environment/capabilities.c
     src/environment/detect.c
     src/pid1/environment.c
+    src/pid1/console.c
+    src/pid1/mount.c
     src/pid1/bootstrap.c
     src/pid1/signal.c
     src/pid1/reaper.c
@@ -325,7 +327,7 @@ add_executable(nx-monitor src/cli/nx-monitor.c src/cli/nx-ctl.c)
 nx_apply_warnings(nx-monitor)
 
 add_executable(nx-runtime src/cli/runtime.c)
-target_link_libraries(nx-runtime PRIVATE nexora_runtime)
+target_link_libraries(nx-runtime PRIVATE nexora_runtime nexora_environment)
 nx_apply_warnings(nx-runtime)
 
 install(TARGETS nx nx-check nx-monitor nx-runtime RUNTIME DESTINATION bin)

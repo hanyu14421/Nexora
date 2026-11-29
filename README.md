@@ -1,6 +1,6 @@
 # Nexora
 
-**Nexora** 是一个使用 C11 编写的 Linux Service Manager。项目采用分阶段开发：当前重点是构建独立、可测试的 Service Manager，同时实现环境检测与核心环境抽象，并为未来的 PID 1 模式保留明确边界。
+**Nexora** 是一个使用 C11 编写的 Linux Service Manager。项目采用分阶段开发：当前重点是构建独立、可测试的 Service Manager，同时实现环境检测与核心环境抽象，并已具备最小可用的 PID 1 早期启动路径。
 
 > 当前仓库包含环境检测、核心环境视图，以及 Service Manager P0/P1 的部分能力。具体支持范围以本文和各模块设计文档为准；预留接口不代表功能已经实现。
 
@@ -10,7 +10,7 @@
 - 使用统一生命周期引擎管理服务状态，避免不同模块各自维护冲突状态。
 - 以明确的进程监督和退出确认语义管理服务进程。
 - 支持依赖调度、Socket Activation 和 Timer。
-- 将环境检测与服务管理核心解耦，为未来扩展运行模式和 PID 1 能力留出边界。
+- 将环境检测与服务管理核心解耦，并在 PID 1 模式下提供最小早期启动能力。
 - 通过单元测试、真实子进程测试、静态分析和 Sanitizer 持续验证正确性。
 
 ## 当前实现概览
@@ -26,14 +26,14 @@
 | Socket Activation | TCP/UDP、Unix socket、多个 socket 关联服务、连接 handler 和 fd handoff 子集 |
 | 日志 | JSON Lines 结构化日志、大小轮转与保留、`nx logs` 过滤查询与 follow，默认读取 runtime 的 `<state>/runtime.log`；详情见 [日志子系统](docs/logging.md) |
 | Timer | 相对时间、OnCalendar、随机延迟、持久化触发与时钟变化处理子集 |
-| PID 1 | 仅保留架构边界和预留接口，尚不是可用的 PID 1 实现 |
+| PID 1 | 身份识别、`/proc` `/sys` `/dev` `/run` 早期挂载、`/dev/console` 启动日志与阶段状态机；信号、reaper、关机协调仍预留 |
 
 ### 尚未完成的工作
 
 - 日志子系统已支持 Manager 事件与受管服务/实例 stdout/stderr 的结构化记录和查询；`Accept=yes` handler 仍可保留独立原始日志镜像。
 - `nx` 已是统一入口，`help`、`verify`、`ctl`、`logs` 与 `env`/`core`/`service`/`socket`/`timer`/`log`/`fdholder` 全部内建；只保留 `nx-runtime` 作为独立守护进程。每个子命令可用 `-h/--help` 查看自己的参数。
 - cgroup 资源限制与统计尚未实现。
-- PID 1 bootstrap、reaper、shutdown 等接口目前属于预留范围。
+- PID 1 已支持早期挂载与启动阶段推进；信号、reaper、shutdown 等接口目前属于预留范围。
 - Unit 指令、Socket 和 Timer 的支持范围并不等同于完整 systemd 兼容性。
 - cgroup containment 使用 per-service cooperative 方式；不宣称在所有环境中都能提供无条件的进程成员边界。
 - Timer 目前仅支持文档明确列出的时区与唤醒语义；例如 `WakeSystem=yes` 会明确返回 unsupported。
@@ -337,7 +337,7 @@ tools/                开发和质量检查脚本
 
 - [环境检测策略](docs/environment-detection.md)
 - [核心环境 API](docs/core-environment-api.md)
-- [PID 1 预留边界](docs/pid1-reserved.md)
+- [PID 1 早期启动边界](docs/pid1-reserved.md)
 - [Service Manager 设计与支持范围](docs/service-manager.md)
 - [日志子系统](docs/logging.md)
 - [配置检查](docs/verify.md)

@@ -102,7 +102,7 @@ static void nx_test_reserved_pid1_apis(void)
     NX_CHECK_INT(nx_pid1_bootstrap(&config, &stage), NX_ERR_UNSUPPORTED);
     NX_CHECK_INT(stage, NX_PID1_STAGE_NONE);
     NX_CHECK_INT(nx_pid1_transition(NX_PID1_STAGE_EARLY, NX_PID1_STAGE_RUNNING),
-                 NX_ERR_UNSUPPORTED);
+                 NX_ERR_CONFLICT);
     NX_CHECK_INT(nx_pid1_signal_install(), NX_ERR_UNSUPPORTED);
     NX_CHECK_INT(nx_pid1_signal_forward_request(&forward), NX_ERR_UNSUPPORTED);
     NX_CHECK_INT(nx_pid1_reaper_start(), NX_ERR_UNSUPPORTED);

@@ -2,6 +2,9 @@
 
 #include "nexora/runtime/runtime.h"
 
+#include "nexora/pid1/bootstrap.h"
+#include "nexora/pid1/console.h"
+
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -66,6 +69,10 @@ int main(int argc, char **argv)
     const char *log_unit = NULL;
     const char *log_module = NULL;
     nx_log_level log_level = NX_LOG_INFO;
+    nx_pid1_stage pid1_stage = NX_PID1_STAGE_NONE;
+    nx_pid1_console boot_console = {-1, false};
+    bool boot_console_open = false;
+    bool pid1_mode = getpid() == 1;
     char default_control[640];
     char default_state[640];
     char default_log[640];
@@ -124,6 +131,26 @@ int main(int argc, char **argv)
         usage(argv[0]);
         return 2;
     }
+    if (pid1_mode) {
+        nx_pid1_bootstrap_config boot_config;
+
+        memset(&boot_config, 0, sizeof(boot_config));
+        boot_config.stop_timeout_ms = 2000;
+        err = nx_pid1_bootstrap(&boot_config, &pid1_stage);
+        if (err != NX_OK) {
+            (void)fprintf(stderr, "pid1 early bootstrap failed: %s\n", nx_error_name(err));
+            return 1;
+        }
+        if (nx_pid1_transition(pid1_stage, NX_PID1_STAGE_SERVICES) != NX_OK) {
+            (void)fprintf(stderr, "pid1 stage transition failed\n");
+            return 1;
+        }
+        pid1_stage = NX_PID1_STAGE_SERVICES;
+        if (nx_pid1_console_open(&boot_console, NULL) == NX_OK) {
+            boot_console_open = true;
+        }
+        nx_pid1_console_write(&boot_console, "[services] loading units from %s\n", unit_dir);
+    }
     if (state_dir == NULL) {
         if (!join_path(default_state, sizeof(default_state), unit_dir, "/.nexora-state")) {
             (void)fprintf(stderr, "unit directory path is too long\n");
@@ -157,12 +184,26 @@ int main(int argc, char **argv)
     if (err != NX_OK) {
         (void)fprintf(stderr, "runtime load failed: %s\n", nx_runtime_error(&runtime));
         nx_runtime_close(&runtime);
+        if (boot_console_open) {
+            nx_pid1_console_close(&boot_console);
+        }
         return 1;
+    }
+    if (pid1_mode) {
+        nx_pid1_console_write(&boot_console, "[services] loaded %zu unit(s)\n",
+                              nx_runtime_service_count(&runtime));
     }
     err = nx_runtime_start(&runtime);
     if (err != NX_OK) {
+        if (pid1_mode) {
+            nx_pid1_console_write(&boot_console, "[services] start failed: %s\n",
+                                  nx_runtime_error(&runtime));
+        }
         (void)fprintf(stderr, "runtime start failed: %s\n", nx_runtime_error(&runtime));
         nx_runtime_close(&runtime);
+        if (boot_console_open) {
+            nx_pid1_console_close(&boot_console);
+        }
         return 1;
     }
     memset(&sa, 0, sizeof(sa));
@@ -172,6 +213,14 @@ int main(int argc, char **argv)
     nx_runtime_set_log_filter(&runtime, log_level, log_unit, log_module);
     (void)printf("runtime ready: services=%zu control=%s\n",
                  nx_runtime_service_count(&runtime), control);
+    if (pid1_mode) {
+        if (nx_pid1_transition(pid1_stage, NX_PID1_STAGE_RUNNING) == NX_OK) {
+            pid1_stage = NX_PID1_STAGE_RUNNING;
+        }
+        nx_pid1_console_write(&boot_console,
+                              "[running] services=%zu control=%s\n",
+                              nx_runtime_service_count(&runtime), control);
+    }
     while (!g_stop) {
         err = nx_runtime_step(&runtime, 100);
         if (err != NX_OK) {
@@ -179,7 +228,16 @@ int main(int argc, char **argv)
             break;
         }
     }
+    if (pid1_mode) {
+        if (nx_pid1_transition(pid1_stage, NX_PID1_STAGE_SHUTDOWN) == NX_OK) {
+            pid1_stage = NX_PID1_STAGE_SHUTDOWN;
+        }
+        nx_pid1_console_write(&boot_console, "[shutdown] stopping services\n");
+    }
     (void)nx_runtime_stop(&runtime);
     nx_runtime_close(&runtime);
+    if (boot_console_open) {
+        nx_pid1_console_close(&boot_console);
+    }
     return err == NX_OK ? 0 : 1;
 }

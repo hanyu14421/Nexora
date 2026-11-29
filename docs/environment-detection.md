@@ -143,11 +143,13 @@ mount namespace 隔离无法从容器内部证明，只有根挂载呈现容器�
 - 只看到一层时，父层不可观察 → `unknown`，`nested=false`、`depth_known=false`；
 - 嵌套永远只是 `container` 的 metadata。
 
-## 5. PID 1 预留
+## 5. PID 1 早期启动
 
 - 已实现：`nx_pid1_identity_detect()`，区分“普通进程”“隔离 PID namespace 的 PID 1”“初始 PID namespace 的 PID 1”，并给出 `host_pid1_observable`。
-- 预留（返回 `NX_ERR_UNSUPPORTED`，见 `docs/pid1-reserved.md`）：bootstrap 阶段切换、信号安装与转发、孤儿接管/僵尸回收、关机与重启协调。
+- 已实现：PID 1 早期启动，包括 `/proc`、`/sys`、`/dev`、`/run` 的幂等挂载，`/dev/console` 优先的启动日志，以及 `NONE → EARLY → SERVICES → RUNNING → SHUTDOWN` 阶段状态机。普通进程调用 bootstrap 仍返回 `NX_ERR_UNSUPPORTED`。
+- 预留（返回 `NX_ERR_UNSUPPORTED`，见 `docs/pid1-reserved.md`）：信号安装与转发、孤儿接管/僵尸回收、关机与重启协调。
 - 依赖方向：`pid1` 可以依赖 `environment`、`common`；`environment` 与 Service Manager 核心不得依赖 `pid1`。
+- 环境检测本身仍然只读；挂载只发生在显式的 PID 1 启动路径，不会因为执行 `nx env` 而改变系统。
 
 ## 6. 安全与限制
 
@@ -161,6 +163,7 @@ mount namespace 隔离无法从容器内部证明，只有根挂载呈现容器�
 ## 7. 测试策略
 
 - 单元测试用 fixture 固定证据树：mountinfo 的各种根挂载、cgroup v1/v2/hybrid、os-release（含缺 `ID`）、status（含 `NSpid`、CapEff）、NUL 分隔的 environ。
-- 行为测试用真实机器：`test_real_environment` 校验顶层一致性（容器确认 ⇒ 顶层为 container；host ⇒ 容器证据为负）、辅助信息、PID 1 身份，以及所有预留接口必须返回 `NX_ERR_UNSUPPORTED`。
+- 行为测试用真实机器：`test_real_environment` 校验顶层一致性（容器确认 ⇒ 顶层为 container；host ⇒ 容器证据为负）、辅助信息、PID 1 身份，以及普通进程调用 PID 1 bootstrap 必须返回 `NX_ERR_UNSUPPORTED`。
+- PID 1 单元测试用固定挂载计划与控制台临时文件验证逻辑；真实挂载和 `/dev/console` 需要 PID 1 / 特权环境，不在普通 CI 中伪造成功。
 - CI 中真实容器验证：`container-behaviour` job 在 runner 上构建，再用 `docker run ubuntu:24.04` 挂载工作区运行 `NX_EXPECTED_ENV=container` 的行为测试与完整测试集；fixture 测试不冒充真实环境。
 - 本仓库开发环境（Kata 沙箱）实测：根为 overlay 且 lowerdir 指向 `/run/kata-containers`，PID 1 为 `dumb-init`，`/proc/1/environ` 拒绝访问；检测结果为 `container`（`unknown-container`，置信度 high），运行时未知，宿主判定的关键输入不可读，因此不会被误报成 host。

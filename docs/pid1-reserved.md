@@ -1,8 +1,10 @@
-# PID 1 预留边界
+# PID 1 早期启动边界
 
-当前阶段**不实现完整 PID 1**。本文件说明已实现什么、预留什么，以及为什么预留接口必须失败而不是“空成功”。
+Nexora 目前仍**不是完整的 PID 1**，但已经具备可运行的早期启动路径：身份识别、早期挂载、控制台启动日志和阶段状态机。本文件说明已实现的范围、预留的边界，以及为什么未实现的接口必须失败而不是“空成功”。
 
 ## 已实现
+
+### PID 1 身份识别
 
 `nx_pid1_identity_detect()`（`src/pid1/environment.c`）：
 
@@ -20,24 +22,100 @@
 - inode/状态不可读时返回 `unknown`，并记录 `inaccessible` 证据；
 - 输出 `host_pid1_observable`：处于隔离 namespace、inode 不可读或已确认容器时为 false。
 
+### 早期挂载
+
+`nx_pid1_mount_early()`（`src/pid1/mount.c`）在 PID 1 拿到控制权后、加载 Unit 之前挂载最小根文件系统视图：
+
+| 目标 | source | fstype | flags | 必要性 |
+| --- | --- | --- | --- | --- |
+| `/proc` | `proc` | `proc` | `nosuid,noexec,nodev` | required |
+| `/sys` | `sysfs` | `sysfs` | `nosuid,noexec,nodev` | required |
+| `/dev` | `devtmpfs` | `devtmpfs` | `nosuid` | required |
+| `/run` | `tmpfs` | `tmpfs` | `nosuid,nodev` | optional |
+
+行为约定：
+
+- **幂等**：先用 `statfs` 检查目标是否已经是期望的文件系统；已挂载则跳过，不替换容器或上层提供的现有挂载。`mount` 返回 `EBUSY` 时同样按已挂载处理。
+- **不跟随符号链接**：挂载点必须由 `mkdir` 创建，或已存在且 `lstat` 确认是目录；符号链接、普通文件一律拒绝，避免挂载逃逸固定目标。
+- **devtmpfs 降级**：内核未提供 devtmpfs，或返回 `EPERM` / `EACCES` / `ENODEV` / `EINVAL` 时，`/dev` 回退为 `tmpfs`。不会留下未挂载的空 `/dev`。
+- **失败策略**：required 项失败立即终止启动并打印原因；`/run` 失败只打印 `(optional)` 后继续。可选能力失败不阻断启动。
+- **不改变已有布局**：只处理上述四个固定目标，不挂载 cgroup、不 remount 根文件系统、不传播挂载到宿主机。
+
+### 控制台启动日志
+
+`nx_pid1_console_open()` / `nx_pid1_console_write()`（`src/pid1/console.c`）给早期启动提供不依赖日志子系统初始化的输出通道：
+
+- 默认顺序：`/dev/console` → `/dev/tty` → `stderr`；
+- 显式传入路径时只打开该路径，失败返回 `NX_ERR_IO`，不静默回退；
+- 以 `O_WRONLY | O_NOCTTY | O_CLOEXEC` 打开，不安装 controlling terminal，也不把 fd 泄漏给服务进程；
+- 早期启动因此不依赖 `<state>/runtime.log` 已创建，也不怕 stdout/stderr 被重定向到文件或管道。
+
+### 阶段状态机
+
+`nx_pid1_bootstrap()`（`src/pid1/bootstrap.c`）：
+
+- 仅在 `getpid() == 1` 时执行；普通进程返回 `NX_ERR_UNSUPPORTED`，阶段保持不变；
+- 打印 `Nexora PID 1 boot: early stage`，按计划执行早期挂载，再打印 PID namespace scope 与 `early stage complete`；
+- 成功后阶段置为 `NX_PID1_STAGE_EARLY`；重复调用且仍处于 `EARLY` 时幂等；
+- 任一 required 挂载失败时返回对应错误，调用方必须终止启动。
+
+`nx_pid1_transition()` 只接受以下顺序：
+
+```text
+NONE → EARLY → SERVICES → RUNNING → SHUTDOWN
+```
+
+- `EARLY` / `SERVICES` / `RUNNING` 均可直接进入 `SHUTDOWN`；
+- 同阶段重复转换（`NONE` 除外）幂等；
+- 跳阶段、回退阶段、以 `NONE` 为目标一律返回 `NX_ERR_CONFLICT`，不静默接受。
+
+阶段含义：
+
+- `EARLY`：PID 1 已获得控制权，最小挂载可用，尚未加载 Unit；
+- `SERVICES`：正在加载并启动服务；
+- `RUNNING`：控制面可用，服务进入监督循环；
+- `SHUTDOWN`：停止服务、释放资源，不再接受新的启动请求。
+
+### `nx-runtime` 的 PID 1 接入
+
+`nx-runtime` 启动时检查自身 PID：
+
+- 若为 PID 1，先执行早期启动，再按阶段打印：
+  - `[services] loading units from <dir>`
+  - `[services] loaded N unit(s)`
+  - `[running] services=N control=<path>`
+  - `[shutdown] stopping services`
+- 若不是 PID 1，行为与普通 Service Manager 完全一致：不挂载、不主动切换 `pid1` 阶段，也不向控制台额外打印。
+- 启动失败会同时写控制台和 stderr；控制台写入失败不会掩盖原始错误码。
+
 ## 预留但未实现
 
 | 头文件 | 入口 | 行为 |
 | --- | --- | --- |
-| `nexora/pid1/bootstrap.h` | `nx_pid1_bootstrap` / `nx_pid1_transition` | 返回 `NX_ERR_UNSUPPORTED`，不改变阶段 |
 | `nexora/pid1/signal.h` | `nx_pid1_signal_install` / `nx_pid1_signal_forward_request` | 返回 `NX_ERR_UNSUPPORTED`，不安装 handler |
 | `nexora/pid1/reaper.h` | `nx_pid1_reaper_start` / `nx_pid1_reap_orphans` | 返回 `NX_ERR_UNSUPPORTED`，`*reaped` 保持不变 |
 | `nexora/pid1/shutdown.h` | `nx_pid1_shutdown_request` | 返回 `NX_ERR_UNSUPPORTED`，不做任何关机/重启 |
 
-阶段枚举（`early` → `services` → `running` → `shutdown`）已定义，用于未来实现时对齐边界，但当前不驱动任何启动流程。
+仍未实现：
 
-## 为什么返回失败
+- 信号安装、信号转发与 `SIGCHLD` 驱动的孤儿回收；
+- 关机 / 重启协调器、`reboot(2)` 调用与跨服务停机顺序；
+- cgroup 委派、`/dev` 设备节点管理与 console 所有权移交；
+- 完整 PID 1 生命周期与 host init 场景的生产级验证。
 
-“看起来成功”的空实现会让调用方误以为早期启动、信号转发或僵尸回收已经生效，从而在真实 PID 1 场景中静默丢信号、留下僵尸进程。返回 `NX_ERR_UNSUPPORTED` 使调用方必须显式选择降级路径，符合 `docs/environment-detection.md` 中“未实现即未支持”的原则。
+## 为什么未实现接口返回失败
+
+“看起来成功”的空实现会让调用方误以为信号转发、僵尸回收或关机协调已经生效，从而在真实 PID 1 场景中静默丢信号、留下僵尸进程或卡住关机。返回 `NX_ERR_UNSUPPORTED` 使调用方必须显式选择降级路径，符合 `docs/environment-detection.md` 中“未实现即未支持”的原则。
 
 ## 边界与依赖方向
 
+- 环境检测本身仍然**只读**：检测代码不挂载、不写 `/proc/sys`、不改权限；早期挂载只属于显式的 PID 1 启动路径。
 - `pid1` 模块可以依赖 `environment` 与 `common`。
 - Service Manager 核心与环境检测模块**不得**依赖 `pid1`，从而保证核心不假设自己永远是 PID 1。
-- 未来 PID 1 模式下的 namespace / mount / cgroup 处理，必须继续走环境检测的只读 API 观察结果，而不是在核心代码里散落容器或发行版特判。
-- 当前不自动 mount `proc` / `sys` / `dev`，不接管孤儿进程，不做信号转发，不执行系统关机或重启。
+- PID 1 模式下的 namespace / mount / cgroup 处理必须继续走环境检测的只读 API 观察结果，而不是在核心代码里散落容器或发行版特判。
+
+## 测试
+
+- `tests/unit/test_pid1_bootstrap.c` 覆盖挂载计划、显式控制台文件写入、非 PID 1 拒绝 bootstrap、合法与非法阶段转换。
+- `tests/integration/test_real_environment.c` 校验真实环境下的 PID 1 身份，并确认普通进程调用 bootstrap 返回 `NX_ERR_UNSUPPORTED`。
+- 真实挂载与 `/dev/console` 行为需要在 PID 1 / 特权容器中验证；普通 CI 只验证计划、错误路径和状态机，不伪造挂载成功。
