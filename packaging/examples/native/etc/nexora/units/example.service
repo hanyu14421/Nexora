@@ -1,0 +1,13 @@
+# Minimal Nexora native unit used by the packaging guide, not by systemd.
+# Install only into /etc/nexora/units; nx-runtime loads this directory.
+
+[Unit]
+Description=Nexora package example
+[Lifecycle]
+Kind=process
+Ready=exec
+
+[Service]
+ExecStart=/bin/sleep 3600
+Restart=no
+TimeoutStopSec=5

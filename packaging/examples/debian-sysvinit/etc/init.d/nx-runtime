@@ -1,0 +1,113 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          nx-runtime
+# Required-Start:    $local_fs
+# Required-Stop:     $local_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Nexora service manager runtime
+# Description:       Runs nx-runtime as a foreground-style daemon supervised by SysVinit.
+### END INIT INFO
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+NAME=nx-runtime
+DAEMON=/usr/bin/nx-runtime
+PIDFILE=/run/nexora/nx-runtime.pid
+
+NX_RUNTIME_UNIT_DIR=/etc/nexora/units
+NX_RUNTIME_STATE_DIR=/var/lib/nexora
+NX_RUNTIME_CONTROL=/run/nexora/control.sock
+NX_RUNTIME_LOG=/var/lib/nexora/runtime.log
+NX_RUNTIME_LOG_LEVEL=info
+
+[ -r "/etc/default/$NAME" ] && . "/etc/default/$NAME"
+
+DAEMON_ARGS="--unit-dir=$NX_RUNTIME_UNIT_DIR --state-dir=$NX_RUNTIME_STATE_DIR --control=$NX_RUNTIME_CONTROL --log=$NX_RUNTIME_LOG --log-level=$NX_RUNTIME_LOG_LEVEL"
+
+. /lib/lsb/init-functions
+
+prepare_dirs() {
+    mkdir -p "$NX_RUNTIME_STATE_DIR" /run/nexora || return 1
+    chmod 0700 "$NX_RUNTIME_STATE_DIR" || return 1
+    chmod 0755 /run/nexora || return 1
+}
+
+start_cmd() {
+    prepare_dirs || return 1
+    start-stop-daemon --start --quiet --background --make-pidfile \
+        --pidfile "$PIDFILE" --exec "$DAEMON" -- $DAEMON_ARGS
+}
+
+stop_cmd() {
+    start-stop-daemon --stop --quiet --oknodo --retry=TERM/30/KILL/5 \
+        --pidfile "$PIDFILE" --exec "$DAEMON"
+}
+
+status_cmd() {
+    status_of_proc -p "$PIDFILE" "$DAEMON" "$NAME"
+}
+
+case "$1" in
+    start)
+        log_daemon_msg "Starting $NAME"
+        start_cmd
+        retval=$?
+        log_end_msg "$retval"
+        exit "$retval"
+        ;;
+    stop)
+        log_daemon_msg "Stopping $NAME"
+        stop_cmd
+        retval=$?
+        log_end_msg "$retval"
+        exit "$retval"
+        ;;
+    restart)
+        log_daemon_msg "Restarting $NAME"
+        stop_cmd
+        stop_retval=$?
+        start_cmd
+        retval=$?
+        [ "$stop_retval" -ne 0 ] && retval=1
+        log_end_msg "$retval"
+        exit "$retval"
+        ;;
+    force-reload)
+        log_daemon_msg "Restarting $NAME (force-reload)"
+        stop_cmd
+        stop_retval=$?
+        start_cmd
+        retval=$?
+        [ "$stop_retval" -ne 0 ] && retval=1
+        log_end_msg "$retval"
+        exit "$retval"
+        ;;
+    status)
+        status_cmd
+        exit $?
+        ;;
+    reload)
+        log_failure_msg "$NAME does not support reload; restart it instead"
+        exit 3
+        ;;
+    try-restart)
+        if status_cmd >/dev/null 2>&1; then
+            log_daemon_msg "Restarting $NAME"
+            stop_cmd
+            stop_retval=$?
+            start_cmd
+            retval=$?
+            [ "$stop_retval" -ne 0 ] && retval=1
+            log_end_msg "$retval"
+            exit "$retval"
+        fi
+        log_success_msg "$NAME is not running"
+        exit 0
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|status|restart|try-restart|force-reload}" >&2
+        exit 3
+        ;;
+esac

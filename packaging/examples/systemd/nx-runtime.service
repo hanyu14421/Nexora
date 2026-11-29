@@ -1,0 +1,22 @@
+[Unit]
+Description=Nexora service manager runtime
+Documentation=file:/usr/share/doc/nexora/distribution-packaging.md
+After=local-fs.target
+# This unit only supervises nx-runtime. It does not make systemd read Nexora
+# native units; nx-runtime reads /etc/nexora/units itself.
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nx-runtime --unit-dir=/etc/nexora/units --state-dir=/var/lib/nexora --control=/run/nexora/control.sock --log=/var/lib/nexora/runtime.log --log-level=info
+Restart=on-failure
+RestartSec=1
+RuntimeDirectory=nexora
+RuntimeDirectoryMode=0755
+StateDirectory=nexora
+StateDirectoryMode=0700
+# nx-runtime must be able to signal the process groups it created. Keep the
+# default control-group kill mode and let nx-runtime drain its services on
+# SIGTERM.
+
+[Install]
+WantedBy=multi-user.target

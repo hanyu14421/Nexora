@@ -1,0 +1,10 @@
+# /etc/conf.d/nx-runtime
+#
+# Read by /etc/init.d/nx-runtime. Package upgrades must not replace
+# administrator edits.
+
+NX_RUNTIME_UNIT_DIR=/etc/nexora/units
+NX_RUNTIME_STATE_DIR=/var/lib/nexora
+NX_RUNTIME_CONTROL=/run/nexora/control.sock
+NX_RUNTIME_LOG=/var/lib/nexora/runtime.log
+NX_RUNTIME_LOG_LEVEL=info
