@@ -14,6 +14,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static void nx_test_detect_succeeds(void)
 {
@@ -99,8 +100,16 @@ static void nx_test_reserved_pid1_apis(void)
 
     memset(&config, 0, sizeof(config));
     memset(&forward, 0, sizeof(forward));
-    NX_CHECK_INT(nx_pid1_bootstrap(&config, &stage), NX_ERR_UNSUPPORTED);
-    NX_CHECK_INT(stage, NX_PID1_STAGE_NONE);
+    if (getpid() == 1) {
+        /* Running as PID 1 must execute the early stage; skip mounts here so
+         * the probe never changes the container's mount namespace. */
+        config.skip_early_mounts = true;
+        NX_CHECK_INT(nx_pid1_bootstrap(&config, &stage), NX_OK);
+        NX_CHECK_INT(stage, NX_PID1_STAGE_EARLY);
+    } else {
+        NX_CHECK_INT(nx_pid1_bootstrap(&config, &stage), NX_ERR_UNSUPPORTED);
+        NX_CHECK_INT(stage, NX_PID1_STAGE_NONE);
+    }
     NX_CHECK_INT(nx_pid1_transition(NX_PID1_STAGE_EARLY, NX_PID1_STAGE_RUNNING),
                  NX_ERR_CONFLICT);
     NX_CHECK_INT(nx_pid1_signal_install(), NX_ERR_UNSUPPORTED);

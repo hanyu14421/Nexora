@@ -117,5 +117,5 @@ NONE → EARLY → SERVICES → RUNNING → SHUTDOWN
 ## 测试
 
 - `tests/unit/test_pid1_bootstrap.c` 覆盖挂载计划、显式控制台文件写入、非 PID 1 拒绝 bootstrap、合法与非法阶段转换。
-- `tests/integration/test_real_environment.c` 校验真实环境下的 PID 1 身份，并确认普通进程调用 bootstrap 返回 `NX_ERR_UNSUPPORTED`。
+- `tests/integration/test_real_environment.c` 校验真实环境下的 PID 1 身份：PID 1 下 bootstrap 进入 `EARLY`（测试显式跳过挂载，避免改变容器挂载表），普通进程下返回 `NX_ERR_UNSUPPORTED` 且阶段不变。
 - 真实挂载与 `/dev/console` 行为需要在 PID 1 / 特权容器中验证；普通 CI 只验证计划、错误路径和状态机，不伪造挂载成功。
