@@ -28,13 +28,12 @@ static long elapsed_us(const struct timespec *before, const struct timespec *aft
            (after->tv_nsec - before->tv_nsec) / 1000L;
 }
 
-static int unix_connect(const char *path)
+static int unix_connect(const char *path, int *out)
 {
     struct sockaddr_un addr;
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
 
     if (fd < 0) {
-        (void)close(fd);
         return -1;
     }
     memset(&addr, 0, sizeof(addr));
@@ -44,7 +43,8 @@ static int unix_connect(const char *path)
         (void)close(fd);
         return -1;
     }
-    return fd;
+    *out = fd;
+    return 0;
 }
 
 static int wait_running(nx_runtime *runtime, const char *name, unsigned timeout_ms,
@@ -113,7 +113,7 @@ static void nx_test_socket_activation_is_async(void)
     NX_CHECK_INT(err, NX_OK);
     NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
 
-    trigger_fd = unix_connect(sock_path);
+    NX_REQUIRE_INT(unix_connect(sock_path, &trigger_fd), 0);
     NX_REQUIRE(trigger_fd >= 0);
     (void)clock_gettime(CLOCK_MONOTONIC, &before);
     (void)nx_runtime_poll(&runtime, 0);
@@ -121,7 +121,7 @@ static void nx_test_socket_activation_is_async(void)
     NX_CHECK(elapsed_us(&before, &after) < 300000L);
     NX_CHECK_INT(runtime.socket_activations, 1);
 
-    ctl_fd = unix_connect(control);
+    NX_REQUIRE_INT(unix_connect(control, &ctl_fd), 0);
     NX_REQUIRE(ctl_fd >= 0);
     if (ctl_fd >= 0) {
         ssize_t n = -1;
@@ -257,7 +257,7 @@ static void nx_test_slow_socket_does_not_block_other_service(void)
     NX_CHECK_INT(err, NX_OK);
     NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
 
-    a_fd = unix_connect(a_path);
+    NX_REQUIRE_INT(unix_connect(a_path, &a_fd), 0);
     NX_REQUIRE(a_fd >= 0);
     (void)nx_runtime_poll(&runtime, 0);
     /* The first poll accepts the request after the manager poll; the next
@@ -266,7 +266,7 @@ static void nx_test_slow_socket_does_not_block_other_service(void)
     NX_CHECK_INT(runtime.socket_activations, 1);
     NX_CHECK_INT(nx_manager_state(&runtime.manager, "a"), NX_SERVICE_STARTING);
 
-    b_fd = unix_connect(b_path);
+    NX_REQUIRE_INT(unix_connect(b_path, &b_fd), 0);
     NX_REQUIRE(b_fd >= 0);
     while (waited < 300 && runtime.socket_activations < 2) {
         (void)nx_runtime_poll(&runtime, 0);
