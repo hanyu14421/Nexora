@@ -301,7 +301,9 @@ static void nx_test_instance_exit_drains_queued_tail(void)
     {
         size_t i;
         for (i = 0; i < 600 && nx_manager_instance_count(&mgr) > 0; i++) {
+            struct timespec ts = {0, 5 * 1000 * 1000};
             (void)nx_manager_poll(&mgr, 0);
+            (void)nanosleep(&ts, NULL);
         }
     }
     NX_CHECK_INT(nx_manager_instance_count(&mgr), 0);
