@@ -67,6 +67,11 @@ jobs:
           set -euo pipefail
           mkdir -p evidence/fuzz-artifacts evidence/corpus
           cp -R fuzz/corpus/. evidence/corpus/
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "clang=$(clang --version | head -n 1)"
+            echo "kernel=$(uname -sr)"
+          } > evidence/metadata.txt
 
           ./build-fuzz/nx-fuzz-unit evidence/corpus/unit \
             -max_len=32768 -timeout=5 -rss_limit_mb=2048 \
@@ -75,17 +80,17 @@ jobs:
 
           ./build-fuzz/nx-fuzz-mountinfo evidence/corpus/mountinfo \
             -max_len=65536 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=60 -print_final_stats=1 \
+            -max_total_time=90 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
           ./build-fuzz/nx-fuzz-lifecycle evidence/corpus/lifecycle \
             -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=60 -print_final_stats=1 \
+            -max_total_time=90 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
           ./build-fuzz/nx-fuzz-timer-transitions evidence/corpus/timer-transitions \
             -max_len=512 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=60 -print_final_stats=1 \
+            -max_total_time=90 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
           ./build-fuzz/nx-fuzz-event-bus evidence/corpus/event-bus \
