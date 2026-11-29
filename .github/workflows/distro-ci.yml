@@ -104,10 +104,11 @@ jobs:
             -v "$GITHUB_WORKSPACE:/src" -w /src \
             chimeralinux/chimera:latest sh -euxc '
               apk update
-              apk add build-base cmake ninja linux-headers
+              apk add build-base gmake cmake ninja linux-headers
               echo "architecture=$(uname -m)"
               test "$(uname -m)" = "$EXPECTED_ARCH"
               ldd --version 2>&1 | grep -i musl
+              gmake --version
               cmake --version
               cmake -S /src -B /tmp/nexora-build -G Ninja \
                 -DCMAKE_BUILD_TYPE=Debug \
@@ -127,7 +128,7 @@ jobs:
           if-no-files-found: warn
 
   debian-i386:
-    name: Debian / i386
+    name: Debian 12 / i386
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -136,7 +137,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
-      - name: Build and test on native 32-bit Debian userspace
+      - name: Build and test in a 32-bit Debian 12 container
         shell: bash
         run: |
           set -euo pipefail
@@ -145,7 +146,7 @@ jobs:
           echo "commit_sha=$(git rev-parse HEAD)" | tee -a evidence/environment.txt
           docker run --rm --platform linux/386 \
             -v "$GITHUB_WORKSPACE:/src" -w /src \
-            debian:trixie-slim sh -euxc '
+            debian:12-slim sh -euxc '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
               apt-get install -y --no-install-recommends build-essential cmake ninja-build
