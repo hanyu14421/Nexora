@@ -4,7 +4,7 @@ NSF is an opt-in verification layer for parser boundaries and deterministic
 lifecycle/event sequences. It is separate from release binaries and never runs
 as PID 1 or performs host-level lifecycle operations.
 
-## Initial targets
+## Fuzz targets
 
 - nx-fuzz-unit: arbitrary bytes through the production Unit file parser. The
   public API accepts a pathname, so the harness uses a private mkstemp file.
