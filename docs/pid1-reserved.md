@@ -76,11 +76,17 @@ NONE → EARLY → SERVICES → RUNNING → SHUTDOWN
 - `RUNNING`：控制面可用，服务进入监督循环；
 - `SHUTDOWN`：停止服务、释放资源，不再接受新的启动请求。
 
-### `nx-runtime` 的 PID 1 接入
+### `nx-init` 二进制
 
-`nx-runtime` 启动时检查自身 PID：
+默认安装新增专用 PID 1 入口 `nx-init`：
 
-- 若为 PID 1，先执行早期启动，再按阶段打印：
+- `nx-init` 强制要求自身 PID 为 1；否则打印 `PID 1 entry point requires pid 1` 并以退出码 2 拒绝启动。它不会在普通监督进程里静默变成守护进程。
+- `nx-init -h` 在 PID 检查之前处理，便于在普通环境查看参数。
+- 参数与 `nx-runtime` 一致，启动后先执行早期挂载，再加载 Unit 并进入事件循环。
+- `nx-runtime` 保留历史兼容行为：自身为 PID 1 时仍自动执行早期启动；不作为 PID 1 时行为不变。
+- 两者共用同一个 runtime 入口实现，不维护第二套启动逻辑。
+
+PID 1 模式启动时按阶段打印：
   - `[services] loading units from <dir>`
   - `[services] loaded N unit(s)`
   - `[running] services=N control=<path>`
@@ -117,5 +123,6 @@ NONE → EARLY → SERVICES → RUNNING → SHUTDOWN
 ## 测试
 
 - `tests/unit/test_pid1_bootstrap.c` 覆盖挂载计划、显式控制台文件写入、非 PID 1 拒绝 bootstrap、合法与非法阶段转换。
+- `tests/unit/test_nx_init.c` 校验 `nx-init -h` 可用，并验证普通进程启动 `nx-init` 以退出码 2 拒绝、输出明确原因。
 - `tests/integration/test_real_environment.c` 校验真实环境下的 PID 1 身份：PID 1 下 bootstrap 进入 `EARLY`（测试显式跳过挂载，避免改变容器挂载表），普通进程下返回 `NX_ERR_UNSUPPORTED` 且阶段不变。
 - 真实挂载与 `/dev/console` 行为需要在 PID 1 / 特权容器中验证；普通 CI 只验证计划、错误路径和状态机，不伪造挂载成功。

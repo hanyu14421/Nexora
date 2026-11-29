@@ -146,7 +146,7 @@ mount namespace 隔离无法从容器内部证明，只有根挂载呈现容器�
 ## 5. PID 1 早期启动
 
 - 已实现：`nx_pid1_identity_detect()`，区分“普通进程”“隔离 PID namespace 的 PID 1”“初始 PID namespace 的 PID 1”，并给出 `host_pid1_observable`。
-- 已实现：PID 1 早期启动，包括 `/proc`、`/sys`、`/dev`、`/run` 的幂等挂载，`/dev/console` 优先的启动日志，以及 `NONE → EARLY → SERVICES → RUNNING → SHUTDOWN` 阶段状态机。普通进程调用 bootstrap 仍返回 `NX_ERR_UNSUPPORTED`。
+- 已实现：专用 `nx-init` 发布二进制；PID 1 早期启动包括 `/proc`、`/sys`、`/dev`、`/run` 的幂等挂载，`/dev/console` 优先的启动日志，以及 `NONE → EARLY → SERVICES → RUNNING → SHUTDOWN` 阶段状态机。普通进程调用 bootstrap 仍返回 `NX_ERR_UNSUPPORTED`。
 - 预留（返回 `NX_ERR_UNSUPPORTED`，见 `docs/pid1-reserved.md`）：信号安装与转发、孤儿接管/僵尸回收、关机与重启协调。
 - 依赖方向：`pid1` 可以依赖 `environment`、`common`；`environment` 与 Service Manager 核心不得依赖 `pid1`。
 - 环境检测本身仍然只读；挂载只发生在显式的 PID 1 启动路径，不会因为执行 `nx env` 而改变系统。

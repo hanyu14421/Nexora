@@ -1,11 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "runtime-main.h"
+
 #include "nexora/runtime/runtime.h"
 
 #include "nexora/pid1/bootstrap.h"
 #include "nexora/pid1/console.h"
 
 #include <errno.h>
+#include <stdbool.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,7 +61,7 @@ static bool option(const char *arg, const char *prefix, const char **out)
     return false;
 }
 
-int main(int argc, char **argv)
+int nx_runtime_main(int argc, char **argv, bool require_pid1)
 {
     nx_runtime runtime;
     struct sigaction sa;
@@ -129,6 +132,11 @@ int main(int argc, char **argv)
     }
     if (unit_dir == NULL) {
         usage(argv[0]);
+        return 2;
+    }
+    if (require_pid1 && !pid1_mode) {
+        (void)fprintf(stderr, "%s: PID 1 entry point requires pid 1 (current pid=%ld)\n",
+                      argv[0], (long)getpid());
         return 2;
     }
     if (pid1_mode) {

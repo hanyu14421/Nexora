@@ -206,6 +206,10 @@ nx_add_test(test_nx_cli integration/test_nx_cli.c nexora_check)
 target_compile_definitions(test_nx_cli PRIVATE NX_CLI="$<TARGET_FILE:nx>")
 add_dependencies(test_nx_cli nx)
 
+nx_add_test(test_nx_init unit/test_nx_init.c nexora_common)
+target_compile_definitions(test_nx_init PRIVATE NX_INIT="$<TARGET_FILE:nx-init>")
+add_dependencies(test_nx_init nx-init)
+
 nx_add_test(test_nx_ctl integration/test_nx_ctl.c nexora_check)
 target_compile_definitions(test_nx_ctl PRIVATE
                             NX_CLI="$<TARGET_FILE:nx>"

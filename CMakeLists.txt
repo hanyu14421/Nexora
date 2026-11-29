@@ -298,8 +298,8 @@ target_compile_definitions(nexora_check PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_check)
 
 # ---------------------------------------------------------------- executables
-# Four release binaries, matching dinit's dinit / dinitctl / dinit-check /
-# dinit-monitor split:
+# Five release binaries:
+#   nx-init     dedicated PID 1 entry point (early mounts + manager)
 #   nx-runtime  manager + socket + timer + IPC daemon
 #   nx          unified control/query entry point
 #   nx-check    read-only unit checker
@@ -326,16 +326,24 @@ nx_apply_warnings(nx-check)
 add_executable(nx-monitor src/cli/nx-monitor.c src/cli/nx-ctl.c)
 nx_apply_warnings(nx-monitor)
 
-add_executable(nx-runtime src/cli/runtime.c)
-target_link_libraries(nx-runtime PRIVATE nexora_runtime nexora_environment)
+add_library(nexora_cli_runtime STATIC src/cli/runtime.c)
+target_link_libraries(nexora_cli_runtime PUBLIC nexora_runtime nexora_environment)
+nx_apply_warnings(nexora_cli_runtime)
+
+add_executable(nx-runtime src/cli/runtime-main.c)
+target_link_libraries(nx-runtime PRIVATE nexora_cli_runtime)
 nx_apply_warnings(nx-runtime)
 
-install(TARGETS nx nx-check nx-monitor nx-runtime RUNTIME DESTINATION bin)
+add_executable(nx-init src/cli/nx-init.c)
+target_link_libraries(nx-init PRIVATE nexora_cli_runtime)
+nx_apply_warnings(nx-init)
+
+install(TARGETS nx nx-check nx-monitor nx-runtime nx-init RUNTIME DESTINATION bin)
 
 # The module front ends are compiled into `nx` above, so Release and Debug
 # builds expose the same functionality without extra executables. These targets
 # are thin standalone wrappers for tests and `make dev`; none of them is installed,
-# keeping the release set at four binaries.
+# keeping the release set at five binaries.
 if(NEXORA_BUILD_DEV_TOOLS OR NEXORA_BUILD_TESTS)
   add_executable(nx-envinfo src/cli/env-report.c)
   target_compile_definitions(nx-envinfo PRIVATE NX_FRONTEND_STANDALONE=1)

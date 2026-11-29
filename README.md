@@ -74,12 +74,12 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 
 ### 构建产物
 
-默认构建只生成 **4 个发布二进制**，与 dinit 的 `dinit` / `dinitctl` / `dinit-check` /
-`dinit-monitor` 对应：
+默认构建只生成 **5 个发布二进制**：
 
-| Nexora | dinit 对应 | 作用 |
+| Nexora | 对应 | 作用 |
 |---|---|---|
-| `nx-runtime` | `dinit` | 唯一的事件循环守护进程：Service、Socket、Timer、日志、NXIPC |
+| `nx-init` | PID 1 入口 | 先执行 PID 1 早期挂载与控制台启动日志，再运行 Service、Socket、Timer、日志与 NXIPC；非 PID 1 启动时退出码 2 |
+| `nx-runtime` | 普通守护进程 | 事件循环守护进程：Service、Socket、Timer、日志、NXIPC；保留 PID 1 自动检测兼容路径 |
 | `nx` | `dinitctl` | 统一控制与查询入口：`ctl`、`verify`、`log`/`logs`、`env`、`core`、`service`、`socket`、`timer`、`fdholder`、`runtime` |
 | `nx-check` | `dinit-check` | 只读 Unit 检查，等价于 `nx verify` |
 | `nx-monitor` | `dinit-monitor` | 只订阅 runtime 事件流，不接受 start/stop 等生命周期命令 |
@@ -106,12 +106,12 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 
 ```bash
 ./configure                 # 默认 MinSizeRel、测试关闭、开发工具关闭
-make                        # 只构建 4 个发布二进制
+make                        # 只构建 5 个发布二进制
 make check                  # 构建并运行 unit 测试套件
 make check-igr              # 构建并运行 integration 测试套件
 make check-all              # 运行全部测试
 make dev                    # 额外构建模块诊断前端
-make install                # 安装 4 个发布二进制
+make install                # 安装 5 个发布二进制
 ```
 
 `./configure` 常用选项：
@@ -171,6 +171,8 @@ bash tools/check-core-boundary.sh
 ./build/nx-check units/
 
 ./build/nx-runtime --unit-dir=units --state-dir=units/.nexora-state
+# PID 1 场景使用专用入口（要求进程 PID=1）
+./build/nx-init --unit-dir=units --state-dir=units/.nexora-state
 ./build/nx ctl --control=units/.nexora-state/control.sock list
 ./build/nx ctl --control=units/.nexora-state/control.sock start web
 ./build/nx-monitor --state-dir=units/.nexora-state --once since=0
