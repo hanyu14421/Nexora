@@ -72,6 +72,9 @@ static int echo_roundtrip(int fd, const char *message)
     size_t n = strlen(message);
     ssize_t r;
 
+    if (fd < 0) {
+        return 0;
+    }
     if (write(fd, message, n) != (ssize_t)n) {
         return 0;
     }
@@ -238,7 +241,7 @@ static void nx_test_accept_fd_is_cloexec(void)
     port = nx_activation_bound_port(&act, "accept");
     NX_CHECK(port != 0);
     client = tcp_connect(port);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);
     NX_CHECK(req.kind == NX_ACTIVATION_CONNECTION);
@@ -280,7 +283,7 @@ static void nx_test_accept_systemd_fd3(void)
     port = nx_activation_bound_port(&act, "accept");
     NX_CHECK(port != 0);
     client = tcp_connect(port);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready);
     NX_CHECK(req.kind == NX_ACTIVATION_CONNECTION);
@@ -299,7 +302,7 @@ static void nx_test_accept_systemd_fd3(void)
     /* The listener is manager-owned, so another connection starts a fresh
      * handler without restarting any service unit. */
     client = tcp_connect(port);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready && req.kind == NX_ACTIVATION_CONNECTION);
     NX_CHECK_INT(nx_manager_start_activation(&mgr, &req), NX_OK);
@@ -335,7 +338,7 @@ static void nx_test_accept_s6_stdin(void)
     }
     port = nx_activation_bound_port(&act, "accepts6");
     client = tcp_connect(port);
-    NX_CHECK(client >= 0);
+    NX_REQUIRE(client >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready && req.kind == NX_ACTIVATION_CONNECTION);
     NX_CHECK(req.layout == NX_FD_LAYOUT_S6);
@@ -376,7 +379,7 @@ static void nx_test_accept_connection_limit(void)
     port = nx_activation_bound_port(&act, "limit");
     first = tcp_connect(port);
     second = tcp_connect(port);
-    NX_CHECK(first >= 0 && second >= 0);
+    NX_REQUIRE(first >= 0 && second >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready && req.kind == NX_ACTIVATION_CONNECTION);
     NX_CHECK_INT(nx_manager_start_activation(&mgr, &req), NX_OK);
@@ -431,7 +434,7 @@ static void nx_test_two_accept_services_each_limit_one(void)
     port_two = nx_activation_bound_port(&act, "two");
     client_one = tcp_connect(port_one);
     client_two = tcp_connect(port_two);
-    NX_CHECK(client_one >= 0 && client_two >= 0);
+    NX_REQUIRE(client_one >= 0 && client_two >= 0);
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready && req.kind == NX_ACTIVATION_CONNECTION);
     NX_CHECK_INT(nx_manager_start_activation(&mgr, &req), NX_OK);
