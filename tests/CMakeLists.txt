@@ -13,17 +13,22 @@ function(nx_add_test name source lib)
       list(APPEND NX_TEST_WARNINGS -Werror)
     endif()
     target_compile_options(${name} PRIVATE ${NX_TEST_WARNINGS})
-    if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND
-       CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 14 AND
-       CMAKE_C_FLAGS MATCHES "-fanalyzer")
-      # Test fixtures deliberately exercise failed socket/pipe setup. GCC 14's
+    if(CMAKE_C_FLAGS MATCHES "-fanalyzer")
+      # Test fixtures deliberately exercise failed socket/pipe setup. GCC's
       # fd analyzer follows those failure paths and reports phantom leaks or
       # phase errors. Keep all other analyzer diagnostics for tests; product
-      # targets keep the full fd analysis.
-      target_compile_options(${name} PRIVATE
-        -Wno-analyzer-fd-leak
-        -Wno-analyzer-fd-use-without-check
-        -Wno-analyzer-fd-phase-mismatch)
+      # targets keep the full fd analysis. Probe each warning because the fd
+      # warnings arrived in different GCC releases.
+      set(NX_TEST_ANALYZER_FD_FLAGS)
+      if(NEXORA_CC_HAS_ANALYZER_FD_LEAK)
+        list(APPEND NX_TEST_ANALYZER_FD_FLAGS -Wno-analyzer-fd-leak)
+      endif()
+      if(NEXORA_CC_HAS_ANALYZER_FD_PHASE)
+        list(APPEND NX_TEST_ANALYZER_FD_FLAGS -Wno-analyzer-fd-phase-mismatch)
+      endif()
+      if(NX_TEST_ANALYZER_FD_FLAGS)
+        target_compile_options(${name} PRIVATE ${NX_TEST_ANALYZER_FD_FLAGS})
+      endif()
     endif()
   endif()
   get_filename_component(nx_test_group ${source} DIRECTORY)
