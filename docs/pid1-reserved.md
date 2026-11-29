@@ -94,17 +94,29 @@ PID 1 模式启动时按阶段打印：
 - 若不是 PID 1，行为与普通 Service Manager 完全一致：不挂载、不主动切换 `pid1` 阶段，也不向控制台额外打印。
 - 启动失败会同时写控制台和 stderr；控制台写入失败不会掩盖原始错误码。
 
+### 孤儿回收
+
+`nx_pid1_reaper_start()` / `nx_pid1_reap_orphans()`（`src/pid1/reaper.c`）负责回收 PID 1 收养但没有被 Service Manager 跟踪的子进程：
+
+- 仅 PID 1 可启用；普通进程返回 `NX_ERR_UNSUPPORTED`，未启用就回收返回 `NX_ERR_CONFLICT`。
+- 必须提供 ownership filter；filter 返回 true 的 pid 属于 Service Manager，reaper 不碰它，避免 manager 后续 `waitpid()` 得到 `ECHILD`。
+- 先用 `waitid(P_ALL, WNOHANG|WNOWAIT)` **观察**队首 child，再按 filter 决定是否 `waitpid()`；一次只回收确认无主的 child。
+- 队首是 manager 管理的僵尸时，本轮停止但不改变它；后续轮次继续尝试，不会偷走管理权。
+- `nx-runtime` 在 PID 1 下用 `nx_manager_owns_pid()` 作为 filter，覆盖 service、ExecStop/ExecReload helper 和 Accept=yes instance；每轮 `nx_runtime_step()` 后回收无主 child，并在控制台打印 `[reaper] reaped N orphan(s)`。
+- 回收失败会打印 `[reaper] reap failed: ...` 并进入有序停机，不静默吞掉错误。
+
+`nx_manager_owns_pid()` 只按精确 pid 判断 manager 是否仍持有 child 记录；它不把进程组里的孙进程当成已管理，因为 manager 只 wait 自己的直接子进程。
+
 ## 预留但未实现
 
 | 头文件 | 入口 | 行为 |
 | --- | --- | --- |
 | `nexora/pid1/signal.h` | `nx_pid1_signal_install` / `nx_pid1_signal_forward_request` | 返回 `NX_ERR_UNSUPPORTED`，不安装 handler |
-| `nexora/pid1/reaper.h` | `nx_pid1_reaper_start` / `nx_pid1_reap_orphans` | 返回 `NX_ERR_UNSUPPORTED`，`*reaped` 保持不变 |
 | `nexora/pid1/shutdown.h` | `nx_pid1_shutdown_request` | 返回 `NX_ERR_UNSUPPORTED`，不做任何关机/重启 |
 
 仍未实现：
 
-- 信号安装、信号转发与 `SIGCHLD` 驱动的孤儿回收；
+- 信号安装、信号转发与孤儿进程**收养**（回收已实现，收养仍未实现）；
 - 关机 / 重启协调器、`reboot(2)` 调用与跨服务停机顺序；
 - cgroup 委派、`/dev` 设备节点管理与 console 所有权移交；
 - 完整 PID 1 生命周期与 host init 场景的生产级验证。
@@ -123,6 +135,8 @@ PID 1 模式启动时按阶段打印：
 ## 测试
 
 - `tests/unit/test_pid1_bootstrap.c` 覆盖挂载计划、显式控制台文件写入、非 PID 1 拒绝 bootstrap、合法与非法阶段转换。
+- `tests/unit/test_manager_pid_ownership.c` 覆盖 service、ExecStop、ExecReload 与 instance 的精确 pid 所有权判断。
+- `tests/integration/test_real_environment.c` 在真实 PID 1 下 fork 两个子进程：先验证 filter 为 true 的 child 不会被 reaper 偷走，再验证无主 child 被回收且计数为 1；普通进程则验证 reaper 入口返回 `NX_ERR_UNSUPPORTED`。
 - `tests/unit/test_nx_init.c` 校验 `nx-init -h` 可用，并验证普通进程启动 `nx-init` 以退出码 2 拒绝、输出明确原因。
 - `tests/integration/test_real_environment.c` 校验真实环境下的 PID 1 身份：PID 1 下 bootstrap 进入 `EARLY`（测试显式跳过挂载，避免改变容器挂载表），普通进程下返回 `NX_ERR_UNSUPPORTED` 且阶段不变。
 - 真实挂载与 `/dev/console` 行为需要在 PID 1 / 特权容器中验证；普通 CI 只验证计划、错误路径和状态机，不伪造挂载成功。

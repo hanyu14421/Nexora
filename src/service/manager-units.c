@@ -24,6 +24,36 @@ size_t nx_manager_service_count(const nx_manager *mgr)
     return count;
 }
 
+bool nx_manager_owns_pid(const nx_manager *mgr, pid_t pid)
+{
+    size_t i;
+
+    if (mgr == NULL || pid <= 0) {
+        return false;
+    }
+    for (i = 0; i < mgr->count; i++) {
+        const nx_service *svc = &mgr->services[i];
+
+        if (svc->has_proc && svc->proc.pid == pid) {
+            return true;
+        }
+        if (svc->exec_stop_active && svc->exec_stop.pid == pid) {
+            return true;
+        }
+        if (svc->reload_active && svc->reload.pid == pid) {
+            return true;
+        }
+    }
+    for (i = 0; i < mgr->instance_count; i++) {
+        const nx_instance *instance = &mgr->instances[i];
+
+        if (instance->has_proc && instance->proc.pid == pid) {
+            return true;
+        }
+    }
+    return false;
+}
+
 
 nx_error nx_manager_register_prepared_units(nx_manager *mgr, const char *const *names,
                                             size_t count, nx_unit_diag *diag)

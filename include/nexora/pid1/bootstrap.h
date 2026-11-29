@@ -2,7 +2,8 @@
  *
  * The early stage is now implemented: it verifies PID 1 ownership, mounts the
  * minimal pseudo-filesystems, and reports boot progress on the console.
- * Signal forwarding, orphan adoption and shutdown remain reserved. */
+ * Signal forwarding, orphan adoption and shutdown remain reserved; orphan
+ * reaping itself lives in reaper.h. */
 #ifndef NEXORA_PID1_BOOTSTRAP_H
 #define NEXORA_PID1_BOOTSTRAP_H
 

@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L
+
 /* Behaviour test against the real machine, not a fixture tree.
  *
  * This runs unchanged on a normal Linux host, on a container, and in CI. It
@@ -14,6 +16,8 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static void nx_test_detect_succeeds(void)
@@ -90,6 +94,59 @@ static void nx_test_pid1_identity(void)
            identity.host_pid1_observable ? "yes" : "no");
 }
 
+static bool nx_test_owned_pid(pid_t pid, void *ctx)
+{
+    return pid == *(pid_t *)ctx;
+}
+
+static bool nx_test_owned_none(pid_t pid, void *ctx)
+{
+    (void)pid;
+    (void)ctx;
+    return false;
+}
+
+static void nx_test_pid1_reaper(void)
+{
+    pid_t managed;
+    pid_t orphan;
+    int status;
+    size_t reaped = 0;
+    size_t total = 0;
+    struct timespec tick = {0, 1000000};
+
+    if (getpid() != 1) {
+        return;
+    }
+    managed = fork();
+    NX_CHECK(managed >= 0);
+    if (managed == 0) {
+        _exit(7);
+    }
+    NX_CHECK_INT(nx_pid1_reaper_start(nx_test_owned_pid, &managed), NX_OK);
+    NX_CHECK_INT(nx_pid1_reap_orphans(&reaped), NX_OK);
+    NX_CHECK(reaped == 0);
+    NX_CHECK_INT(waitpid(managed, &status, 0), managed);
+    NX_CHECK(WIFEXITED(status));
+
+    orphan = fork();
+    NX_CHECK(orphan >= 0);
+    if (orphan == 0) {
+        _exit(0);
+    }
+    NX_CHECK_INT(nx_pid1_reaper_start(nx_test_owned_none, NULL), NX_OK);
+    for (unsigned i = 0; i < 100 && total == 0; i++) {
+        reaped = 0;
+        NX_CHECK_INT(nx_pid1_reap_orphans(&reaped), NX_OK);
+        total += reaped;
+        if (total == 0) {
+            (void)nanosleep(&tick, NULL);
+        }
+    }
+    NX_CHECK(total == 1);
+    NX_CHECK(waitpid(orphan, &status, WNOHANG) == -1);
+}
+
 static void nx_test_reserved_pid1_apis(void)
 {
     nx_pid1_bootstrap_config config;
@@ -114,9 +171,11 @@ static void nx_test_reserved_pid1_apis(void)
                  NX_ERR_CONFLICT);
     NX_CHECK_INT(nx_pid1_signal_install(), NX_ERR_UNSUPPORTED);
     NX_CHECK_INT(nx_pid1_signal_forward_request(&forward), NX_ERR_UNSUPPORTED);
-    NX_CHECK_INT(nx_pid1_reaper_start(), NX_ERR_UNSUPPORTED);
-    NX_CHECK_INT(nx_pid1_reap_orphans(&reaped), NX_ERR_UNSUPPORTED);
-    NX_CHECK_INT(reaped, 12345);
+    if (getpid() != 1) {
+        NX_CHECK_INT(nx_pid1_reaper_start(NULL, NULL), NX_ERR_UNSUPPORTED);
+        NX_CHECK_INT(nx_pid1_reap_orphans(&reaped), NX_ERR_UNSUPPORTED);
+        NX_CHECK(reaped == 12345);
+    }
     NX_CHECK_INT(nx_pid1_shutdown_request(mode, 1000), NX_ERR_UNSUPPORTED);
 }
 
@@ -146,6 +205,7 @@ int main(void)
     NX_RUN(nx_test_top_level_consistency);
     NX_RUN(nx_test_auxiliary_information);
     NX_RUN(nx_test_pid1_identity);
+    NX_RUN(nx_test_pid1_reaper);
     NX_RUN(nx_test_reserved_pid1_apis);
     NX_RUN(nx_test_expected_environment);
     NX_TEST_END();

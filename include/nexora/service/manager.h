@@ -241,6 +241,10 @@ nx_error nx_manager_register_prepared_units(nx_manager *mgr, const char *const *
 size_t nx_manager_count(const nx_manager *mgr);
 /* Count of real .service units, excluding prepared socket/timer nodes. */
 size_t nx_manager_service_count(const nx_manager *mgr);
+/* True when this exact pid is a live child record the manager still owns and
+ * will reap itself (service, ExecStop/ExecReload helper, or instance). PID 1
+ * orphan reapers use this to avoid stealing a managed zombie. */
+bool nx_manager_owns_pid(const nx_manager *mgr, pid_t pid);
 nx_service *nx_manager_find(nx_manager *mgr, const char *name);
 const nx_service *nx_manager_find_const(const nx_manager *mgr, const char *name);
 nx_service_state nx_manager_state(const nx_manager *mgr, const char *name);

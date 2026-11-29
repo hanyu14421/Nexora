@@ -6,6 +6,7 @@
 
 #include "nexora/pid1/bootstrap.h"
 #include "nexora/pid1/console.h"
+#include "nexora/pid1/reaper.h"
 
 #include <errno.h>
 #include <stdbool.h>
@@ -59,6 +60,13 @@ static bool option(const char *arg, const char *prefix, const char **out)
         return true;
     }
     return false;
+}
+
+static bool runtime_pid1_owns_pid(pid_t pid, void *ctx)
+{
+    nx_runtime *runtime = ctx;
+
+    return nx_manager_owns_pid(&runtime->manager, pid);
 }
 
 int nx_runtime_main(int argc, char **argv, bool require_pid1)
@@ -200,6 +208,18 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
     if (pid1_mode) {
         nx_pid1_console_write(&boot_console, "[services] loaded %zu unit(s)\n",
                               nx_runtime_service_count(&runtime));
+        err = nx_pid1_reaper_start(runtime_pid1_owns_pid, &runtime);
+        if (err != NX_OK) {
+            nx_pid1_console_write(&boot_console, "[reaper] start failed: %s\n",
+                                  nx_error_name(err));
+            (void)fprintf(stderr, "pid1 reaper start failed: %s\n", nx_error_name(err));
+            nx_runtime_close(&runtime);
+            if (boot_console_open) {
+                nx_pid1_console_close(&boot_console);
+            }
+            return 1;
+        }
+        nx_pid1_console_write(&boot_console, "[reaper] tracking orphan exits\n");
     }
     err = nx_runtime_start(&runtime);
     if (err != NX_OK) {
@@ -234,6 +254,21 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
         if (err != NX_OK) {
             (void)fprintf(stderr, "runtime step failed: %s\n", nx_runtime_error(&runtime));
             break;
+        }
+        if (pid1_mode) {
+            size_t reaped = 0;
+            nx_error reap_err = nx_pid1_reap_orphans(&reaped);
+
+            if (reap_err != NX_OK) {
+                nx_pid1_console_write(&boot_console, "[reaper] reap failed: %s\n",
+                                      nx_error_name(reap_err));
+                err = reap_err;
+                break;
+            }
+            if (reaped > 0) {
+                nx_pid1_console_write(&boot_console, "[reaper] reaped %zu orphan(s)\n",
+                                      reaped);
+            }
         }
     }
     if (pid1_mode) {
