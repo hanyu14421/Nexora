@@ -297,7 +297,7 @@ unsigned nx_output_flush(nx_manager *mgr, nx_service_output *out,
 
         records += output_drain_impl(mgr, out, module, unit, NX_OUTPUT_POLL_BUDGET, &got);
         total += got;
-        if (got > 0 || out->fd[0] < 0 || out->fd[1] < 0) {
+        if (got > 0) {
             continue;
         }
         /* EAGAIN is not EOF: a descendant that escaped the original process
