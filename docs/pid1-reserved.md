@@ -101,7 +101,8 @@ PID 1 模式启动时按阶段打印：
 - 仅 PID 1 可启用；普通进程返回 `NX_ERR_UNSUPPORTED`，未启用就回收返回 `NX_ERR_CONFLICT`。
 - 必须提供 ownership filter；filter 返回 true 的 pid 属于 Service Manager，reaper 不碰它，避免 manager 后续 `waitpid()` 得到 `ECHILD`。
 - 先用 `waitid(P_ALL, WNOHANG|WNOWAIT)` **观察**队首 child，再按 filter 决定是否 `waitpid()`；一次只回收确认无主的 child。
-- 队首是 manager 管理的僵尸时，本轮停止但不改变它；后续轮次继续尝试，不会偷走管理权。
+- 队首是 manager 管理的僵尸时，不 `waitpid()` 它，而是扫描 `/proc/1/task/1/children`，跳过所有 manager-owned pid 后回收队列中的无主僵尸；避免一个队首僵尸永久遮住后面的孤儿。
+- `/proc` 扫描失败返回 `NX_ERR_IO`，由调用方进入有序停机，不静默把失败当作“没有孤儿”。
 - `nx-runtime` 在 PID 1 下用 `nx_manager_owns_pid()` 作为 filter，覆盖 service、ExecStop/ExecReload helper 和 Accept=yes instance；每轮 `nx_runtime_step()` 后回收无主 child，并在控制台打印 `[reaper] reaped N orphan(s)`。
 - 回收失败会打印 `[reaper] reap failed: ...` 并进入有序停机，不静默吞掉错误。
 

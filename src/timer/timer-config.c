@@ -311,6 +311,10 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_timer_
                 diag_set(diag, lineno, "invalid or duplicate RandomizedDelaySec");
                 return NX_ERR_PARSE;
             }
+            if (unit->randomized_delay_us > NX_TIMER_RANDOM_DELAY_MAX_US) {
+                diag_set(diag, lineno, "RandomizedDelaySec exceeds the 10 year maximum");
+                return NX_ERR_PARSE;
+            }
             seen.randomized = true;
             continue;
         }

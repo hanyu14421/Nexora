@@ -27,6 +27,9 @@ extern "C" {
 #define NX_TIMER_CALENDAR_MAX 8
 #define NX_TIMER_TRIGGER_MAX 16
 #define NX_TIMER_PATH_MAX 512
+/* Upper bound for RandomizedDelaySec. Ten years is far beyond any useful
+ * jitter but keeps delay+1 and due-time arithmetic away from uint64 wraparound. */
+#define NX_TIMER_RANDOM_DELAY_MAX_US (3650ULL * 24ULL * 60ULL * 60ULL * 1000000ULL)
 
 typedef enum {
     NX_CALENDAR_NONE = 0,

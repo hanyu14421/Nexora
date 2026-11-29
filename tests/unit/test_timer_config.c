@@ -412,6 +412,26 @@ static void nx_test_timezone_dst_and_identity(void)
     tzset();
 }
 
+static void nx_test_random_delay_bounds(void)
+{
+    nx_timer_unit unit;
+    nx_unit_diag diag;
+    char text[160];
+
+    (void)snprintf(text, sizeof(text), "[Timer]\nOnBootSec=1s\nRandomizedDelaySec=%lluus\n",
+                   (unsigned long long)NX_TIMER_RANDOM_DELAY_MAX_US);
+    NX_CHECK(parse_timer_text("delaymax", text, &unit, &diag));
+    NX_CHECK_INT(unit.randomized_delay_us, NX_TIMER_RANDOM_DELAY_MAX_US);
+
+    (void)snprintf(text, sizeof(text), "[Timer]\nOnBootSec=1s\nRandomizedDelaySec=%lluus\n",
+                   (unsigned long long)(NX_TIMER_RANDOM_DELAY_MAX_US + 1ULL));
+    NX_CHECK(!parse_timer_text("delayover", text, &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "10 year maximum") != NULL);
+
+    NX_CHECK(!parse_timer_text("delaywrap", "[Timer]\nOnBootSec=1s\nRandomizedDelaySec=18446744073709551615us\n",
+                               &unit, &diag));
+}
+
 static void nx_test_shared_syntax_and_link(void)
 {
     nx_timer_unit unit;
@@ -447,6 +467,7 @@ int main(void)
     NX_RUN(nx_test_load_dir);
     NX_RUN(nx_test_calendar_midnight_anchor);
     NX_RUN(nx_test_timezone_dst_and_identity);
+    NX_RUN(nx_test_random_delay_bounds);
     NX_RUN(nx_test_shared_syntax_and_link);
     NX_TEST_END();
 }

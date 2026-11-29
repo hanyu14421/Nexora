@@ -613,7 +613,8 @@ Unit=backup.service
   trigger，避免第二个 trigger 仍带着同一个 missed occurrence 在下一轮立即重复触发；多个 trigger
   的过期 occurrence 在一次 catch-up 窗口内合并。
 - `RandomizedDelaySec` 给每次到期加 `[0, delay]` 的随机偏移；`FixedRandomDelay=yes` 改为按
-  timer 名 hash 生成稳定的固定偏移，适合多台机器避免同时唤醒。最终触发时间再按 `AccuracySec`
+  timer 名 hash 生成稳定的固定偏移，适合多台机器避免同时唤醒。解析阶段拒绝超过 10 年的
+  随机延迟，运行时也对 `delay + 1` 做溢出保护；`UINT64_MAX` 不再导致除零。最终触发时间再按 `AccuracySec`
   向上对齐；`AccuracySec=0` 表示不合并。
 - `Persistent=yes` 必须同时有 `OnCalendar`，且必须通过 `nx_timers_set_state_dir()` / `nx-timer`
   第二个参数提供可写状态目录；否则启动失败。

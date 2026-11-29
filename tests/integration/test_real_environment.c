@@ -123,18 +123,14 @@ static void nx_test_pid1_reaper(void)
     if (managed == 0) {
         _exit(7);
     }
-    NX_CHECK_INT(nx_pid1_reaper_start(nx_test_owned_pid, &managed), NX_OK);
-    NX_CHECK_INT(nx_pid1_reap_orphans(&reaped), NX_OK);
-    NX_CHECK(reaped == 0);
-    NX_CHECK_INT(waitpid(managed, &status, 0), managed);
-    NX_CHECK(WIFEXITED(status));
-
     orphan = fork();
     NX_CHECK(orphan >= 0);
     if (orphan == 0) {
         _exit(0);
     }
-    NX_CHECK_INT(nx_pid1_reaper_start(nx_test_owned_none, NULL), NX_OK);
+    /* waitid(WNOWAIT) reports the lower-pid managed zombie first; the orphan
+     * behind it must still be reaped without stealing the manager's status. */
+    NX_CHECK_INT(nx_pid1_reaper_start(nx_test_owned_pid, &managed), NX_OK);
     for (unsigned i = 0; i < 100 && total == 0; i++) {
         reaped = 0;
         NX_CHECK_INT(nx_pid1_reap_orphans(&reaped), NX_OK);
@@ -145,6 +141,13 @@ static void nx_test_pid1_reaper(void)
     }
     NX_CHECK(total == 1);
     NX_CHECK(waitpid(orphan, &status, WNOHANG) == -1);
+    NX_CHECK_INT(waitpid(managed, &status, 0), managed);
+    NX_CHECK(WIFEXITED(status));
+
+    NX_CHECK_INT(nx_pid1_reaper_start(nx_test_owned_none, NULL), NX_OK);
+    reaped = 0;
+    NX_CHECK_INT(nx_pid1_reap_orphans(&reaped), NX_OK);
+    NX_CHECK(reaped == 0);
 }
 
 static void nx_test_pid1_signal_forwarding(void)

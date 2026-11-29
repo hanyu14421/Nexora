@@ -93,15 +93,13 @@ static uint64_t next_random(void)
     return state;
 }
 
+static uint64_t random_span(uint64_t max) { return max == UINT64_MAX ? UINT64_MAX : max + 1; }
+
 static uint64_t random_offset(const nx_timer_unit *unit, nx_timer_runtime *rt)
 {
-    if (unit->randomized_delay_us == 0) {
-        return 0;
-    }
-    if (unit->fixed_random_delay) {
-        return rt->random_offset_us;
-    }
-    return next_random() % (unit->randomized_delay_us + 1);
+    if (unit->randomized_delay_us == 0) return 0;
+    if (unit->fixed_random_delay) return rt->random_offset_us;
+    return next_random() % random_span(unit->randomized_delay_us);
 }
 
 static uint64_t trigger_due(uint64_t base, const nx_timer_unit *unit, nx_timer_runtime *rt)
@@ -283,7 +281,8 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
             rt->have_last_trigger = stamp_state == NX_STAMP_OK;
         }
         if (unit->randomized_delay_us > 0 && unit->fixed_random_delay) {
-            rt->random_offset_us = hash_name(unit->name) % (unit->randomized_delay_us + 1);
+            rt->random_offset_us =
+                hash_name(unit->name) % random_span(unit->randomized_delay_us);
         }
         rt->have_clock_baseline = true;
         rt->last_wall = wall_now;
