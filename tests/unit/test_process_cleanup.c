@@ -278,7 +278,7 @@ static void nx_test_pending_cleanup_hooks_and_manager(void)
 
 static pid_t nx_start_group_child(void)
 {
-    int ready[2];
+    int ready[2] = {-1, -1};
     pid_t pid;
     char ch;
 

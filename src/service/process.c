@@ -448,6 +448,11 @@ static nx_proc_group_scan scan_group_once(pid_t pgid, pid_t exclude)
         }
         (void)ppid;
         if (pgrp == (int)pgid) {
+            /* A zombie still carries the PGID but cannot execute or fork;
+             * treat it as quiescent instead of pinning the group forever. */
+            if (state == 'Z' || state == 'X') {
+                continue;
+            }
             (void)closedir(dir);
             return NX_PROC_SCAN_MEMBER;
         }
