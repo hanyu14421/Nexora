@@ -1,0 +1,291 @@
+name: deep-ci
+
+# ChatGPT-owned verification workflow.
+# Manual-only by design. The ref input is the exact source under test.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, or commit SHA to verify"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deep-ci-${{ inputs.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux-build-matrix:
+    name: ${{ matrix.os }} / ${{ matrix.cc }} / ${{ matrix.build_type }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        cc: [gcc, clang]
+        build_type: [Debug, Release]
+    steps:
+      - name: Checkout requested ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Record exact source and toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          echo "requested_ref=${{ inputs.ref }}" | tee evidence/environment.txt
+          echo "commit_sha=$(git rev-parse HEAD)" | tee -a evidence/environment.txt
+          uname -a | tee -a evidence/environment.txt
+          cat /etc/os-release | tee -a evidence/environment.txt
+      - name: Install compiler and build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build make ${{ matrix.cc }}
+          ${{ matrix.cc }} --version | tee -a evidence/environment.txt
+          cmake --version | tee -a evidence/environment.txt
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DCMAKE_C_COMPILER=${{ matrix.cc }} \
+            -DNEXORA_WERROR=ON \
+            -DNEXORA_LTO=OFF \
+            -DNEXORA_BUILD_TESTS=ON \
+            2>&1 | tee evidence/configure.log
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build --parallel "$(nproc)" 2>&1 | tee evidence/build.log
+      - name: Run complete CTest suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --test-dir build --output-on-failure --parallel "$(nproc)" 2>&1 | tee evidence/ctest.log
+      - name: Enforce repository architecture rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/check-file-size.sh
+          bash tools/check-core-boundary.sh
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-linux-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.build_type }}
+          path: evidence/
+          if-no-files-found: warn
+
+  sanitizer:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: GCC ASan + UBSan
+            cc: gcc
+            sanitize: address,undefined
+            asan: "detect_leaks=1:strict_string_checks=1"
+            ubsan: "print_stacktrace=1:halt_on_error=1"
+          - name: Clang ASan + UBSan
+            cc: clang
+            sanitize: address,undefined
+            asan: "detect_leaks=1:strict_string_checks=1"
+            ubsan: "print_stacktrace=1:halt_on_error=1"
+          - name: Clang TSan
+            cc: clang
+            sanitize: thread
+            asan: ""
+            ubsan: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build ${{ matrix.cc }}
+      - name: Configure sanitizer build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=${{ matrix.cc }} \
+            -DNEXORA_WERROR=ON \
+            -DNEXORA_LTO=OFF \
+            -DNEXORA_BUILD_TESTS=ON \
+            -DNEXORA_SANITIZE=${{ matrix.sanitize }}
+      - name: Build
+        run: cmake --build build --parallel "$(nproc)"
+      - name: Run tests under sanitizer
+        env:
+          ASAN_OPTIONS: ${{ matrix.asan }}
+          UBSAN_OPTIONS: ${{ matrix.ubsan }}
+          TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
+        run: ctest --test-dir build --output-on-failure --parallel 2
+
+  static-analysis:
+    name: Clang Static Analyzer and clang-tidy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Install analysis tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build clang clang-tools clang-tidy
+      - name: Configure compilation database
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang \
+            -DNEXORA_WERROR=ON \
+            -DNEXORA_LTO=OFF \
+            -DNEXORA_BUILD_TESTS=ON
+      - name: Clang Static Analyzer
+        shell: bash
+        run: |
+          set -euo pipefail
+          scan-build --status-bugs --keep-going cmake --build build --parallel 2
+      - name: clang-tidy
+        shell: bash
+        run: |
+          set -euo pipefail
+          run-clang-tidy -p build -quiet
+
+  gcc-analyzer:
+    name: GCC -fanalyzer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Install GCC analysis toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build gcc
+      - name: Configure with GCC analyzer
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_C_FLAGS="-fanalyzer" \
+            -DNEXORA_WERROR=ON \
+            -DNEXORA_LTO=OFF \
+            -DNEXORA_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build --parallel 2
+
+  alpine:
+    name: Alpine / ${{ matrix.cc }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Build and test in Alpine userspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" -w /src \
+            -e CC_KIND=${{ matrix.cc }} \
+            alpine:latest sh -euxc '
+              apk add --no-cache bash build-base cmake ninja linux-headers
+              if [ "$CC_KIND" = clang ]; then apk add --no-cache clang lld; export CC=clang; else export CC=gcc; fi
+              echo "compiler=$($CC --version | head -n 1)"
+              cmake -S . -B build-alpine -G Ninja \
+                -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_C_COMPILER="$CC" \
+                -DNEXORA_WERROR=ON \
+                -DNEXORA_LTO=OFF \
+                -DNEXORA_BUILD_TESTS=ON
+              cmake --build build-alpine --parallel 2
+              ctest --test-dir build-alpine --output-on-failure --parallel 2
+            '
+
+  chimera:
+    name: Chimera Linux / Clang
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Build and test in Chimera userspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" -w /src \
+            chimeralinux/chimera:latest sh -euxc '
+              apk update
+              apk add cmake clang lld llvm musl-devel make ninja
+              export CC=clang
+              clang --version
+              cmake -S . -B build-chimera -G Ninja \
+                -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_C_COMPILER=clang \
+                -DNEXORA_WERROR=ON \
+                -DNEXORA_LTO=OFF \
+                -DNEXORA_BUILD_TESTS=ON
+              cmake --build build-chimera --parallel 2
+              ctest --test-dir build-chimera --output-on-failure --parallel 2
+            '
+
+  debian-i386:
+    name: Debian i386 / GCC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - name: Build and test in 32-bit Debian userspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/386 \
+            -v "$GITHUB_WORKSPACE:/src" -w /src \
+            i386/debian:bookworm sh -euxc '
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                build-essential cmake ninja-build
+              gcc -m32 -v
+              cmake -S . -B build-i386 -G Ninja \
+                -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_C_COMPILER=gcc \
+                -DNEXORA_WERROR=ON \
+                -DNEXORA_LTO=OFF \
+                -DNEXORA_BUILD_TESTS=ON
+              cmake --build build-i386 --parallel 2
+              ctest --test-dir build-i386 --output-on-failure --parallel 2
+            '
