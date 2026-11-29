@@ -25,10 +25,31 @@ as PID 1 or performs host-level lifecycle operations.
   cgroup-mount parsers, checking all public collection bounds.
 - nx-fuzz-calendar: fuzzes the production OnCalendar parser and deterministic
   next-occurrence calculation without reading or changing the host clock.
+- nx-fuzz-fdholder-wire: feeds malformed/truncated s6-style frames through the
+  production frame receiver over a bounded socketpair, and exercises deadline
+  decoding. No external socket or descriptor is imported.
+- nx-fuzz-ipc-command: exercises the production NXIPC command dispatcher with
+  an in-memory manager and fail-closed shutdown/recovery callbacks. It never
+  opens an IPC listener or executes lifecycle actions.
+- nx-fuzz-socket-import: imports loopback-only test sockets through the
+  production ownership path, checks CLOEXEC/nonblocking invariants, injects
+  flag-setup failures, and verifies close/idempotence behavior.
+- nx-fuzz-recovery-requests: explores the production recovery-request gate
+  under combinations of shutdown, stopping, duplicate-request and
+  already-attempted states. It does not execute recovery transactions.
+- nx-fuzz-manager-policy: model-checks production restart-policy decisions and
+  start-limit budget/window accounting over generated exit and clock samples.
 
-The lifecycle target is deterministic model-level stateful fuzzing. It is not
-yet concurrent Service Manager/Timer/Socket fuzzing. Those require explicit
-scheduler/test seams; random sleeps are not an acceptable substitute.
+The lifecycle target is deterministic model-level stateful fuzzing. The new
+manager target covers pure restart policy and start-limit accounting, not
+process-spawning manager jobs. Recovery currently covers request admission,
+not the stop/start transaction. Socket import uses local ephemeral sockets,
+not a real service handoff. These are deliberate safety boundaries.
+
+True Manager operation-sequence fuzzing, Recovery transaction rollback,
+Socket accept/handoff interleavings and scheduler concurrency still require
+dedicated injectable process, clock and scheduler seams. Random sleeps are
+not an acceptable substitute.
 
 ## Build
 
@@ -41,7 +62,7 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
       -DNEXORA_BUILD_FUZZERS=ON \
       -DNEXORA_LTO=OFF \
       -DNEXORA_WERROR=ON
-    cmake --build build-fuzz --target nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar
+    cmake --build build-fuzz --target nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar nx-fuzz-fdholder-wire nx-fuzz-ipc-command nx-fuzz-socket-import nx-fuzz-recovery-requests nx-fuzz-manager-policy
 
 ## Run
 
@@ -52,6 +73,11 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/nx-fuzz-event-bus fuzz/corpus/event-bus -max_len=4096 -timeout=5
     ./build-fuzz/nx-fuzz-cgroup fuzz/corpus/cgroup -max_len=65536 -timeout=5
     ./build-fuzz/nx-fuzz-calendar fuzz/corpus/calendar -max_len=191 -timeout=5
+    ./build-fuzz/nx-fuzz-fdholder-wire fuzz/corpus/fdholder-wire -max_len=4102 -timeout=5
+    ./build-fuzz/nx-fuzz-ipc-command fuzz/corpus/ipc -max_len=511 -timeout=5
+    ./build-fuzz/nx-fuzz-socket-import fuzz/corpus/socket-import -max_len=128 -timeout=5
+    ./build-fuzz/nx-fuzz-recovery-requests fuzz/corpus/recovery -max_len=4096 -timeout=5
+    ./build-fuzz/nx-fuzz-manager-policy fuzz/corpus/manager-policy -max_len=4096 -timeout=5
 
 For a short smoke run, add -max_total_time=30. Longer campaigns should have
 explicit time and resource limits.

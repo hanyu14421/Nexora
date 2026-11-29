@@ -504,6 +504,39 @@ if(NEXORA_BUILD_FUZZERS)
   target_link_libraries(nx-fuzz-calendar PRIVATE nexora_timer)
   nx_apply_warnings(nx-fuzz-calendar)
   target_link_options(nx-fuzz-calendar PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-fdholder-wire fuzz/fdholder_wire.c)
+  target_include_directories(nx-fuzz-fdholder-wire PRIVATE
+                             ${CMAKE_CURRENT_SOURCE_DIR}/src/activation)
+  target_link_libraries(nx-fuzz-fdholder-wire PRIVATE nexora_activation)
+  nx_apply_warnings(nx-fuzz-fdholder-wire)
+  target_link_options(nx-fuzz-fdholder-wire PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-ipc-command fuzz/ipc_command.c)
+  target_include_directories(nx-fuzz-ipc-command PRIVATE
+                             ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime)
+  target_link_libraries(nx-fuzz-ipc-command PRIVATE nexora_runtime)
+  nx_apply_warnings(nx-fuzz-ipc-command)
+  target_link_options(nx-fuzz-ipc-command PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-socket-import fuzz/socket_import.c)
+  target_include_directories(nx-fuzz-socket-import PRIVATE
+                             ${CMAKE_CURRENT_SOURCE_DIR}/src/activation)
+  target_link_libraries(nx-fuzz-socket-import PRIVATE nexora_activation)
+  nx_apply_warnings(nx-fuzz-socket-import)
+  target_link_options(nx-fuzz-socket-import PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-recovery-requests fuzz/recovery_requests.c)
+  target_link_libraries(nx-fuzz-recovery-requests PRIVATE nexora_runtime)
+  nx_apply_warnings(nx-fuzz-recovery-requests)
+  target_link_options(nx-fuzz-recovery-requests PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-manager-policy fuzz/manager_policy.c)
+  target_include_directories(nx-fuzz-manager-policy PRIVATE
+                             ${CMAKE_CURRENT_SOURCE_DIR}/src/service)
+  target_link_libraries(nx-fuzz-manager-policy PRIVATE nexora_service)
+  nx_apply_warnings(nx-fuzz-manager-policy)
+  target_link_options(nx-fuzz-manager-policy PRIVATE -fsanitize=fuzzer,address,undefined)
 endif()
 
 if(NEXORA_BUILD_TESTS)

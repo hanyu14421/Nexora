@@ -56,7 +56,9 @@ jobs:
         run: |
           cmake --build build-fuzz --parallel 2 --target \
             nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions \
-            nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar
+            nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar \
+            nx-fuzz-fdholder-wire nx-fuzz-ipc-command nx-fuzz-socket-import \
+            nx-fuzz-recovery-requests nx-fuzz-manager-policy
 
       - name: Run bounded fuzz campaigns
         shell: bash
@@ -105,6 +107,31 @@ jobs:
 
           ./build-fuzz/nx-fuzz-calendar evidence/corpus/calendar \
             -max_len=191 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=90 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-fdholder-wire evidence/corpus/fdholder-wire \
+            -max_len=4102 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=90 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-ipc-command evidence/corpus/ipc \
+            -max_len=511 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=90 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-socket-import evidence/corpus/socket-import \
+            -max_len=128 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=90 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-recovery-requests evidence/corpus/recovery \
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=90 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-manager-policy evidence/corpus/manager-policy \
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=90 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
