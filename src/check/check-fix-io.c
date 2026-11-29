@@ -204,6 +204,11 @@ static nx_error fix_file(const char *path, nx_fix_summary *summary, FILE *log)
         set_error(summary, path, "cannot read unit file");
         return err;
     }
+    if (memchr(src, '\0', len) != NULL) {
+        free(src);
+        set_error(summary, path, "NUL byte in unit file");
+        return NX_ERR_PARSE;
+    }
     norm = malloc(len + 1u);
     dst_cap = len * 2u + 64u;
     if (dst_cap < 64u) {
@@ -227,14 +232,13 @@ static nx_error fix_file(const char *path, nx_fix_summary *summary, FILE *log)
         }
     }
     while (pos < len) {
-        if (src[pos] == '\r') {
+        if (src[pos] == '\r' && pos + 1u < len && src[pos + 1u] == '\n') {
             had_cr = true;
             norm[npos++] = '\n';
-            pos++;
-            if (pos < len && src[pos] == '\n') {
-                pos++;
-            }
+            pos += 2u;
         } else {
+            /* A bare CR is not a line ending and must stay byte-for-byte;
+             * the parser will reject it after the repair pass. */
             norm[npos++] = src[pos++];
         }
     }
@@ -242,7 +246,7 @@ static nx_error fix_file(const char *path, nx_fix_summary *summary, FILE *log)
     if (had_cr) {
         summary->changes++;
         if (log != NULL) {
-            (void)fprintf(log, "fixed %s:0: normalized CRLF/CR to LF\n", path);
+            (void)fprintf(log, "fixed %s:0: normalized CRLF to LF\n", path);
         }
     }
 

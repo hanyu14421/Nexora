@@ -205,18 +205,21 @@ static nx_error handle_unit_key(const char *key, const char *value, int line, nx
     return NX_ERR_PARSE;
 }
 
-static nx_error parse_text(char *text, const char *source, nx_unit *unit, nx_unit_diag *diag)
+static nx_error parse_text(char *text, size_t len, const char *source, nx_unit *unit,
+                           nx_unit_diag *diag)
 {
     nx_syntax_reader reader;
     nx_syntax_entry entry;
     section_kind section = SECTION_NONE;
     seen_flags seen;
     bool has_entry = false;
+    nx_error syntax_err;
 
     (void)source;
     memset(&seen, 0, sizeof(seen));
-    nx_syntax_reader_init(&reader, text, strlen(text));
-    while (nx_syntax_next(&reader, &entry, &has_entry, diag) == NX_OK && has_entry) {
+    nx_syntax_reader_init(&reader, text, len);
+    while ((syntax_err = nx_syntax_next(&reader, &entry, &has_entry, diag)) == NX_OK &&
+           has_entry) {
         if (entry.kind == NX_SYNTAX_SECTION) {
             if (strcmp(entry.section, "Unit") == 0) {
                 section = SECTION_UNIT;
@@ -247,8 +250,8 @@ static nx_error parse_text(char *text, const char *source, nx_unit *unit, nx_uni
             }
         }
     }
-    if (diag != NULL && diag->message[0] != '\0') {
-        return NX_ERR_PARSE;
+    if (syntax_err != NX_OK) {
+        return syntax_err;
     }
     if (unit->kind == NX_UNIT_KIND_INTERNAL || unit->kind == NX_UNIT_KIND_GROUP) {
         if (unit->exec_start[0] != '\0' || unit->has_exec_stop || unit->has_exec_reload) {
@@ -338,7 +341,7 @@ nx_error nx_unit_parse_file(const char *path, nx_unit *unit, nx_unit_diag *diag)
     }
     nx_unit_init(unit);
     (void)snprintf(unit->name, sizeof(unit->name), "%s", name);
-    return parse_text(text, path, unit, diag);
+    return parse_text(text, len, path, unit, diag);
 }
 
 nx_error nx_unit_load_dir(const char *dir, nx_unit *units, size_t cap, size_t *count,

@@ -168,20 +168,22 @@ static size_t count_kind(const nx_socket_unit *unit, nx_socket_kind kind)
     return n;
 }
 
-static nx_error parse_text(char *text, const char *source, nx_socket_unit *unit,
+static nx_error parse_text(char *text, size_t len, const char *source, nx_socket_unit *unit,
                            nx_unit_diag *diag)
 {
     nx_syntax_reader reader;
     nx_syntax_entry entry;
     bool has_entry = false;
+    nx_error syntax_err;
     section_kind section = SECTION_NONE;
     socket_seen seen;
     char fdholder_provider[NX_SOCKET_ADDR_MAX] = "";
     char fdholder_id[NX_SOCKET_NAME_MAX] = "";
 
     memset(&seen, 0, sizeof(seen));
-    nx_syntax_reader_init(&reader, text, strlen(text));
-    while (nx_syntax_next(&reader, &entry, &has_entry, diag) == NX_OK && has_entry) {
+    nx_syntax_reader_init(&reader, text, len);
+    while ((syntax_err = nx_syntax_next(&reader, &entry, &has_entry, diag)) == NX_OK &&
+           has_entry) {
         char *key = entry.key;
         char *value = entry.value;
         int lineno = entry.line;
@@ -359,8 +361,8 @@ static nx_error parse_text(char *text, const char *source, nx_socket_unit *unit,
             return NX_ERR_PARSE;
         }
     }
-    if (diag != NULL && diag->message[0] != '\0') {
-        return NX_ERR_PARSE;
+    if (syntax_err != NX_OK) {
+        return syntax_err;
     }
     if ((fdholder_provider[0] == '\0') != (fdholder_id[0] == '\0')) {
         diag_set(diag, 0, "FdHolder and FdHolderId must be set together");
@@ -457,7 +459,7 @@ nx_error nx_socket_unit_parse_file(const char *path, nx_socket_unit *unit, nx_un
     unit->max_connections = NX_SOCKET_CONNECTION_MAX;
     unit->ipv6_only = 0;
     (void)snprintf(unit->fd_name, sizeof(unit->fd_name), "%s", name);
-    return parse_text(text, path, unit, diag);
+    return parse_text(text, len, path, unit, diag);
 }
 
 nx_error nx_activation_load_dir(nx_activation *act, const char *dir, nx_unit_diag *diag)

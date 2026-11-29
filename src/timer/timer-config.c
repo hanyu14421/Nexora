@@ -132,12 +132,13 @@ static bool add_trigger(nx_timer_unit *unit, nx_timer_trigger_kind kind, uint64_
     return true;
 }
 
-static nx_error parse_text(char *text, const char *source, nx_timer_unit *unit,
+static nx_error parse_text(char *text, size_t len, const char *source, nx_timer_unit *unit,
                            nx_unit_diag *diag)
 {
     nx_syntax_reader reader;
     nx_syntax_entry entry;
     bool has_entry = false;
+    nx_error syntax_err;
     timer_section section = TIMER_SECTION_NONE;
     timer_seen seen;
     nx_unit_diag cal_diag;
@@ -150,8 +151,9 @@ static nx_error parse_text(char *text, const char *source, nx_timer_unit *unit,
 
     (void)source;
     memset(&seen, 0, sizeof(seen));
-    nx_syntax_reader_init(&reader, text, strlen(text));
-    while (nx_syntax_next(&reader, &entry, &has_entry, diag) == NX_OK && has_entry) {
+    nx_syntax_reader_init(&reader, text, len);
+    while ((syntax_err = nx_syntax_next(&reader, &entry, &has_entry, diag)) == NX_OK &&
+           has_entry) {
         char *key = entry.key;
         char *value = entry.value;
         int lineno = entry.line;
@@ -359,8 +361,8 @@ static nx_error parse_text(char *text, const char *source, nx_timer_unit *unit,
             return NX_ERR_PARSE;
         }
     }
-    if (diag != NULL && diag->message[0] != '\0') {
-        return NX_ERR_PARSE;
+    if (syntax_err != NX_OK) {
+        return syntax_err;
     }
     if (unit->trigger_count == 0) {
         diag_set(diag, 0, "missing OnBootSec/OnStartupSec/OnActiveSec/OnUnitActiveSec/"
@@ -431,7 +433,7 @@ nx_error nx_timer_unit_parse_file(const char *path, nx_timer_unit *unit, nx_unit
     (void)snprintf(unit->name, sizeof(unit->name), "%s", name);
     (void)snprintf(unit->service, sizeof(unit->service), "%s", name);
     unit->accuracy_us = 60ULL * 1000000ULL;
-    return parse_text(text, path, unit, diag);
+    return parse_text(text, len, path, unit, diag);
 }
 
 void nx_timers_set_state_dir(nx_timers *timers, const char *dir)

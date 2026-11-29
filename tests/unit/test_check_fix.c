@@ -5,6 +5,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -195,6 +196,44 @@ static void test_unchanged_file_is_not_rewritten(void)
     NX_CHECK(access(fixed_path, F_OK) == 0);
 }
 
+static void test_bare_cr_and_nul_are_not_rewritten(void)
+{
+    char dir[256];
+    char path[512];
+    char before[512];
+    char after[512];
+    struct stat st;
+    nx_fix_summary summary = {0};
+    int fd;
+
+    NX_CHECK(nx_tmp_make(dir, sizeof(dir), "fixbytes"));
+    NX_CHECK(nx_tmp_write(dir, "cr.service", "[Service]\rExecStart=/bin/true\n"));
+    (void)snprintf(path, sizeof(path), "%s/cr.service", dir);
+    NX_CHECK(read_text(path, before, sizeof(before)));
+    NX_CHECK_INT(nx_check_fix_path(path, &summary, NULL), NX_OK);
+    NX_CHECK_INT(summary.changes, 0);
+    NX_CHECK(read_text(path, after, sizeof(after)));
+    NX_CHECK_STR(after, before);
+
+    memset(&summary, 0, sizeof(summary));
+    NX_CHECK(nx_tmp_write(dir, "nul.service", "[Service]\nExecStart=/bin/true\n"));
+    (void)snprintf(path, sizeof(path), "%s/nul.service", dir);
+    fd = open(path, O_WRONLY | O_APPEND);
+    NX_CHECK(fd >= 0);
+    if (fd >= 0) {
+        NX_CHECK(write(fd, "\0Bogus=1\n", 9) == 9);
+        (void)close(fd);
+    }
+    NX_CHECK_INT(stat(path, &st), 0);
+    {
+        off_t size = st.st_size;
+        NX_CHECK_INT(nx_check_fix_path(path, &summary, NULL), NX_ERR_PARSE);
+        NX_CHECK_INT(summary.changed_files, 0);
+        NX_CHECK_INT(stat(path, &st), 0);
+        NX_CHECK_INT(st.st_size, size);
+    }
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -203,5 +242,6 @@ int main(void)
     NX_RUN(test_directory_and_non_unit_skip);
     NX_RUN(test_fsync_failure_closes_temporary_fd);
     NX_RUN(test_unchanged_file_is_not_rewritten);
+    NX_RUN(test_bare_cr_and_nul_are_not_rewritten);
     NX_TEST_END();
 }

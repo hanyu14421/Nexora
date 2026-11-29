@@ -44,13 +44,15 @@ typedef struct {
 
 typedef struct {
     char *cursor;
+    char *end;
     int line;
     bool first;
     char current_section[NX_SYNTAX_SECTION_MAX];
 } nx_syntax_reader;
 
 /* `text` must stay alive while the reader is in use; the reader may split
- * lines in place. NUL-terminated input is required. */
+ * lines in place. `len` is the authoritative byte length and is never
+ * recomputed with strlen(). Embedded NUL bytes are rejected by the lexer. */
 void nx_syntax_reader_init(nx_syntax_reader *reader, char *text, size_t len);
 
 /* Read the next meaningful line. Returns NX_OK with *has_entry=true for a
