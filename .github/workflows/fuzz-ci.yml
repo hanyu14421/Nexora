@@ -55,7 +55,7 @@ jobs:
       - name: Build fuzz targets only
         run: |
           cmake --build build-fuzz --parallel 2 --target \
-            nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions \\
+            nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions \
             nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar
 
       - name: Run bounded fuzz campaigns
@@ -70,7 +70,7 @@ jobs:
 
           ./build-fuzz/nx-fuzz-unit evidence/corpus/unit \
             -max_len=32768 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=60 -print_final_stats=1 \
+            -max_total_time=90 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
           ./build-fuzz/nx-fuzz-mountinfo evidence/corpus/mountinfo \
@@ -86,6 +86,21 @@ jobs:
           ./build-fuzz/nx-fuzz-timer-transitions evidence/corpus/timer-transitions \
             -max_len=512 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=60 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-event-bus evidence/corpus/event-bus \
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=90 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-cgroup evidence/corpus/cgroup \
+            -max_len=65536 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=90 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+          ./build-fuzz/nx-fuzz-calendar evidence/corpus/calendar \
+            -max_len=191 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=90 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
       - name: Upload Fuzz evidence and crash artifacts
