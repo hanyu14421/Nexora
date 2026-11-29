@@ -206,7 +206,12 @@ nx_add_test(test_check_unit unit/test_check_unit.c nexora_check)
 nx_add_test(test_check_capacity unit/test_check_capacity.c nexora_check)
 nx_add_test(test_check_fix unit/test_check_fix.c nexora_check)
 nx_add_test(test_nx_cli integration/test_nx_cli.c nexora_check)
-target_compile_definitions(test_nx_cli PRIVATE NX_CLI="$<TARGET_FILE:nx>")
+target_compile_definitions(test_nx_cli PRIVATE
+    NX_CLI="$<TARGET_FILE:nx>"
+    NX_POWEROFF="$<TARGET_FILE_DIR:nx>/poweroff"
+    NX_REBOOT="$<TARGET_FILE_DIR:nx>/reboot"
+    NX_HALT="$<TARGET_FILE_DIR:nx>/halt"
+    NX_SHUTDOWN="$<TARGET_FILE_DIR:nx>/shutdown")
 add_dependencies(test_nx_cli nx)
 
 nx_add_test(test_nx_init unit/test_nx_init.c nexora_common)
@@ -217,7 +222,8 @@ nx_add_test(test_nx_ctl integration/test_nx_ctl.c nexora_check)
 target_compile_definitions(test_nx_ctl PRIVATE
                             NX_CLI="$<TARGET_FILE:nx>"
                             NX_RUNTIME="$<TARGET_FILE:nx-runtime>"
-                            NX_MONITOR="$<TARGET_FILE:nx-monitor>")
+                            NX_MONITOR="$<TARGET_FILE:nx-monitor>"
+                            NX_POWEROFF="$<TARGET_FILE_DIR:nx>/poweroff")
 add_dependencies(test_nx_ctl nx nx-runtime nx-monitor)
 
 # Architecture guard: the core must not reach into the detection layer.

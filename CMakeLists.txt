@@ -303,7 +303,7 @@ target_compile_definitions(nexora_check PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_check)
 
 # ---------------------------------------------------------------- executables
-# Five release binaries:
+# Five release executables (plus four shutdown aliases to nx):
 #   nx-init     dedicated PID 1 entry point (early mounts + manager)
 #   nx-runtime  manager + socket + timer + IPC daemon
 #   nx          unified control/query entry point
@@ -312,6 +312,7 @@ nx_apply_warnings(nexora_check)
 add_executable(nx
     src/cli/nx.c
     src/cli/nx-ctl.c
+    src/cli/shutdown-alias.c
     src/cli/log.c
     src/cli/env-report.c
     src/cli/core-view.c
@@ -323,6 +324,27 @@ target_link_libraries(nx PRIVATE
     nexora_check nexora_log nexora_environment nexora_smcore_adapter
     nexora_service nexora_activation nexora_timer)
 nx_apply_warnings(nx)
+
+# dinit-style shutdown command names are aliases to nx, not separate ELF
+# binaries: argv[0] selects `nx ctl shutdown <action>`. This keeps the release
+# set at five executables while providing the familiar command names.
+if(UNIX)
+    add_custom_command(TARGET nx POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E rm -f
+            "$<TARGET_FILE_DIR:nx>/poweroff"
+            "$<TARGET_FILE_DIR:nx>/reboot"
+            "$<TARGET_FILE_DIR:nx>/halt"
+            "$<TARGET_FILE_DIR:nx>/shutdown"
+        COMMAND ${CMAKE_COMMAND} -E create_symlink nx
+            "$<TARGET_FILE_DIR:nx>/poweroff"
+        COMMAND ${CMAKE_COMMAND} -E create_symlink nx
+            "$<TARGET_FILE_DIR:nx>/reboot"
+        COMMAND ${CMAKE_COMMAND} -E create_symlink nx
+            "$<TARGET_FILE_DIR:nx>/halt"
+        COMMAND ${CMAKE_COMMAND} -E create_symlink nx
+            "$<TARGET_FILE_DIR:nx>/shutdown"
+        COMMENT "Creating dinit-style shutdown command aliases")
+endif()
 
 add_executable(nx-check src/cli/nx-check.c)
 target_link_libraries(nx-check PRIVATE nexora_check)
@@ -344,6 +366,20 @@ target_link_libraries(nx-init PRIVATE nexora_cli_runtime)
 nx_apply_warnings(nx-init)
 
 install(TARGETS nx nx-check nx-monitor nx-runtime nx-init RUNTIME DESTINATION bin)
+
+if(UNIX)
+    install(CODE [[
+        set(alias_dir "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin")
+        foreach(alias poweroff reboot halt shutdown)
+            execute_process(COMMAND ${CMAKE_COMMAND} -E rm -f "${alias_dir}/${alias}")
+            execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink nx
+                "${alias_dir}/${alias}" RESULT_VARIABLE link_result)
+            if(NOT link_result EQUAL 0)
+                message(FATAL_ERROR "failed to install ${alias} alias")
+            endif()
+        endforeach()
+    ]])
+endif()
 
 # The module front ends are compiled into `nx` above, so Release and Debug
 # builds expose the same functionality without extra executables. These targets

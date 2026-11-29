@@ -16,6 +16,7 @@
 
 #include "frontends.h"
 #include "nx-ctl.h"
+#include "shutdown-alias.h"
 #include "log-cli.h"
 #include "nexora/check/check.h"
 
@@ -234,7 +235,11 @@ static int nx_delegate(const nx_subcommand *command, int argc, char **argv)
 int main(int argc, char **argv)
 {
     size_t i;
+    int shutdown_alias = nx_shutdown_alias_kind(argv[0]);
 
+    if (shutdown_alias != NX_SHUTDOWN_ALIAS_NONE) {
+        return nx_shutdown_alias_cli(shutdown_alias, argc, argv);
+    }
     if (argc < 2) {
         nx_overview(stderr);
         return 2;

@@ -24,6 +24,9 @@
 #ifndef NX_MONITOR
 #define NX_MONITOR "nx-monitor"
 #endif
+#ifndef NX_POWEROFF
+#define NX_POWEROFF "poweroff"
+#endif
 
 static void wait_ms(unsigned ms)
 {
@@ -209,6 +212,74 @@ static int run_nx(const char *args, char *out, size_t cap)
     return WIFEXITED(status) ? WEXITSTATUS(status) : -2;
 }
 
+static int run_poweroff_alias(const char *control, char *out, size_t cap)
+{
+    char command[1024];
+    char path[256];
+    FILE *f;
+    int status;
+    size_t n = 0;
+
+    (void)snprintf(path, sizeof(path), "/tmp/nx-poweroff-out-%ld.txt", (long)getpid());
+    (void)snprintf(command, sizeof(command), "%s --control=%s > %s 2>&1",
+                   NX_POWEROFF, control, path);
+    status = system(command);
+    f = fopen(path, "r");
+    if (f != NULL) {
+        n = fread(out, 1, cap - 1u, f);
+        (void)fclose(f);
+    }
+    out[n] = '\0';
+    (void)remove(path);
+    if (status == -1) {
+        return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -2;
+}
+
+static void nx_test_shutdown_alias_drives_runtime(void)
+{
+    char root[256];
+    char state[320];
+    char control[384];
+    char out[2048];
+    pid_t pid;
+    int i;
+    int st = 0;
+
+    if (!nx_tmp_make(root, sizeof(root), "nx-poweroff")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    (void)snprintf(control, sizeof(control), "%s/control.sock", state);
+    NX_CHECK(write_web(root));
+    NX_CHECK(mkdir(state, 0700) == 0 || access(state, F_OK) == 0);
+    pid = start_runtime(root, state);
+    NX_CHECK(pid > 0);
+    if (pid <= 0) {
+        return;
+    }
+    if (!wait_for_path(control, 50)) {
+        NX_CHECK(false);
+        (void)kill(pid, SIGKILL);
+        (void)waitpid(pid, NULL, 0);
+        return;
+    }
+    NX_CHECK_INT(run_poweroff_alias(control, out, sizeof(out)), 0);
+    NX_CHECK(strstr(out, "OK shutdown") != NULL);
+    NX_CHECK(strstr(out, "action=poweroff") != NULL);
+    for (i = 0; i < 30; i++) {
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid || (r < 0 && access(control, F_OK) != 0)) {
+            return;
+        }
+        wait_ms(100);
+    }
+    (void)kill(pid, SIGTERM);
+    (void)waitpid(pid, NULL, 0);
+}
+
 static void nx_test_ctl_drives_runtime(void)
 {
     char root[256];
@@ -346,6 +417,7 @@ int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_ctl_drives_runtime);
+    NX_RUN(nx_test_shutdown_alias_drives_runtime);
     NX_RUN(nx_test_ctl_bad_invocation);
     NX_TEST_END();
 }

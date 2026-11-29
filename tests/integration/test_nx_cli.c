@@ -13,6 +13,18 @@
 #ifndef NX_CLI
 #define NX_CLI "nx"
 #endif
+#ifndef NX_POWEROFF
+#define NX_POWEROFF "poweroff"
+#endif
+#ifndef NX_REBOOT
+#define NX_REBOOT "reboot"
+#endif
+#ifndef NX_HALT
+#define NX_HALT "halt"
+#endif
+#ifndef NX_SHUTDOWN
+#define NX_SHUTDOWN "shutdown"
+#endif
 
 static int run_quiet(const char *command)
 {
@@ -231,10 +243,51 @@ static void nx_test_all_scans_system_dirs(void)
     NX_CHECK_INT(run_quiet(command), 1);
 }
 
+static void nx_test_shutdown_alias_help(void)
+{
+    char command[768];
+    char path[128];
+    FILE *f;
+    bool saw_action = false;
+    bool saw_control = false;
+
+    (void)snprintf(path, sizeof(path), "/tmp/nx-alias-help-%ld.txt", (long)getpid());
+    (void)snprintf(command, sizeof(command), "%s --help > %s 2>&1", NX_POWEROFF, path);
+    NX_CHECK_INT(run_quiet(command), 0);
+    f = fopen(path, "r");
+    NX_CHECK(f != NULL);
+    if (f != NULL) {
+        char line[256];
+        while (fgets(line, sizeof(line), f) != NULL) {
+            if (strstr(line, "shutdown request") != NULL) {
+                saw_action = true;
+            }
+            if (strstr(line, "/run/nexora/control.sock") != NULL) {
+                saw_control = true;
+            }
+        }
+        (void)fclose(f);
+    }
+    NX_CHECK(saw_action);
+    NX_CHECK(saw_control);
+    (void)remove(path);
+
+    (void)snprintf(command, sizeof(command), "%s --bogus > /dev/null 2>&1", NX_REBOOT);
+    NX_CHECK_INT(run_quiet(command), 2);
+    (void)snprintf(command, sizeof(command), "%s --bogus > /dev/null 2>&1", NX_HALT);
+    NX_CHECK_INT(run_quiet(command), 2);
+    (void)snprintf(command, sizeof(command), "%s --help > /dev/null 2>&1", NX_SHUTDOWN);
+    NX_CHECK_INT(run_quiet(command), 0);
+    (void)snprintf(command, sizeof(command), "%s -h --control=/nonexistent > /dev/null 2>&1",
+                   NX_SHUTDOWN);
+    NX_CHECK_INT(run_quiet(command), 1);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_help_is_discoverable);
+    NX_RUN(nx_test_shutdown_alias_help);
     NX_RUN(nx_test_verify_exit_codes);
     NX_RUN(nx_test_verify_is_read_only);
     NX_RUN(nx_test_verify_fix_normalizes);

@@ -70,6 +70,14 @@ Nexora 不复刻两套完整实现，原因是现有架构已经不同：
 `nx ctl shutdown ...`）只设置 runtime 的待停机动作，由主循环完成服务停止和最终动作。这样
 OpenRC 的 `openrc-shutdown` 式入口被收敛到同一生命周期所有权，不增加第二个关机执行者。
 
+Dinit 风格的 `poweroff`、`reboot`、`halt`、`shutdown` 命令不是独立关机程序，而是安装成指向
+`nx` 的符号链接。`nx` 在读取子命令前先按 `argv[0]` 识别这些名字，再等价调用
+`nx ctl shutdown <action>`：`poweroff`/`reboot`/`halt` 固定动作，`shutdown` 默认 `poweroff`
+并接受 `-p`/`-r`/`-h`。默认控制路径为 `/run/nexora/control.sock`，可用 `--control`、
+`--state-dir`、`--unit-dir` 或 `NEXORA_CONTROL` 覆盖。别名只提交请求，仍由 runtime 完成
+服务停止、收敛和最终 `reboot(2)`，因此不会出现第二个关机执行者，也不会绕过 manager 直接
+`kill` 进程。
+
 ### 为什么把全局广播放在最后一步
 
 OpenRC 的全局广播适合“init 拥有整台机器”的模型。Nexora 吸收这个行为，但把广播限制在**不可逆的最终关机阶段**：
