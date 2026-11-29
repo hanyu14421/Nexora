@@ -178,6 +178,30 @@ static void nx_test_pid1_signal_forwarding(void)
     NX_CHECK_INT(nx_pid1_signal_forward_request(&forward), NX_ERR_INVALID_ARGUMENT);
 }
 
+static void nx_test_pid1_shutdown_convergence(void)
+{
+    pid_t child;
+    int status;
+    size_t reaped = 0;
+    sigset_t empty;
+
+    if (getpid() != 1) {
+        return;
+    }
+    child = fork();
+    NX_CHECK(child >= 0);
+    if (child == 0) {
+        (void)sigemptyset(&empty);
+        (void)sigprocmask(SIG_SETMASK, &empty, NULL);
+        for (;;) {
+            (void)pause();
+        }
+    }
+    NX_CHECK_INT(nx_pid1_shutdown_converge(200, &reaped), NX_OK);
+    NX_CHECK(reaped >= 1);
+    (void)status;
+}
+
 static void nx_test_reserved_pid1_apis(void)
 {
     nx_pid1_bootstrap_config config;
@@ -245,6 +269,7 @@ int main(void)
     NX_RUN(nx_test_pid1_identity);
     NX_RUN(nx_test_pid1_reaper);
     NX_RUN(nx_test_pid1_signal_forwarding);
+    NX_RUN(nx_test_pid1_shutdown_convergence);
     NX_RUN(nx_test_reserved_pid1_apis);
     NX_RUN(nx_test_expected_environment);
     NX_TEST_END();

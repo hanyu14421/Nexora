@@ -1,6 +1,6 @@
 # PID 1 生命周期边界
 
-Nexora 目前仍**不是完整的 PID 1**，但已经具备可运行的生命周期路径：身份识别、早期挂载、控制台启动日志、阶段状态机、孤儿回收、信号所有权与最终关机动作。本文件说明已实现的范围和仍然预留的边界。
+Nexora 目前仍**不是完整的 PID 1**，但已经具备可运行的生命周期路径：身份识别、早期挂载、控制台启动日志、阶段状态机、孤儿回收、信号所有权、最终关机动作与停机进程收敛。本文件说明已实现的范围和仍然预留的边界。
 
 ## 已实现
 
@@ -117,14 +117,26 @@ PID 1 模式启动时按阶段打印：
 - 主循环用 `nx_pid1_signal_take()` 读取并清除待处理信号，再进入 `SHUTDOWN`。
 - 转发支持精确 `SERVICE` pid；`ALL` 使用 `kill(-1)`，仅 PID 1 可用，且不作为默认停机路径。
 
+### 停机进程收敛
+
+`nx_pid1_shutdown_converge()`（`src/pid1/converge.c`）只由 runtime 在**服务全部停止后**调用，把命名空间内仍存活的进程收进停机域：
+
+- 仅 PID 1 可调用；普通进程返回 `NX_ERR_UNSUPPORTED`。
+- 先 `kill(-1, SIGTERM)`，Linux 会排除 PID 1 自身；随后 `waitpid(WNOHANG)` 回收已退出的直接 child，最多等待调用方给的窗口（runtime 传 2 秒）。
+- 窗口结束仍有存活进程时升级 `kill(-1, SIGKILL)`，再用最多 1 秒回收。
+- 用 `/proc/1/task/1/children` 判断直接 child 是否清空；只有 `/proc/self/ns/pid` 与 `/proc/1/ns/pid` 是同一 inode 时才信任这份列表，避免嵌套 PID namespace 误读宿主 `/proc/1`。
+- `/proc` 不属于当前 PID namespace 时退回有界等待加 `kill(-1, 0)` 存活探测，不据此做信号决策。
+- 收敛失败打印 `[shutdown] convergence failed: ...`，但仍继续最终 `sync()` / `reboot()`；`poweroff` 最终由内核清理不可杀进程。
+- 这不是 cgroup 收敛：可见 PID namespace 之外的进程、以及内核线程不在发送范围；cgroup 委派仍是后续工作。
+
 ### 最终关机动作
 
 `nx_pid1_shutdown_request()`（`src/pid1/shutdown.c`）：
 
 - 仅 PID 1 可调用；普通进程返回 `NX_ERR_UNSUPPORTED`。
 - 支持 `poweroff` / `reboot` / `halt`，分别映射 `RB_POWER_OFF` / `RB_AUTOBOOT` / `RB_HALT_SYSTEM`。
-- 调用前 runtime 已停止服务并关闭控制面；该函数只做带超时的 `sync()` 和最终 `reboot()`。
-- 容器 PID namespace init 缺少权限时返回 `NX_OK`，让 runtime 退出、容器结束；host init 失败时打印原因并 `pause()`，绝不从 PID 1 返回。
+- 调用前 runtime 已停止服务、完成命名空间内进程收敛并关闭控制面；该函数只做带超时的 `sync()` 和最终 `reboot()`。
+- PID namespace init 不是宿主机 init：即使嵌套 user namespace 给了 `CAP_SYS_BOOT`，也不调用 `reboot()`，只做有界 `sync()` 后返回 `NX_OK`，让 runtime 退出、容器结束；host init 失败时打印原因并 `pause()`，绝不从 PID 1 返回。
 - `nx-init` / `nx-runtime` 增加 `--shutdown=poweroff|reboot|halt`；默认 `poweroff`，PID 1 下 SIGINT 在未显式配置时映射为 `reboot`。
 - NXIPC/1 增加 `shutdown [poweroff|reboot|halt]`，`nx ctl shutdown` 只提交待停机动作；服务停止与最终动作仍由 runtime/PID 1 完成，不引入第二个关机执行者。
 
@@ -132,9 +144,9 @@ PID 1 模式启动时按阶段打印：
 
 ## 仍未实现
 
-- 孤儿进程**收养**（回收已实现，收养仍未实现）；
+- 孤儿**session 收养**（回收和停机收敛已实现，但没有为孤儿建立新的 session/控制终端语义）；
 - systemd 式 re-exec、SIGRTMIN 特殊目标映射与 watchdog；
-- cgroup 委派、关机时按 cgroup 收敛剩余进程；
+- cgroup 委派、关机时按 cgroup 收敛剩余进程；当前收敛范围是可见 PID namespace；
 - `/dev` 设备节点管理与 console 所有权移交；
 - host init 真实 `reboot()` 路径的生产级验证；普通 CI 不触发真实关机。
 
@@ -157,5 +169,6 @@ PID 1 模式启动时按阶段打印：
 - `tests/unit/test_nx_init.c` 校验 `nx-init -h` 可用，并验证普通进程启动 `nx-init` 以退出码 2 拒绝、输出明确原因。
 - `tests/integration/test_real_environment.c` 校验真实环境下的 PID 1 身份：PID 1 下 bootstrap 进入 `EARLY`（测试显式跳过挂载，避免改变容器挂载表），普通进程下返回 `NX_ERR_UNSUPPORTED` 且阶段不变。
 - `tests/integration/test_real_environment.c` 在真实 namespace PID 1 下安装信号所有权，并验证向精确 child 转发 SIGUSR1 后被信号终止；向 PID 1 自身转发被拒绝。
-- `tests/unit/test_pid1_control.c` 覆盖 shutdown 模式解析、非 PID 1 拒绝、信号转发参数校验与精确 pid 转发。
+- `tests/integration/test_real_environment.c` 在真实 PID 1 下 fork 一个忽略关闭流程的 child，调用 `nx_pid1_shutdown_converge()` 验证其被终止并回收。
+- `tests/unit/test_pid1_control.c` 覆盖 shutdown 模式解析、非 PID 1 拒绝、停机收敛非 PID 1 拒绝、信号转发参数校验与精确 pid 转发。
 - 真实挂载与 `/dev/console` 行为需要在 PID 1 / 特权容器中验证；普通 CI 只验证计划、错误路径和状态机，不伪造挂载成功。

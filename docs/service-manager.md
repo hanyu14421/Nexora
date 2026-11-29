@@ -9,7 +9,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 ## 1. 边界与非目标
 
 - 普通用户态进程即可运行，**不要求 PID 1**，不安装全局 `SIGCHLD` handler，不回收与本管理器无关的子进程。组长退出先用 `waitid(P_PID, ..., WEXITED|WNOHANG|WNOWAIT)` 观察，保留 zombie 钉住原 PGID；确认组内无其它成员后才 `waitpid` 回收。推荐宿主保持默认可等待的 `SIGCHLD` 处置，并不要用宽泛的 `waitpid(-1, ...)` 抢收本管理器的子进程；这不是启动前提，若宿主违反该契约，管理器会进入下面的 fail-closed 身份丢失路径。
-- Manager 本身不提供 `reboot` / `poweroff` / 系统级 shutdown；`nx_manager_shutdown` 只停止本管理器加载并启动的服务。PID 1 模式下的 `nx ctl shutdown` 把最终动作交给 `nx_pid1_shutdown_request()`，Manager 仍只负责服务停止。
+- Manager 本身不提供 `reboot` / `poweroff` / 系统级 shutdown；`nx_manager_shutdown` 只停止本管理器加载并启动的服务。PID 1 模式下 `nx ctl shutdown` 先经 Manager 停止服务，再由 runtime 收敛可见 PID namespace 内剩余进程，最后交给 `nx_pid1_shutdown_request()` 执行最终动作。
 - 不做 PID 1 专属逻辑（信号转发给所有进程、孤儿收养、系统挂载）——这些仍属于 `src/pid1/` 预留接口的范围。
 - 单线程事件循环，不支持并发调用同一个 manager。
 
@@ -1031,7 +1031,7 @@ Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有
 
 已支持：`ping`、`list`、`status`、`start`、`stop`、`restart`、`reload`、`shutdown`、`subscribe`。
 `shutdown [poweroff|reboot|halt]` 请求有序停机；普通 `nx-runtime` 只停止服务并退出，PID 1
-入口才会按动作执行最终 `sync()` 与 `reboot()`。
+入口在服务停止后收敛可见 PID namespace 内剩余进程，再按动作执行最终 `sync()` 与 `reboot()`。
 
 `subscribe [since=N]` 持续输出 `EVENT ...`（以及 `EVENT gap`），Ctrl-C/SIGTERM 结束并返回 0；
 `--once` 只输出下一条事件后退出，适合脚本。`since=N` 可重放事件环内的记录，`since=0` 从环中

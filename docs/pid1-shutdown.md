@@ -9,7 +9,7 @@
 - PID 1 在启动早期设置 `reboot(RB_DISABLE_CAD)`，并安装 `signalfd`；SIGCHLD 保持 `SIG_DFL`，其余信号被阻塞后由事件循环读取。
 - 收到 SIGCHLD 时唤醒 child 管理事件源；SIGINT 映射为 ctrl-alt-del，SIGTERM 在 system manager 中是“重新执行”语义，而不是直接退出。
 - 最终由独立 shutdown 路径协调 Unit 停止，非容器场景先 `sync`，再按 verb 调用 `reboot(RB_AUTOBOOT / RB_POWER_OFF / RB_HALT_SYSTEM)`；容器里没有权限时允许退出，让容器结束。
-- 进程收敛依赖 cgroup 与 Unit 状态机，不是简单的全局广播。
+- 进程收敛不依赖 cgroup 委派：Unit 由 Service Manager 按精确 PID 停止，PID 1 最后在可见 PID namespace 内做有界 SIGTERM/ SIGKILL 收敛。
 
 ### OpenRC
 
@@ -22,9 +22,9 @@
 
 Nexora 不复刻两套完整实现，原因是现有架构已经不同：
 
-- Service Manager 按**精确 PID**管理直接子进程，不能用无条件 `waitpid(-1)` 或默认 `kill(-1)` 抢走管理权；孤儿回收已用 `waitid(WNOWAIT)` 加 ownership filter 解决。
+- Service Manager 按**精确 PID**管理直接子进程，运行期间不能用无条件 `waitpid(-1)` 或默认 `kill(-1)` 抢走管理权；孤儿回收已用 `waitid(WNOWAIT)` 加 ownership filter 解决，全局广播只出现在最终关机阶段。
 - `pid1` 模块不能依赖 Service Manager；服务停止仍由 runtime 层调用 `nx_runtime_stop()` 完成。
-- 没有实现 cgroup 委派，因此 systemd 的 cgroup 收敛流程不适用。
+- 没有实现 cgroup 委派，因此不复刻 systemd 的 cgroup 收敛流程；改用 PID namespace 广播作为最终兜底。
 - 当前 runtime 是单线程 100ms 步进循环，不需要 self-pipe 或 signalfd 也能安全处理信号：handler 只写 `sig_atomic_t`，主循环读取后再动作。
 
 ### 信号所有权
@@ -50,18 +50,19 @@ Nexora 不复刻两套完整实现，原因是现有架构已经不同：
 1. 阶段切换 `SHUTDOWN`；
 2. 打印 `[shutdown] stopping services`；
 3. `nx_runtime_stop()` 按 manager 顺序停止服务；
-4. 关闭 runtime 与控制面。
+4. 服务停止成功后 `nx_pid1_shutdown_converge()` 向命名空间内其余进程发 SIGTERM、等待、升级 SIGKILL 并回收；
+5. 关闭 runtime 与控制面。
 
 随后：
 
 - 打印 `[shutdown] services stopped; action=<mode>`；
 - 在带超时的 fork 子进程里执行 `sync()`，避免系统级 flush 卡死整个停机；
-- 按 mode 调用 `reboot()`：
+- 若这是 PID namespace init，打印 `in PID namespace; exiting container` 并返回 `NX_OK`，由 runtime 返回、让容器结束；它**不调用** `reboot()`，避免嵌套 user namespace 的 `CAP_SYS_BOOT` 把宿主机当成目标；
+- 仅 host init 按 mode 调用 `reboot()`：
   - `poweroff` → `RB_POWER_OFF`
   - `reboot` → `RB_AUTOBOOT`
   - `halt` → `RB_HALT_SYSTEM`
-- 若这是 PID namespace init 且 `reboot()` 因权限失败（容器常态），打印原因并返回 `NX_OK`，由 runtime 返回、让容器结束；
-- 若这是 host init 且 `reboot()` 失败，打印原因并 `pause()` 停住，**绝不从 PID 1 返回**，否则内核会 panic。
+- 若 host init 的 `reboot()` 失败，打印原因并 `pause()` 停住，**绝不从 PID 1 返回**，否则内核会 panic。
 
 默认动作是 `poweroff`；`nx-init` / `nx-runtime` 的 `--shutdown=poweroff|reboot|halt` 可覆盖。PID 1 下 SIGTERM 使用配置动作，SIGINT 在未显式配置时映射为 `reboot`，对应 OpenRC 的交互语义。
 
@@ -69,18 +70,22 @@ Nexora 不复刻两套完整实现，原因是现有架构已经不同：
 `nx ctl shutdown ...`）只设置 runtime 的待停机动作，由主循环完成服务停止和最终动作。这样
 OpenRC 的 `openrc-shutdown` 式入口被收敛到同一生命周期所有权，不增加第二个关机执行者。
 
-### 为什么不默认 `kill(-1)`
+### 为什么把全局广播放在最后一步
 
-OpenRC 的全局广播适合“init 拥有整台机器”的模型。Nexora 仍有未纳入 manager 的进程和未来的 cgroup 边界；默认广播会越过管理域，并可能把日志、控制面或测试进程一起杀掉。当前约定是：
+OpenRC 的全局广播适合“init 拥有整台机器”的模型。Nexora 吸收这个行为，但把广播限制在**不可逆的最终关机阶段**：
 
-- 常规停机只停止 manager 管理的 Unit；
-- 孤儿由 reaper 回收；
-- `ALL` 广播只在调用方显式请求时发生；
-- 后续引入 cgroup 委派后，再讨论按 cgroup 收敛，而不是扩大全局广播。
+- runtime 正常运行时从不广播；常规 `stop`/`restart` 只影响 manager 管理的 Unit；
+- 孤儿回收继续使用 ownership filter，不靠广播抢 manager 的 child；
+- 只有服务停止成功、阶段进入 `SHUTDOWN` 后，才调用 `nx_pid1_shutdown_converge()`；
+- 广播使用 `kill(-1)`，PID 1 自身由内核排除；范围是当前可见 PID namespace；
+- 先 SIGTERM，窗口结束再 SIGKILL；每轮都回收直接 child，避免僵尸让收敛窗口空转；
+- `/proc` 不属于当前 PID namespace 时不读取 `/proc/1`，避免把宿主 init 的 children 当成本命名空间进程。
+
+控制面 `shutdown` 只负责提交动作，不直接广播，也不创建第二个关机执行者。
 
 ## 已知限制
 
 - 没有 systemd 的 re-exec、SIGRTMIN 特殊目标映射和 watchdog 语义；
-- 没有关机阶段的“剩余进程收敛”完整策略，依赖 Service Manager 的停止顺序与超时；
+- 关机收敛只覆盖可见 PID namespace，不覆盖其他 PID namespace 或 cgroup 隔离域；不可杀进程在 `poweroff` 下由内核最终清理；
 - host init 的真实 `reboot()` 路径无法在普通 CI 执行，CI 只验证非 PID 1 拒绝、模式解析和容器内退出路径；
-- 孤儿**收养**（为孤儿安装新的 session/信号语义）尚未实现，只实现回收。
+- 孤儿**session 收养**（为孤儿安装新的 session/信号语义）尚未实现；回收和停机收敛已实现。

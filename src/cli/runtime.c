@@ -96,6 +96,7 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
     int positional = 0;
     int i;
     nx_error err;
+    nx_error stop_err;
 
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
@@ -315,7 +316,7 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
         }
         nx_pid1_console_write(&boot_console, "[shutdown] stopping services\n");
     }
-    (void)nx_runtime_stop(&runtime);
+    stop_err = nx_runtime_stop(&runtime);
     nx_runtime_close(&runtime);
     if (pid1_mode && (g_stop_signal != 0 || runtime.shutdown_requested)) {
         if (runtime.shutdown_requested) {
@@ -327,6 +328,22 @@ int nx_runtime_main(int argc, char **argv, bool require_pid1)
             }
         } else if (g_stop_signal == SIGINT && !shutdown_explicit) {
             shutdown_mode = NX_PID1_SHUTDOWN_REBOOT;
+        }
+        if (stop_err == NX_OK) {
+            size_t reaped = 0;
+            nx_error converge_err = nx_pid1_shutdown_converge(2000, &reaped);
+
+            if (converge_err == NX_OK) {
+                nx_pid1_console_write(&boot_console,
+                                      "[shutdown] converged reaped=%zu\n", reaped);
+            } else {
+                nx_pid1_console_write(&boot_console,
+                                      "[shutdown] convergence failed: %s\n",
+                                      nx_error_name(converge_err));
+            }
+        } else {
+            nx_pid1_console_write(&boot_console,
+                                  "[shutdown] service stop incomplete; skip convergence\n");
         }
         nx_pid1_console_write(&boot_console, "[shutdown] services stopped; action=%s\n",
                               nx_pid1_shutdown_mode_name(shutdown_mode));

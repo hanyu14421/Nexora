@@ -33,6 +33,7 @@ static void nx_test_non_pid1_refusals(void)
     NX_CHECK_INT(nx_pid1_signal_install(), NX_ERR_UNSUPPORTED);
     NX_CHECK_INT(nx_pid1_shutdown_request(NX_PID1_SHUTDOWN_POWEROFF, 1000),
                  NX_ERR_UNSUPPORTED);
+    NX_CHECK_INT(nx_pid1_shutdown_converge(0, NULL), NX_ERR_UNSUPPORTED);
 }
 
 static void nx_test_forward_validation(void)

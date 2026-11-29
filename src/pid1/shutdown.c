@@ -84,8 +84,18 @@ static void sync_with_timeout(unsigned timeout_ms)
             return;
         }
         if (waited_ms >= timeout_ms) {
+            /* SIGKILL may not complete for a task stuck in uninterruptible
+             * I/O. Reap only if it becomes waitable; never block PID 1 here. */
+            unsigned drain_ms = 0;
             (void)kill(child, SIGKILL);
-            (void)waitpid(child, &status, 0);
+            while (drain_ms < 1000) {
+                done = waitpid(child, &status, WNOHANG);
+                if (done == child || (done < 0 && errno == ECHILD)) {
+                    return;
+                }
+                (void)nanosleep(&tick, NULL);
+                drain_ms += 10;
+            }
             return;
         }
         (void)nanosleep(&tick, NULL);
@@ -118,19 +128,21 @@ nx_error nx_pid1_shutdown_request(nx_pid1_shutdown_mode mode, unsigned timeout_m
     /* Filesystems need an explicit flush before reboot(). Bound it: a stuck
      * sync must not turn an orderly shutdown into an indefinite hang. */
     sync_with_timeout(timeout_ms);
+
+    /* A PID namespace init is a container's init, not the host's. Even when a
+     * nested user namespace happens to grant CAP_SYS_BOOT, reboot() would
+     * target the host kernel; never issue it from a namespace init. Exiting
+     * PID 1 is how the container ends. */
+    if (namespace_init()) {
+        (void)fprintf(stderr, "pid1: %s in PID namespace; exiting container\n",
+                      nx_pid1_shutdown_mode_name(mode));
+        return NX_OK;
+    }
     if (reboot(command) == 0) {
         /* SysV semantics: a successful reboot never returns. */
         return NX_ERR_IO;
     }
     reboot_errno = errno;
-
-    /* Inside a PID namespace, missing CAP_SYS_BOOT is expected: exiting PID 1
-     * is how a container terminates. On the host it would panic the kernel. */
-    if (namespace_init()) {
-        (void)fprintf(stderr, "pid1: %s unavailable in container (%s); exiting container\n",
-                      nx_pid1_shutdown_mode_name(mode), strerror(reboot_errno));
-        return NX_OK;
-    }
     (void)fprintf(stderr, "pid1: %s failed: %s; parking PID 1\n",
                   nx_pid1_shutdown_mode_name(mode), strerror(reboot_errno));
     for (;;) {

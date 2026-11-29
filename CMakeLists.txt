@@ -162,7 +162,8 @@ set(NEXORA_ENVIRONMENT_SOURCES
     src/pid1/bootstrap.c
     src/pid1/signal.c
     src/pid1/reaper.c
-    src/pid1/shutdown.c)
+    src/pid1/shutdown.c
+    src/pid1/converge.c)
 
 add_library(nexora_environment STATIC ${NEXORA_ENVIRONMENT_SOURCES})
 add_library(Nexora::environment ALIAS nexora_environment)
