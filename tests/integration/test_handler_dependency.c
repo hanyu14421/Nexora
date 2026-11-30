@@ -38,6 +38,7 @@ static void sleep_ms(unsigned ms)
 
 int main(void)
 {
+    nx_manager_init(&mgr);
     char root[] = "/tmp/nx-handler-dep-XXXXXX";
     char units[300];
     char logs[300];
