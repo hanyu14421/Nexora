@@ -236,8 +236,9 @@ time_t nx_calendar_next(const nx_calendar *calendar, time_t after)
     size_t i;
     bool have_year = false;
 
-    if (calendar == NULL || calendar->months == 0 || calendar->hours == 0 ||
-        calendar->minutes == 0 || calendar->seconds == 0 ||
+    if (calendar == NULL || calendar->months == 0 ||
+        (!calendar->any_day && !calendar->last_day && calendar->days == 0) ||
+        calendar->hours == 0 || calendar->minutes == 0 || calendar->seconds == 0 ||
         (!calendar->any_weekday && calendar->weekdays == 0)) {
         return (time_t)-1;
     }
