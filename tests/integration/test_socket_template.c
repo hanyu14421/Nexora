@@ -36,6 +36,7 @@ static int write_file(const char *path, const char *text)
 
 int main(void)
 {
+    nx_manager_init(&mgr);
     char root[] = "/tmp/nx-socktmpl-XXXXXX";
     char dir[300];
     char file[400];
