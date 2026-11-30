@@ -149,15 +149,12 @@ size_t nx_manager_transitions_since(const nx_manager *mgr, const char *name,
             if (lost != NULL) {
                 *lost = true;
             }
-            continue;
-        }
-        if (seq <= after_seq) {
-            continue;
-        }
-        if (copied < max) {
-            out[copied++] = svc->transitions[idx];
-        } else if (lost != NULL) {
-            *lost = true;
+        } else if (seq > after_seq) {
+            if (copied < max) {
+                out[copied++] = svc->transitions[idx];
+            } else if (lost != NULL) {
+                *lost = true;
+            }
         }
         if (seq == svc->transition_seq) {
             break;
