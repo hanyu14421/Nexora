@@ -143,6 +143,22 @@ void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
     bool new_incarnation;
 
     if (!nx_manager_service_observation(mgr, unit->service, &obs)) {
+        /* A removed service must not leave deadlines from its old lifetime
+         * armed. Preserve unrelated calendar/boot triggers. */
+        for (i = 0; i < unit->trigger_count; i++) {
+            if (unit->triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE ||
+                unit->triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
+                rt->triggers[i].scheduled = false;
+            }
+        }
+        rt->have_service_state = false;
+        rt->service_incarnation = 0;
+        rt->transition_cursor = 0;
+        rt->observed_active_ms = 0;
+        rt->observed_inactive_ms = 0;
+        rt->observed_active_seq = 0;
+        rt->observed_inactive_seq = 0;
+        rt->active_observed = false;
         return;
     }
     if (!rt->have_service_state) {
