@@ -423,6 +423,7 @@ static void nx_test_start_failure_after_trigger_not_inactive(void)
         NX_CHECK(false);
         return;
     }
+    nx_manager_init(&mgr);
     NX_CHECK(nx_tmp_write(root, "one.service", service));
     NX_CHECK(nx_tmp_write(root, "one.timer", timer));
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
@@ -470,6 +471,7 @@ static void nx_test_multiple_timers_consume_same_transitions(void)
         NX_CHECK(false);
         return;
     }
+    nx_manager_init(&mgr);
     NX_CHECK(nx_tmp_write(root, "one.service", service));
     NX_CHECK(nx_tmp_write(root, "a.timer", timer_a));
     NX_CHECK(nx_tmp_write(root, "b.timer", timer_b));
