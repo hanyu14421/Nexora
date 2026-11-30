@@ -7,6 +7,23 @@
 
 #include "nexora/timer/timer.h"
 
+uint64_t nx_timer_clock_us(clockid_t id);
+uint64_t nx_timer_now_mono_us(void);
+uint64_t nx_timer_now_boot_us(void);
+uint64_t nx_timer_now_wall_us(void);
+uint64_t nx_timer_add_delay(uint64_t base, uint64_t delay);
+uint64_t nx_timer_round_accuracy(uint64_t due, uint64_t accuracy);
+bool nx_timer_state_is_inactive(nx_service_state state);
+time_t nx_timer_wall_high_water(nx_timer_runtime *rt, time_t wall_now);
+uint64_t nx_timer_next_random(void);
+uint64_t nx_timer_random_span(uint64_t max);
+uint64_t nx_timer_random_offset(const nx_timer_unit *unit, nx_timer_runtime *rt);
+uint64_t nx_timer_hash_name(const char *name);
+void nx_timer_schedule_calendar(const nx_timer_unit *unit, nx_timer_runtime *rt, size_t idx,
+                                uint64_t mono_now, time_t wall_now);
+void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *rt,
+                                   uint64_t mono_now, time_t wall_now);
+
 bool nx_timer_timezone_identity(uint64_t *out);
 uint64_t nx_timer_trigger_due(uint64_t base, const nx_timer_unit *unit, nx_timer_runtime *rt);
 void nx_timer_schedule_relative(const nx_timer_unit *unit, nx_timer_runtime *rt, size_t idx,

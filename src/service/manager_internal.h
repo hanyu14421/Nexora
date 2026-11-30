@@ -36,6 +36,15 @@ nx_error nx_mgr_enqueue_start_plan(nx_manager *mgr, const nx_start_plan *plan,
                                    const char *target, bool require_target);
 /* Job terminal callback for the Timer request ledger. Called before a done
  * job slot is released so accepted tokens keep a durable result copy. */
+nx_timer_producer_record *nx_mgr_token_find_producer(nx_manager *mgr, uint64_t id);
+nx_start_request_record *nx_mgr_token_find_request(nx_manager *mgr,
+                                                   const nx_start_request_token *token);
+bool nx_mgr_token_retire_sequence(nx_timer_producer_record *prod, uint64_t seq);
+void nx_mgr_token_fill_result(nx_start_request_result *out,
+                              const nx_start_request_token *token, uint64_t job_id,
+                              nx_start_disposition disposition, nx_error error);
+void nx_mgr_token_summary_inc(uint64_t *value);
+void nx_mgr_token_drain_abandoned_blocked(nx_manager *mgr, nx_timer_producer_record *prod);
 void nx_mgr_tokens_job_terminal(nx_manager *mgr, uint64_t job_id, nx_error result);
 /* Final manager teardown only: close every producer generation and invalidate
  * outstanding tokens. Never call from a normal Timer stop. */
