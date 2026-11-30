@@ -260,9 +260,9 @@ static void nx_test_exec_stop_kill_failure_retries(void)
 
 static void nx_test_exec_stop_does_not_starve_peer(void)
 {
-    nx_manager_init(&mgr);
     char root[256];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     nx_service *alpha;
     struct timespec ts = {0, 300 * 1000 * 1000};
