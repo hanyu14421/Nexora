@@ -426,15 +426,6 @@ nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool releas
         }
         return NX_ERR_IO;
     }
-    /* A stopped service table is not sufficient if spawn-abort cleanup still
-     * owns a child or containment object. Keep the manager alive so poll() can
-     * retry that cleanup; callers must not reinitialize this storage yet. */
-    (void)nx_proc_pending_cleanup_step();
-    if (nx_proc_pending_cleanup_count() != 0) {
-        (void)snprintf(mgr->cleanup_error, sizeof(mgr->cleanup_error),
-                       "pending child/containment cleanup remains; manager lifetime retained");
-        return NX_ERR_IO;
-    }
     nx_mgr_drain_outputs(mgr);
     return NX_OK;
 }
@@ -521,6 +512,15 @@ nx_error nx_manager_shutdown(nx_manager *mgr)
         if (nx_lifecycle_state(&mgr->services[i].life) != NX_SERVICE_STOPPED) {
             return NX_ERR_IO;
         }
+    }
+    /* A stopped service table is not sufficient if spawn-abort cleanup still
+     * owns a child or containment object. Keep the manager alive so poll() can
+     * retry that cleanup; callers must not reinitialize this storage yet. */
+    (void)nx_proc_pending_cleanup_step();
+    if (nx_proc_pending_cleanup_count() != 0) {
+        (void)snprintf(mgr->cleanup_error, sizeof(mgr->cleanup_error),
+                       "pending child/containment cleanup remains; manager lifetime retained");
+        return NX_ERR_IO;
     }
     nx_mgr_drain_outputs(mgr);
     return NX_OK;
