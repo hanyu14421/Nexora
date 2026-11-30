@@ -98,6 +98,8 @@ typedef struct {
     uint64_t last_inactive_ms; /* most recent entry into STOPPED/FAILED */
     uint64_t last_active_seq;  /* transition sequence for last_active_ms */
     uint64_t last_inactive_seq;/* transition sequence for last_inactive_ms */
+    uint64_t last_run_exit_ms; /* most recent terminal transition after RUNNING */
+    uint64_t last_run_exit_seq;/* sequence for last_run_exit_ms */
     uint64_t incarnation;      /* manager lifetime; changes on manager reinitialization */
 } nx_service_observation;
 
@@ -116,6 +118,9 @@ typedef struct {
     uint64_t last_inactive_ms;
     uint64_t last_active_seq;
     uint64_t last_inactive_seq;
+    uint64_t last_run_exit_ms;
+    uint64_t last_run_exit_seq;
+    bool has_run_since_inactive;
     nx_service_transition transitions[NX_SERVICE_TRANSITION_LOG];
     size_t transition_next;
 
@@ -267,6 +272,9 @@ void nx_manager_init(nx_manager *mgr);
  * start. NULL restores discovery from the manager's own cgroup. */
 void nx_manager_set_cgroup_root(nx_manager *mgr, const char *root);
 
+/* Initial construction only. This resets manager storage and must not be used
+ * as an online reload while services, instances, or manager-owned resources
+ * may still be alive. The current runtime has no online unit-directory reload. */
 nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *diag);
 
 /* Register units whose activation is owned outside the Service Manager
