@@ -104,7 +104,7 @@ static void schedule_observed_kind(const nx_timer_unit *unit, nx_timer_runtime *
 }
 
 static void reconcile_active(const nx_timer_unit *unit, nx_timer_runtime *rt,
-                             const nx_service_observation *obs, uint64_t cursor,
+                             const nx_service_observation *obs,
                              uint64_t mono_start, uint64_t boot_now, uint64_t mono_now)
 {
     if (obs->last_active_seq <= rt->observed_active_seq) {
@@ -112,17 +112,12 @@ static void reconcile_active(const nx_timer_unit *unit, nx_timer_runtime *rt,
     }
     rt->observed_active_seq = obs->last_active_seq;
     rt->observed_active_ms = obs->last_active_ms;
-    /* If the event predates the newest transition already consumed from the
-     * ring, it is historical context, not a new event to replay out of order. */
-    if (obs->last_active_seq > cursor) {
-        rt->active_observed = true;
-        schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE,
-                               obs->last_active_ms, mono_start, boot_now, mono_now);
-    }
+    schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE,
+                           obs->last_active_ms, mono_start, boot_now, mono_now);
 }
 
 static void reconcile_inactive(const nx_timer_unit *unit, nx_timer_runtime *rt,
-                               const nx_service_observation *obs, uint64_t cursor,
+                               const nx_service_observation *obs,
                                uint64_t mono_start, uint64_t boot_now, uint64_t mono_now)
 {
     if (obs->last_inactive_seq <= rt->observed_inactive_seq) {
@@ -130,10 +125,9 @@ static void reconcile_inactive(const nx_timer_unit *unit, nx_timer_runtime *rt,
     }
     rt->observed_inactive_seq = obs->last_inactive_seq;
     rt->observed_inactive_ms = obs->last_inactive_ms;
-    if (obs->last_inactive_seq > cursor && rt->active_observed) {
+    if (obs->last_active_seq != 0) {
         schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE,
                                obs->last_inactive_ms, mono_start, boot_now, mono_now);
-        rt->active_observed = false;
     }
 }
 
@@ -194,17 +188,12 @@ void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
         /* Sequence numbers, not millisecond timestamps, define event order.
          * A latest event older than the newest consumed ring entry is only
          * historical context and must not be replayed after a newer event. */
-        if (obs.last_active_seq < obs.last_inactive_seq) {
-            reconcile_active(unit, rt, &obs, rt->transition_cursor,
-                             mono_start, boot_now, mono_now);
-            reconcile_inactive(unit, rt, &obs, rt->transition_cursor,
-                               mono_start, boot_now, mono_now);
-        } else {
-            reconcile_inactive(unit, rt, &obs, rt->transition_cursor,
-                               mono_start, boot_now, mono_now);
-            reconcile_active(unit, rt, &obs, rt->transition_cursor,
-                             mono_start, boot_now, mono_now);
-        }
+        reconcile_active(unit, rt, &obs, mono_start, boot_now, mono_now);
+        reconcile_inactive(unit, rt, &obs, mono_start, boot_now, mono_now);
+        /* The most recent active/inactive event determines whether a
+         * successful activation remains outstanding. Scheduling the two
+         * event deadlines above must not change that final state. */
+        rt->active_observed = obs.last_active_seq > obs.last_inactive_seq;
         rt->transition_cursor = obs.transition_seq;
     }
 }
