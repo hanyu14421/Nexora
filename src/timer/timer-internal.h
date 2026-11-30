@@ -21,6 +21,8 @@ uint64_t nx_timer_random_offset(const nx_timer_unit *unit, nx_timer_runtime *rt)
 uint64_t nx_timer_hash_name(const char *name);
 void nx_timer_schedule_calendar(const nx_timer_unit *unit, nx_timer_runtime *rt, size_t idx,
                                 uint64_t mono_now, time_t wall_now);
+void nx_timer_rebase_calendar_deadlines(const nx_timer_unit *unit, nx_timer_runtime *rt,
+                                        uint64_t mono_now, time_t wall_now);
 void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *rt,
                                    uint64_t mono_now, time_t wall_now);
 

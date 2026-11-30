@@ -159,6 +159,43 @@ static void nx_test_stop_restart_uses_new_generation(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+static void nx_test_calendar_rebase_on_wall_jump(void)
+{
+    nx_timer_unit unit;
+    nx_timer_runtime rt;
+    const uint64_t mono_base = 1000000ULL;
+    const time_t wall_base = (time_t)1700000000;
+
+    memset(&unit, 0, sizeof(unit));
+    memset(&rt, 0, sizeof(rt));
+    unit.trigger_count = 1;
+    unit.triggers[0].kind = NX_TIMER_TRIGGER_CALENDAR;
+    unit.accuracy_us = 1;
+    rt.triggers[0].scheduled = true;
+    rt.triggers[0].calendar = true;
+    rt.triggers[0].calendar_wall = wall_base + 10;
+    rt.triggers[0].due = mono_base + 10000000ULL;
+    rt.have_clock_baseline = true;
+    rt.last_wall = wall_base;
+    rt.last_mono = mono_base;
+    rt.last_tz_identity_valid = false;
+
+    /* Forward +5s wall jump after +1s monotonic: the remaining deadline
+     * drops from 10s to 5s, landing at mono_base + 6s. */
+    nx_timer_detect_clock_changes(&unit, &rt, mono_base + 1000000ULL,
+                                  wall_base + 5);
+    NX_CHECK_INT(rt.triggers[0].due, mono_base + 6000000ULL);
+    NX_CHECK(rt.triggers[0].scheduled);
+
+    /* Backward 10s wall jump after another +1s monotonic: the remaining
+     * deadline grows to 15s, landing at mono_base + 17s. */
+    nx_timer_detect_clock_changes(&unit, &rt, mono_base + 2000000ULL,
+                                  wall_base - 5);
+    NX_CHECK_INT(rt.triggers[0].due, mono_base + 17000000ULL);
+    NX_CHECK(rt.triggers[0].scheduled);
+    NX_CHECK_INT(rt.triggers[0].calendar_wall, wall_base + 10);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -166,5 +203,6 @@ int main(void)
     NX_RUN(nx_test_timezone_identity_failure_recovers);
     NX_RUN(nx_test_unit_active_uses_activation_time);
     NX_RUN(nx_test_stop_restart_uses_new_generation);
+    NX_RUN(nx_test_calendar_rebase_on_wall_jump);
     NX_TEST_END();
 }
