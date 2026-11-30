@@ -198,6 +198,25 @@ void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
         rt->observed_active_seq = obs.last_active_seq;
         rt->observed_inactive_seq = obs.last_inactive_seq;
         rt->active_observed = obs.state == NX_SERVICE_RUNNING;
+        /* A service that was previously missing (or a fresh runtime without a
+         * snapshot) already has state but no transition to replay. Re-derive
+         * the unit-relative deadlines from the observation, exactly as the
+         * initial start snapshot does; otherwise a recovered RUNNING service
+         * would never arm OnUnitActiveSec until its next transition. */
+        for (i = 0; i < unit->trigger_count; i++) {
+            nx_timer_trigger_kind kind = unit->triggers[i].kind;
+            if (kind == NX_TIMER_TRIGGER_UNIT_ACTIVE && obs.state == NX_SERVICE_RUNNING) {
+                nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now,
+                                           nx_timer_ms_to_us(obs.state_since_ms));
+            } else if (kind == NX_TIMER_TRIGGER_UNIT_INACTIVE &&
+                       ((obs.state == NX_SERVICE_STOPPED && obs.last_active_seq == 0 &&
+                         obs.last_inactive_seq == 0) ||
+                        (nx_timer_state_is_inactive(obs.state) && obs.last_run_exit_seq != 0 &&
+                         obs.last_run_exit_seq == obs.last_inactive_seq))) {
+                nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now,
+                                           nx_timer_ms_to_us(obs.last_run_exit_ms));
+            }
+        }
         return;
     }
 

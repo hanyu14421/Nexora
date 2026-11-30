@@ -281,6 +281,10 @@ static void nx_test_calendar_ranges_and_utc(void)
     NX_CHECK_INT(nx_calendar_parse("UTC 12:00:00", &cal, &diag), NX_OK);
     NX_CHECK_INT(nx_calendar_parse("Mon UTC 12:00:00", &cal, &diag), NX_OK);
     NX_CHECK_INT(nx_calendar_parse("12:00:00 UTC UTC", &cal, &diag), NX_ERR_PARSE);
+    NX_CHECK_INT(nx_calendar_parse("Monday 12:00:00", &cal, &diag), NX_OK);
+    NX_CHECK_INT(nx_calendar_parse("Monkey 12:00:00", &cal, &diag), NX_ERR_PARSE);
+    NX_CHECK_INT(nx_calendar_parse("2024,,2026-*-* 00:00:00", &cal, &diag), NX_ERR_PARSE);
+    NX_CHECK_INT(nx_calendar_parse("Mon,,Tue 12:00:00", &cal, &diag), NX_ERR_PARSE);
 
     NX_CHECK_INT(nx_calendar_parse("2023-02-30 00:00:00", &cal, &diag), NX_ERR_PARSE);
     NX_CHECK_INT(nx_calendar_parse("2023-02-29 00:00:00", &cal, &diag), NX_ERR_PARSE);

@@ -60,6 +60,25 @@ static int parse_uint(const char *s, int *out)
     return 1;
 }
 
+/* strtok_r() silently skips empty list elements, so "1,,2" and "1," would be
+ * accepted as valid. Calendar fields are a security-sensitive config surface;
+ * reject those malformed lists instead of guessing the author's intent. */
+static bool list_has_empty_component(const char *text)
+{
+    size_t i;
+    size_t n = strlen(text);
+
+    if (n == 0 || text[0] == ',' || text[n - 1] == ',') {
+        return true;
+    }
+    for (i = 0; i + 1 < n; i++) {
+        if (text[i] == ',' && text[i + 1] == ',') {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool parse_field(const char *text, int min, int max, uint64_t *bits, bool *any,
                         nx_unit_diag *diag, const char *name)
 {
@@ -68,7 +87,8 @@ static bool parse_field(const char *text, int min, int max, uint64_t *bits, bool
     char *tok;
     int count = 0;
 
-    if (text == NULL || text[0] == '\0' || strlen(text) >= sizeof(buf)) {
+    if (text == NULL || text[0] == '\0' || strlen(text) >= sizeof(buf) ||
+        list_has_empty_component(text)) {
         diag_set(diag, "empty or oversized calendar field");
         return false;
     }
@@ -141,12 +161,16 @@ static bool parse_field(const char *text, int min, int max, uint64_t *bits, bool
 
 static int weekday_name(const char *s)
 {
-    static const char *names[7] = {"sun", "mon", "tue", "wed", "thu", "fri", "sat"};
+    static const char *names[7] = {"sunday", "monday", "tuesday", "wednesday",
+                                   "thursday", "friday", "saturday"};
     size_t i;
     size_t n = strlen(s);
 
+    /* Match a 3+ character prefix of the full weekday name. The old test
+     * compared only the first three characters, so nonsense such as "monkey"
+     * silently became Monday. */
     for (i = 0; i < 7; i++) {
-        if (n >= 3 && strncasecmp(s, names[i], 3) == 0) {
+        if (n >= 3 && n <= strlen(names[i]) && strncasecmp(s, names[i], n) == 0) {
             return (int)i;
         }
     }
@@ -160,8 +184,8 @@ static bool parse_weekdays(const char *text, nx_calendar *cal, nx_unit_diag *dia
     char *tok;
     int count = 0;
 
-    if (strlen(text) >= sizeof(buf)) {
-        diag_set(diag, "oversized weekday list");
+    if (strlen(text) >= sizeof(buf) || list_has_empty_component(text)) {
+        diag_set(diag, "oversized or malformed weekday list");
         return false;
     }
     (void)snprintf(buf, sizeof(buf), "%s", text);
@@ -227,8 +251,9 @@ static bool parse_year_field(const char *text, uint64_t bits[4], bool *any, nx_u
     char *tok;
     int count = 0;
 
-    if (text == NULL || text[0] == '\0' || strlen(text) >= sizeof(buf)) {
-        diag_set(diag, "empty or oversized calendar year");
+    if (text == NULL || text[0] == '\0' || strlen(text) >= sizeof(buf) ||
+        list_has_empty_component(text)) {
+        diag_set(diag, "empty, oversized or malformed calendar year");
         return false;
     }
     (void)snprintf(buf, sizeof(buf), "%s", text);
