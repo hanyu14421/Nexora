@@ -176,11 +176,70 @@ static void nx_test_closed_listener_reports_pollnval(void)
     (void)unlink(path);
 }
 
+static int injected_accept_errno;
+
+static int fail_accept(int fd)
+{
+    (void)fd;
+    errno = injected_accept_errno;
+    return -1;
+}
+
+/* EMFILE is transient backpressure, not a dead endpoint: the listener must
+ * stay owned and queued, then resume without rebuilding. */
+static void nx_test_accept_emfile_pauses_and_resumes(void)
+{
+    char dir[256];
+    char path[320];
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+    nx_activation act;
+    nx_activation_request req;
+    struct sockaddr_un un;
+    bool ready = true;
+    int fd;
+    int client;
+
+    NX_REQUIRE(make_listener(dir, path, &fd));
+    NX_CHECK(parse_unit_text(dir, "[Socket]\nListenStream=127.0.0.1:0\nService=echo\n"
+                             "Accept=yes\nMaxConnections=1\n", &unit, &diag));
+    nx_activation_init(&act);
+    NX_CHECK_INT(nx_activation_import_fd(&act, &unit, fd), NX_OK);
+    NX_CHECK_INT(nx_activation_prepare(&act), NX_OK);
+    client = socket(AF_UNIX, SOCK_STREAM, 0);
+    NX_REQUIRE(client >= 0);
+    memset(&un, 0, sizeof(un));
+    un.sun_family = AF_UNIX;
+    (void)snprintf(un.sun_path, sizeof(un.sun_path), "%.107s", path);
+    NX_REQUIRE(connect(client, (struct sockaddr *)&un, sizeof(un)) == 0);
+
+    nx_socket_set_accept_hook(fail_accept);
+    injected_accept_errno = EMFILE;
+    NX_CHECK_INT(nx_activation_wait(&act, 0, &req, &ready), NX_OK);
+    NX_CHECK(!ready);
+    NX_CHECK_INT(act.sockets[0].state, NX_SOCKET_STATE_PAUSED);
+    NX_CHECK(strstr(act.sockets[0].last_error, "accept deferred") != NULL);
+
+    nx_socket_set_accept_hook(NULL);
+    NX_CHECK_INT(nx_activation_set_backpressure_endpoint(&act, 0, act.sockets[0].generation, false),
+                 NX_OK);
+    NX_CHECK_INT(nx_activation_wait(&act, 0, &req, &ready), NX_OK);
+    NX_CHECK(ready);
+    NX_CHECK_INT(req.kind, NX_ACTIVATION_CONNECTION);
+    NX_CHECK_INT(req.fd_count, 1);
+    nx_activation_packet_close(&req);
+
+    nx_activation_close(&act);
+    close(client);
+    (void)unlink(path);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_import_rejects_non_listener);
     NX_RUN(nx_test_closed_listener_reports_pollnval);
     NX_RUN(nx_test_flag_failures_rollback);
+    NX_RUN(nx_test_accept_emfile_pauses_and_resumes);
     NX_TEST_END();
 }

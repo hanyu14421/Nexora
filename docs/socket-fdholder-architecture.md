@@ -308,3 +308,13 @@ Phase C 已落地（2026-11-30）：
 - `test_fdholder_wire`：SETDUMP 目标为 leased 时整帧 `EBUSY`，已存在的普通条目和两个原 fd 均保持原状，输入 fd 全部关闭。
 
 边界说明：`nx_fdholder_drain()` 不负责等待，调用方需循环检查 `nx_fdholder_drained()`；尚未建立独立“lameduck 超时后强制终止”的策略，留到集成阶段按 runtime 生命周期决定。
+
+### Phase D：故障注入与可恢复性
+
+Phase D 已落地（2026-11-30）：
+
+- `accept4()` 的 `EMFILE/ENFILE` 不再把 listener 标成 `FAILED`。进程/系统 fd 耗尽是瞬态资源压力，不是监听器损坏；端点进入 `PAUSED`，保留内核排队连接和自有 fd，等待调用方降低 handler 计数后通过 per-endpoint backpressure 恢复为 `LISTENING`。重建 listener 不是这种情况下应有的代价。
+- 新增仅内部可见的 `nx_socket_set_accept_hook()`，让测试能确定性注入 `EMFILE`、`EINTR` 或其他 accept 错误；生产构建不暴露该 seam，也不能通过它关闭 CLOEXEC/非阻塞不变量。
+- `test_socket_faults` 增加 EMFILE 测试：客户端连接先进入 backlog，注入 `EMFILE` 后第一次 wait 返回 `NX_OK + ready=false`、端点 `PAUSED` 且错误文本为 `accept deferred`；清除注入并恢复背压后，同一个 listener 成功 accept，证明没有丢连接、没有重建、没有把瞬态压力升级成永久失败。
+
+未完成的集成项：TSan 并发覆盖、真实低 `RLIMIT_NOFILE` 环境下的端到端 fd 预算测试，以及 lameduck 超时后的强制终止策略；这些仍属于 Issue #8 的后续验收范围。

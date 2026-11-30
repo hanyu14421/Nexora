@@ -17,6 +17,10 @@ nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *u
  * production callers cannot disable the CLOEXEC/nonblocking invariants. */
 typedef bool (*nx_socket_flag_hook)(int fd, bool cloexec);
 void nx_socket_set_flag_hook(nx_socket_flag_hook hook);
+/* Test-only accept seam: the hook returns -1 with errno set to inject
+ * EMFILE/ENFILE and other accept failures deterministically. */
+typedef int (*nx_socket_accept_hook)(int fd);
+void nx_socket_set_accept_hook(nx_socket_accept_hook hook);
 /* Apply CLOEXEC through the test seam; shared by attach and dup handoff. */
 bool nx_socket_set_cloexec(int fd);
 
