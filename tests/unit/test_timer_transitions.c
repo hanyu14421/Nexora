@@ -159,11 +159,13 @@ static bool setup_timer(nx_manager *mgr, nx_timers *timers, const char *root)
     return true;
 }
 
+static size_t trigger_index(const nx_timers *timers, nx_timer_trigger_kind kind);
+
 static bool setup_timer_snapshot(nx_manager *mgr, nx_timers *timers, const char *root)
 {
-    char service[] = "[Service]\\nType=simple\\nExecStart=/bin/true\\nRestart=no\\n";
-    char timer[] = "[Timer]\\nOnUnitActiveSec=5s\\nOnUnitInactiveSec=5s\\n"
-                   "AccuracySec=0\\nUnit=one\\n";
+    char service[] = "[Service]\nType=simple\nExecStart=/bin/true\nRestart=no\n";
+    char timer[] = "[Timer]\nOnUnitActiveSec=5s\nOnUnitInactiveSec=5s\n"
+                   "AccuracySec=0\nUnit=one\n";
     nx_unit_diag diag;
 
     if (!nx_tmp_write(root, "one.service", service) ||
@@ -290,6 +292,11 @@ static void nx_test_transition_query_handles_max_after_sequence(void)
         return;
     }
     NX_CHECK(load_one(&mgr, root));
+    {
+        nx_service *svc = nx_manager_find(&mgr, "one");
+        NX_CHECK(svc != NULL);
+        NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STARTING, "sequence test"));
+    }
     count = nx_manager_transitions_since(&mgr, "one", UINT64_MAX, out,
                                          NX_SERVICE_TRANSITION_LOG, &lost);
     NX_CHECK_INT(count, 0);
