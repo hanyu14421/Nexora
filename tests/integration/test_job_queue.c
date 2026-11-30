@@ -129,6 +129,48 @@ static void nx_test_async_stop_does_not_block(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+/* Reload must not discard a live child or replace its supervision record.
+ * Once shutdown has fully released the old lifetime, loading the directory
+ * again is safe and creates a fresh manager incarnation. */
+static void nx_test_reload_rejects_live_manager(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    nx_service *svc;
+    pid_t pid;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-reload-guard")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Service]\\nType=simple\\nExecStart=/bin/sleep 30\\n"
+                          "TimeoutStopSec=2\\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&mgr, "app"), NX_OK);
+    svc = nx_manager_find(&mgr, "app");
+    NX_CHECK(svc != NULL);
+    if (svc == NULL) {
+        (void)nx_manager_shutdown(&mgr);
+        return;
+    }
+    pid = svc->proc.pid;
+    NX_CHECK(pid > 0);
+
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_ERR_CONFLICT);
+    NX_CHECK_INT(nx_manager_state(&mgr, "app"), NX_SERVICE_RUNNING);
+    NX_CHECK(nx_manager_owns_pid(&mgr, pid));
+    NX_CHECK_INT(nx_manager_find(&mgr, "app")->proc.pid, pid);
+
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_count(&mgr), 1);
+    NX_CHECK_INT(nx_manager_state(&mgr, "app"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 /* Repeated start requests merge into the existing start job. */
 static void nx_test_duplicate_start_merges(void)
 {
@@ -263,6 +305,7 @@ int main(void)
     NX_RUN(nx_test_dependency_waits_for_scripted);
     NX_RUN(nx_test_async_stop_does_not_block);
     NX_RUN(nx_test_duplicate_start_merges);
+    NX_RUN(nx_test_reload_rejects_live_manager);
     NX_RUN(nx_test_stop_queued_behind_scripted_start);
     NX_RUN(nx_test_start_queued_behind_stop);
     NX_RUN(nx_test_stop_behind_queued_start);
