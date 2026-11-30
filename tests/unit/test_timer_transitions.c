@@ -318,6 +318,9 @@ static void nx_test_transition_query_handles_max_after_sequence(void)
         nx_service *svc = nx_manager_find(&mgr, "one");
         NX_CHECK(svc != NULL);
         NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STARTING, "sequence test"));
+        /* Leave the synthetic service in a terminal state so shutdown does
+         * not wait for a start operation that this unit test never launched. */
+        NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_FAILED, "sequence test complete"));
     }
     count = nx_manager_transitions_since(&mgr, "one", UINT64_MAX, out,
                                          NX_SERVICE_TRANSITION_LOG, &lost);
