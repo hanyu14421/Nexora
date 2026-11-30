@@ -522,6 +522,7 @@ nx_error nx_manager_shutdown(nx_manager *mgr)
                        "pending child/containment cleanup remains; manager lifetime retained");
         return NX_ERR_IO;
     }
+    mgr->cleanup_error[0] = '\0';
     nx_mgr_drain_outputs(mgr);
     return NX_OK;
 }
