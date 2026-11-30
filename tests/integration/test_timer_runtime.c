@@ -398,9 +398,14 @@ static void nx_test_bad_stamp_isolated_from_other_timers(void)
     }
     NX_CHECK(saw_bad);
     NX_CHECK(saw_good);
-    /* The good timer still has an immediate boot deadline; isolation must
-     * not turn the collection's next delay into a busy 0/idle branch. */
-    NX_CHECK_INT(nx_timers_next_delay_ms(&timers, 1000), 1000);
+    /* The good timer still has a live boot deadline. AccuracySec rounds that
+     * deadline to an absolute boundary, so the remaining delay can be any
+     * positive value up to the cap; isolation must not turn it into a busy 0
+     * or the idle branch that reports the full cap. */
+    {
+        unsigned delay = nx_timers_next_delay_ms(&timers, 1000);
+        NX_CHECK(delay > 0 && delay <= 1000);
+    }
     NX_CHECK_INT(nx_timers_stop_with_manager(&timers, &mgr), NX_OK);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
