@@ -142,6 +142,7 @@ typedef struct {
     nx_socket_runtime sockets[NX_SOCKET_MAX];
     size_t socket_count;
     uint64_t socket_generation; /* last allocated endpoint generation */
+    size_t poll_cursor;         /* next endpoint to inspect; round-robin */
     bool prepared;
     bool cleanup_pending; /* a previous close retained owned resources */
     char last_error[256];
@@ -196,8 +197,17 @@ void nx_activation_rearm(nx_activation *act, const char *service);
 
 /* Accept=yes backpressure: while full is true the named listener is left in
  * the kernel queue and nx_activation_wait() will not accept from it. Clear it
- * when a managed handler exits. */
+ * when a managed handler exits. This compatibility entry point applies to
+ * every endpoint with that socket name. */
 void nx_activation_set_backpressure(nx_activation *act, const char *socket_name, bool full);
+
+/* Per-endpoint backpressure. Service Manager instance counts remain the
+ * authority; activation does not keep a second handler ledger. generation is
+ * checked so a stale caller cannot pause a reused slot. Returns NX_OK on a
+ * valid transition or idempotent request, NX_ERR_INVALID_ARGUMENT for a bad
+ * index, NX_ERR_CONFLICT for a stale generation or non-live endpoint. */
+nx_error nx_activation_set_backpressure_endpoint(nx_activation *act, size_t socket_index,
+                                                 uint64_t generation, bool full);
 
 unsigned nx_activation_bound_port(const nx_activation *act, const char *socket_name);
 const nx_socket_runtime *nx_activation_find(const nx_activation *act, const char *socket_name);

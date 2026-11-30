@@ -423,6 +423,50 @@ const nx_socket_runtime *nx_activation_find(const nx_activation *act, const char
     return NULL;
 }
 
+static nx_error apply_backpressure(nx_socket_runtime *rt, bool full)
+{
+    if (full) {
+        if (rt->state == NX_SOCKET_STATE_PAUSED) {
+            return NX_OK;
+        }
+        if (rt->state != NX_SOCKET_STATE_LISTENING) {
+            return NX_ERR_CONFLICT;
+        }
+        rt->state = NX_SOCKET_STATE_PAUSED;
+        return NX_OK;
+    }
+    if (rt->state == NX_SOCKET_STATE_LISTENING) {
+        return NX_OK;
+    }
+    if (rt->state != NX_SOCKET_STATE_PAUSED) {
+        return NX_ERR_CONFLICT;
+    }
+    rt->state = NX_SOCKET_STATE_LISTENING;
+    return NX_OK;
+}
+
+nx_error nx_activation_set_backpressure_endpoint(nx_activation *act, size_t socket_index,
+                                                 uint64_t generation, bool full)
+{
+    nx_socket_runtime *rt;
+    nx_error err;
+
+    if (act == NULL || socket_index >= act->socket_count) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    rt = &act->sockets[socket_index];
+    if (generation == 0 || rt->generation != generation) {
+        set_error(act, "stale endpoint generation for '%s'", rt->name);
+        return NX_ERR_CONFLICT;
+    }
+    err = apply_backpressure(rt, full);
+    if (err != NX_OK) {
+        set_error(act, "endpoint '%s' cannot change backpressure in state %s", rt->name,
+                  nx_socket_state_name(rt->state));
+    }
+    return err;
+}
+
 void nx_activation_set_backpressure(nx_activation *act, const char *socket_name, bool full)
 {
     size_t i;
@@ -431,18 +475,9 @@ void nx_activation_set_backpressure(nx_activation *act, const char *socket_name,
         return;
     }
     for (i = 0; i < act->socket_count; i++) {
-        nx_socket_runtime *rt = &act->sockets[i];
-        if (strcmp(rt->name, socket_name) != 0) {
-            continue;
+        if (strcmp(act->sockets[i].name, socket_name) == 0) {
+            (void)apply_backpressure(&act->sockets[i], full);
         }
-        if (full) {
-            if (rt->state == NX_SOCKET_STATE_LISTENING) {
-                rt->state = NX_SOCKET_STATE_PAUSED;
-            }
-        } else if (rt->state == NX_SOCKET_STATE_PAUSED) {
-            rt->state = NX_SOCKET_STATE_LISTENING;
-        }
-        return;
     }
 }
 

@@ -35,6 +35,7 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
 {
     struct pollfd pfds[NX_SOCKET_MAX];
     size_t i;
+    size_t start;
     int pr;
     int timeout = nx_activation_poll_timeout(timeout_ms);
 
@@ -47,6 +48,7 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
         set_error(act, "activation is not prepared");
         return NX_ERR_INVALID_ARGUMENT;
     }
+    start = act->poll_cursor < act->socket_count ? act->poll_cursor : 0;
     for (i = 0; i < act->socket_count; i++) {
         /* PAUSED keeps the kernel queue but never participates in accept.
          * FAILED/STOPPED descriptors are not polled at all. */
@@ -78,10 +80,15 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
         }
         return NX_OK;
     }
-    for (i = 0; i < act->socket_count; i++) {
-        nx_socket_runtime *rt = &act->sockets[i];
+    for (size_t n = 0; n < act->socket_count; n++) {
+        nx_socket_runtime *rt;
         char message[160];
 
+        i = start + n;
+        if (i >= act->socket_count) {
+            i -= act->socket_count;
+        }
+        rt = &act->sockets[i];
         if (rt->state != NX_SOCKET_STATE_LISTENING) {
             continue;
         }
@@ -125,6 +132,7 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
             req->max_handlers = rt->max_connections;
             (void)snprintf(req->log_dir, sizeof(req->log_dir), "%s", rt->log_dir);
             (void)snprintf(req->names[0], NX_SOCKET_NAME_MAX, "%s", rt->fd_name);
+            act->poll_cursor = (i + 1) % act->socket_count;
             *ready = true;
             return NX_OK;
         }
@@ -161,6 +169,7 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
                 source->armed = false;
             }
         }
+        act->poll_cursor = (i + 1) % act->socket_count;
         *ready = true;
         return NX_OK;
     }

@@ -122,6 +122,7 @@ nx_add_test(test_socket_config unit/test_socket_config.c nexora_activation)
 nx_add_test(test_socket_lifecycle unit/test_socket_lifecycle.c nexora_activation)
 target_include_directories(test_socket_lifecycle PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}/../src/activation)
+nx_add_test(test_socket_endpoint unit/test_socket_endpoint.c nexora_activation)
 nx_add_test(test_socket_activation integration/test_socket_activation.c nexora_activation)
 target_compile_definitions(test_socket_activation PRIVATE
                            NX_ECHO_HELPER="$<TARGET_FILE:nx_test_echo_service>")

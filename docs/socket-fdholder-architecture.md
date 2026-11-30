@@ -249,6 +249,15 @@ Phase A 已落地（2026-11-30）：
 - 连接计数从 CLI 的 `max_handlers` 观察改为 activation 侧明确计数，失败 accept/交付回滚。
 - 加多端点、FD 复用、EINTR/POLLNVAL 测试。
 
+Phase B 已落地（2026-11-30）：
+
+- `nx_activation.poll_cursor` 让多可读端点从上次处理位置的下一个开始扫描；Accept=yes 在端点 0 有多个排队连接时，第二次等待会先处理端点 1，不再饿死后面的 listener。
+- 新增 `nx_activation_set_backpressure_endpoint()`，用 `(socket_index, generation)` 定位端点；旧 generation 返回 `NX_ERR_CONFLICT`，不会误暂停复用后的新端点。
+- 旧的 `nx_activation_set_backpressure(name)` 改为作用于所有同名端点，作为兼容入口；CLI 改为逐端点调用新接口。
+- **不新增 activation 侧 handler 计数**：Service Manager 的实例计数是进程生命周期的唯一权威，activation 不再复制一份会与 Manager 分叉的连接账本。per-endpoint setter 只把 Manager 的计数落到具体端点。
+
+`test_socket_endpoint` 覆盖同名双端点背压隔离、旧 generation 拒绝、round-robin 不饿死端点；`test_socket_lifecycle` 覆盖 generation 复用后的旧句柄拒绝。
+
 ### Phase C：FDHolder generation 与事务
 
 - `nx_fdholder_entry` 增加 generation；ACK 同时校验 token + generation。

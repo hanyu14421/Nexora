@@ -48,9 +48,10 @@ static void update_accept_backpressure(nx_activation *act, nx_manager *mgr)
         if (!rt->accept) {
             continue;
         }
-        nx_activation_set_backpressure(act, rt->name,
-                                       nx_manager_instance_count_service(mgr, rt->service) >=
-                                           rt->max_connections);
+        bool full = nx_manager_instance_count_service(mgr, rt->service) >= rt->max_connections;
+        /* Manager process count is the authoritative handler ledger. Apply it
+         * to this endpoint only, so same-named endpoints do not move together. */
+        (void)nx_activation_set_backpressure_endpoint(act, i, rt->generation, full);
     }
 }
 

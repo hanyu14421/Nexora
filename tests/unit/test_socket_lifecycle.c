@@ -134,6 +134,7 @@ static void nx_test_generation_and_poll_identity(void)
     nx_socket_unit unit;
     nx_activation_request req;
     bool ready = false;
+    uint64_t old_generation;
     int fd;
 
     NX_CHECK(nx_tmp_make(root, sizeof(root), "sockgen"));
@@ -169,6 +170,7 @@ static void nx_test_generation_and_poll_identity(void)
     NX_CHECK(strstr(act.sockets[0].last_error, "POLLNVAL") != NULL);
     NX_CHECK_INT(act.sockets[1].state, NX_SOCKET_STATE_LISTENING);
 
+    old_generation = act.sockets[0].generation;
     /* A failed endpoint must still close idempotently and must not poison
      * the whole activation set. */
     NX_CHECK_INT(nx_activation_close(&act), NX_OK);
@@ -180,6 +182,11 @@ static void nx_test_generation_and_poll_identity(void)
     NX_REQUIRE(fd >= 0);
     NX_CHECK_INT(nx_activation_import_fd(&act, &unit, fd), NX_OK);
     NX_CHECK_INT(act.sockets[0].generation, 3);
+    NX_CHECK_INT(nx_activation_set_backpressure_endpoint(&act, 0, old_generation, true),
+                 NX_ERR_CONFLICT);
+    NX_CHECK_INT(nx_activation_set_backpressure_endpoint(
+                     &act, 0, act.sockets[0].generation, true), NX_OK);
+    NX_CHECK_INT(act.sockets[0].state, NX_SOCKET_STATE_PAUSED);
     NX_CHECK_INT(nx_activation_close(&act), NX_OK);
     (void)unlink(path_c);
 }

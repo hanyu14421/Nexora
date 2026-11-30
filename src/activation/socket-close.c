@@ -71,6 +71,7 @@ nx_error nx_activation_close(nx_activation *act)
     }
     act->cleanup_pending = false;
     act->socket_count = 0;
+    act->poll_cursor = 0;
     return NX_OK;
 }
 
