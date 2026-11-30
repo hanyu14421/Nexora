@@ -213,7 +213,15 @@ static time_t utc_next(const nx_calendar *cal, time_t after)
                         candidate = (int64_t)day_index * 86400 + (int64_t)h * 3600 +
                                     (int64_t)mi * 60 + s;
                         if (candidate > after) {
-                            return (time_t)candidate;
+                            time_t result = (time_t)candidate;
+                            /* On 32-bit time_t, a valid year up to 2200 can
+                             * overflow and wrap negative. Returning that
+                             * value would make the Timer schedule an
+                             * occurrence immediately. Treat it as outside the
+                             * platform's representable calendar horizon. */
+                            if (candidate > 0 && (int64_t)result == candidate) {
+                                return result;
+                            }
                         }
                     }
                 }

@@ -176,7 +176,7 @@ void nx_timer_schedule_calendar(const nx_timer_unit *unit, nx_timer_runtime *rt,
             return;
         }
     }
-    if (next == (time_t)-1) {
+    if (next == (time_t)-1 || (int64_t)next < 0) {
         rt->elapsed = true;
         return;
     }
