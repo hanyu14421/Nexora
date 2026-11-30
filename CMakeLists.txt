@@ -240,6 +240,7 @@ nx_apply_warnings(nexora_service)
 set(NEXORA_ACTIVATION_SOURCES
     src/activation/socket-config.c
     src/activation/socket.c
+    src/activation/socket-poll.c
     src/activation/socket-close.c
     src/activation/socket-owner.c
     src/activation/socket-runtime.c

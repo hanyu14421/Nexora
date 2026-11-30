@@ -127,6 +127,11 @@ static bool apply_cloexec(int fd)
     return set_cloexec(fd);
 }
 
+bool nx_socket_set_cloexec(int fd)
+{
+    return apply_cloexec(fd);
+}
+
 static bool apply_nonblock(int fd)
 {
     nx_socket_flag_hook hook = atomic_load(&flag_hook);

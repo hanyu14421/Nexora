@@ -17,6 +17,8 @@ nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *u
  * production callers cannot disable the CLOEXEC/nonblocking invariants. */
 typedef bool (*nx_socket_flag_hook)(int fd, bool cloexec);
 void nx_socket_set_flag_hook(nx_socket_flag_hook hook);
+/* Apply CLOEXEC through the test seam; shared by attach and dup handoff. */
+bool nx_socket_set_cloexec(int fd);
 
 /* Pathname ownership by inode identity: the runtime records dev/ino of the
  * node bind() created, so chmod/unlink never act on a replacement. */
