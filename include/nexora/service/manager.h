@@ -313,8 +313,8 @@ bool nx_manager_service_observation(const nx_manager *mgr, const char *name,
                                     nx_service_observation *out);
 /* Copy up to `max` transitions newer than `after_seq`, in sequence order.
  * `lost` is set when the ring no longer holds the first transition the caller
- * needed, or when the result was truncated; callers must then reconcile from
- * the observation timestamps instead of guessing that nothing happened. */
+ * needed, or when the result was truncated. Reconcile against observation
+ * sequence watermarks (and its manager incarnation), not millisecond ordering. */
 size_t nx_manager_transitions_since(const nx_manager *mgr, const char *name,
                                     uint64_t after_seq, nx_service_transition *out,
                                     size_t max, bool *lost);
