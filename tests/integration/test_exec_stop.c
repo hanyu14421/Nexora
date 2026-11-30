@@ -22,6 +22,7 @@ static int exists(const char *path)
 static int load_one(nx_manager *mgr, const char *root, const char *name, const char *body,
                     nx_unit_diag *diag)
 {
+    nx_manager_init(mgr);
     char file[96];
     char text[1024];
 
@@ -259,6 +260,7 @@ static void nx_test_exec_stop_kill_failure_retries(void)
 
 static void nx_test_exec_stop_does_not_starve_peer(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     nx_manager mgr;
     nx_unit_diag diag;
