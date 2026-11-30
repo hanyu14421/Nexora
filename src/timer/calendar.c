@@ -119,7 +119,10 @@ static bool parse_field(const char *text, int min, int max, uint64_t *bits, bool
             }
             hi = lo;
         }
-        if (lo < min || hi > max || lo < 0 || hi < 0) {
+        /* A stepped value such as 72/2 in a seconds field has lo > max.
+         * Without this check the loop below adds no bits but parsing succeeds,
+         * leaving the calendar matcher with an impossible field. */
+        if (lo < min || lo > max || hi > max || lo < 0 || hi < 0) {
             char msg[128];
             (void)snprintf(msg, sizeof(msg), "%s out of range", name);
             diag_set(diag, msg);
@@ -129,7 +132,7 @@ static bool parse_field(const char *text, int min, int max, uint64_t *bits, bool
             *bits |= 1ULL << i;
         }
     }
-    if (count == 0) {
+    if (count == 0 || *bits == 0) {
         diag_set(diag, "empty calendar field");
         return false;
     }
