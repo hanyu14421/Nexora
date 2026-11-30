@@ -20,7 +20,8 @@ static int io_read_cb(nx_event_source *source, int fd, unsigned revents, void *u
     (void)source;
 
     if ((revents & NX_EVENT_READ) != 0) {
-        (void)read(fd, &c, 1);
+        ssize_t got = read(fd, &c, 1);
+        (void)got;
     }
     p->hits++;
     return NX_EVENT_CONTINUE;
@@ -60,7 +61,10 @@ static int self_free_cb(nx_event_source *source, int fd, unsigned revents, void 
     char c = 0;
     (void)revents;
 
-    (void)read(fd, &c, 1);
+    {
+        ssize_t got = read(fd, &c, 1);
+        (void)got;
+    }
     p->hits++;
     nx_event_source_free(source);
     return NX_EVENT_CONTINUE;
