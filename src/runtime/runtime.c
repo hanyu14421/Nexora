@@ -163,6 +163,11 @@ nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *
     if (runtime == NULL || unit_dir == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    /* runtime_init() is construction-only. Never memset a loaded runtime:
+     * doing so would orphan listener, timer, IPC, log and manager ownership. */
+    if (runtime->loaded || runtime->started || runtime->stopping) {
+        return NX_ERR_CONFLICT;
+    }
     nx_runtime_init(runtime);
     (void)snprintf(runtime->unit_dir, sizeof(runtime->unit_dir), "%s", unit_dir);
     if (state_dir != NULL) {
@@ -559,9 +564,15 @@ nx_error nx_runtime_stop(nx_runtime *runtime)
 
 void nx_runtime_close(nx_runtime *runtime)
 {
+    nx_error manager_err;
+
     if (runtime == NULL) {
         return;
     }
+    /* Stop every source of new work before attempting service teardown. If
+     * process/containment cleanup cannot be confirmed, retain the manager's
+     * output pipes and log sink so the old lifetime remains diagnosable and
+     * can continue to be polled/retried by the caller. */
     {
         nx_error close_err = nx_ipc_close(&runtime->ipc);
         if (close_err != NX_OK) {
@@ -569,14 +580,30 @@ void nx_runtime_close(nx_runtime *runtime)
         }
     }
     {
-        nx_error close_err = nx_activation_close(&runtime->activation);
-        if (close_err != NX_OK) {
+        nx_error stop_err = nx_timers_stop(&runtime->timers);
+        if (stop_err != NX_OK) {
+            set_error(runtime, nx_timers_error(&runtime->timers));
+        }
+        stop_err = nx_activation_close(&runtime->activation);
+        if (stop_err != NX_OK) {
             set_error(runtime, nx_activation_error(&runtime->activation));
         }
     }
+
+    manager_err = nx_manager_shutdown(&runtime->manager);
+    if (manager_err != NX_OK) {
+        set_error(runtime, nx_manager_error_message(&runtime->manager));
+        runtime->started = false;
+        runtime->stopping = true;
+        return;
+    }
+
+    (void)nx_event_bus_drain_log(&runtime->log_events, &runtime->log, 64);
     nx_manager_close_outputs(&runtime->manager);
+    nx_manager_set_log_sink(&runtime->manager, NULL);
     nx_log_close(&runtime->log);
     runtime->started = false;
+    runtime->stopping = false;
     runtime->loaded = false;
 }
 
