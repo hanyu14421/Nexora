@@ -409,6 +409,11 @@ static void nx_test_timer_does_not_duplicate_running_service(void)
     NX_CHECK_INT(nx_manager_state(&runtime.manager, "app"), NX_SERVICE_RUNNING);
     pid_before = (int)runtime.manager.services[0].proc.pid;
 
+    /* A second load must not memset the live runtime or orphan its child. */
+    NX_CHECK_INT(nx_runtime_load(&runtime, root, state, "none", control), NX_ERR_CONFLICT);
+    NX_CHECK_INT((int)runtime.manager.services[0].proc.pid, pid_before);
+    NX_CHECK(nx_manager_owns_pid(&runtime.manager, (pid_t)pid_before));
+
     while (runtime.timer_fires == 0 && waited < 2500) {
         (void)nx_runtime_poll(&runtime, 0);
         sleep_ms(10);
@@ -419,8 +424,10 @@ static void nx_test_timer_does_not_duplicate_running_service(void)
     pid_after = (int)runtime.manager.services[0].proc.pid;
     NX_CHECK_INT(pid_after, pid_before);
     NX_CHECK_INT(runtime.duplicate_suppressed, 0);
-    NX_CHECK_INT(nx_runtime_stop(&runtime), NX_OK);
+    /* close() itself must stop the runtime before releasing manager resources. */
     nx_runtime_close(&runtime);
+    NX_CHECK(!runtime.loaded);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "app"), NX_SERVICE_STOPPED);
 }
 
 
