@@ -564,6 +564,9 @@ static void nx_test_manager_reinitialization_resets_timer_cursor(void)
         }
     }
 
+    /* Directory loading resets manager storage; only do this after the
+     * previous manager lifetime has been cleanly shut down. */
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
     nx_timer_observe_service(&mgr, &timers.units[0], rt, 1000000ULL,
                              1000000ULL, 2000000ULL);
