@@ -275,10 +275,11 @@ void nx_manager_init(nx_manager *mgr);
 void nx_manager_set_cgroup_root(nx_manager *mgr, const char *root);
 
 /* Load a unit directory into an initialized manager. A second load is allowed
- * only after shutdown has stopped every service/instance and all jobs, process
- * and containment cleanup have completed. Unsafe reload returns NX_ERR_CONFLICT
- * without resetting the old manager. This is not an online Runtime reload:
- * Socket/Timer/IPC ownership belongs to nx_runtime. */
+ * only when the previous manager is quiescent: services/instances are stopped,
+ * jobs and leases are gone, and process/containment cleanup has completed.
+ * Unsafe reload returns NX_ERR_CONFLICT without resetting the old manager.
+ * This is not an online Runtime reload: Socket/Timer/IPC ownership belongs to
+ * nx_runtime. */
 nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *diag);
 
 /* Register units whose activation is owned outside the Service Manager
