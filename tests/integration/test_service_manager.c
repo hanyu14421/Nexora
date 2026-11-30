@@ -23,7 +23,6 @@ static int exists(const char *path)
 static void sleep_ms(unsigned ms)
 {
     struct timespec ts;
-
     ts.tv_sec = (time_t)(ms / 1000u);
     ts.tv_nsec = (long)(ms % 1000u) * 1000000L;
     (void)nanosleep(&ts, NULL);
@@ -32,7 +31,6 @@ static void sleep_ms(unsigned ms)
 static uint64_t now_ms(void)
 {
     struct timespec ts;
-
     (void)clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
@@ -40,7 +38,6 @@ static uint64_t now_ms(void)
 static int wait_file(const char *path, unsigned timeout_ms)
 {
     uint64_t deadline = now_ms() + timeout_ms;
-
     while (now_ms() < deadline) {
         if (exists(path)) {
             return 1;
@@ -467,7 +464,6 @@ static void nx_test_async_kill_failure_retries(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
-
 static void nx_test_execution_context_reaches_child(void)
 {
     char root[256];
@@ -583,7 +579,6 @@ static void nx_test_failed_start_releases_dependencies(void)
     NX_CHECK_INT(nx_manager_wait_state(&mgr, "dep", NX_SERVICE_STOPPED, 1000), NX_OK);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 
 int main(void)
 {

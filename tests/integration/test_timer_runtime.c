@@ -18,7 +18,6 @@ static bool setup_units(const char *root, const char *service_name, const char *
 {
     char service[512];
     char file[96];
-
     (void)snprintf(service, sizeof(service),
                    "[Service]\nType=simple\nExecStart=%s\nTimeoutStopSec=2\nRestart=no\n",
                    exec_start);
@@ -33,9 +32,7 @@ static bool setup_units(const char *root, const char *service_name, const char *
 static bool prepare(nx_manager *mgr, nx_timers *timers, const char *root)
 {
     nx_unit_diag diag;
-
     nx_manager_init(mgr);
-
     if (nx_manager_load_dir(mgr, root, &diag) != NX_OK) {
         return false;
     }
@@ -56,7 +53,6 @@ static void nx_test_on_active(void)
     nx_manager mgr;
     nx_timers timers;
     nx_timer_event event;
-
     if (!nx_tmp_make(root, sizeof(root), "timeractive")) {
         NX_CHECK(false);
         return;
@@ -283,6 +279,7 @@ static void nx_test_unknown_service_rejected(void)
         NX_CHECK(false);
         return;
     }
+    nx_manager_init(&mgr);
     NX_CHECK(nx_tmp_write(root, "ghost.timer",
                           "[Timer]\nOnActiveSec=10ms\nUnit=missing\n"));
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
@@ -302,6 +299,7 @@ static void nx_test_persistent_requires_state_dir(void)
         NX_CHECK(false);
         return;
     }
+    nx_manager_init(&mgr);
     NX_CHECK(nx_tmp_write(root, "p.service", "[Service]\nExecStart=/bin/true\n"));
     NX_CHECK(nx_tmp_write(root, "p.timer",
                           "[Timer]\nOnCalendar=daily\nPersistent=yes\n"));
@@ -320,6 +318,7 @@ static void nx_test_persistent_stamp_malformed(void)
     const char *bad[] = {"", "123garbage\n", "-5\n", "999999999999999999999999\n"};
     size_t i;
 
+    nx_manager_init(&mgr);
     for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         if (!nx_tmp_make(root, sizeof(root), "timerstamp")) {
             NX_CHECK(false);
@@ -349,6 +348,7 @@ static void nx_test_persistent_stamp_valid(void)
         NX_CHECK(false);
         return;
     }
+    nx_manager_init(&mgr);
     NX_CHECK(nx_tmp_write(root, "p.service", "[Service]\nExecStart=/bin/true\n"));
     NX_CHECK(nx_tmp_write(root, "p.timer",
                           "[Timer]\nOnCalendar=daily\nPersistent=yes\n"));
@@ -357,7 +357,7 @@ static void nx_test_persistent_stamp_valid(void)
     NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
     nx_timers_set_state_dir(&timers, root);
     NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
-    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
 static void nx_test_randomized_fixed_delay(void)
@@ -464,7 +464,6 @@ static void nx_test_accuracy_rounds(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
-
 static long fake_dst_offset(time_t now)
 {
     (void)now;
@@ -505,7 +504,6 @@ static void nx_test_dst_change_triggers_activation(void)
     }
     tzset();
 }
-
 
 static int tz_identity_phase;
 
@@ -552,7 +550,6 @@ static void nx_test_timezone_identity_failure_recovers(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
-
 static void nx_test_unit_active_uses_activation_time(void)
 {
     char root[256];
@@ -568,6 +565,7 @@ static void nx_test_unit_active_uses_activation_time(void)
     }
     NX_CHECK(setup_units(root, "sleeper", "/bin/sleep 5", "sleeper",
                          "[Timer]\nOnUnitActiveSec=50ms\nAccuracySec=0\nUnit=sleeper\n"));
+    nx_manager_init(&mgr);
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
     NX_CHECK_INT(nx_manager_start(&mgr, "sleeper"), NX_OK);
     (void)nanosleep(&ts, NULL);

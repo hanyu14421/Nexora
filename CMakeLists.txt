@@ -210,6 +210,7 @@ set(NEXORA_SERVICE_SOURCES
     src/service/graph.c
     src/service/event.c
     src/service/manager.c
+    src/service/manager-load.c
     src/service/manager-state.c
     src/service/manager-units.c
     src/service/manager-start.c
@@ -278,6 +279,7 @@ set(NEXORA_RUNTIME_SOURCES
     src/runtime/ipc.c
     src/runtime/ipc-command.c
     src/runtime/runtime.c
+    src/runtime/runtime-init.c
     src/runtime/recovery.c
     src/runtime/shutdown.c)
 
