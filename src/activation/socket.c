@@ -249,10 +249,13 @@ static nx_error create_inet(nx_activation *act, const nx_socket_unit *unit, cons
 }
 
 static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, const char *addr,
-                            bool datagram, nx_socket_runtime *out)
+                            nx_socket_kind kind, nx_socket_runtime *out)
 {
     int fd;
-    int type = datagram ? SOCK_DGRAM : SOCK_STREAM;
+    int type = kind == NX_SOCKET_KIND_DATAGRAM ? SOCK_DGRAM
+               : kind == NX_SOCKET_KIND_SEQPACKET ? SOCK_SEQPACKET
+                                                  : SOCK_STREAM;
+    bool datagram = kind == NX_SOCKET_KIND_DATAGRAM;
     struct sockaddr_un sa;
 
     if (strlen(addr) >= sizeof(sa.sun_path)) {
@@ -310,12 +313,69 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         return NX_ERR_IO;
     }
     out->source = NX_SOCKET_SOURCE_BIND;
-    out->kind = datagram ? NX_SOCKET_KIND_DATAGRAM : NX_SOCKET_KIND_STREAM;
+    out->kind = kind;
     out->fd = fd;
     out->datagram = datagram;
     out->armed = true;
     out->owns_path = true;
     (void)snprintf(out->unix_path, sizeof(out->unix_path), "%s", addr);
+    out->port = 0;
+    out->state = NX_SOCKET_STATE_LISTENING;
+    return NX_OK;
+}
+
+static nx_error create_fifo(nx_activation *act, const nx_socket_unit *unit, const char *path,
+                           nx_socket_runtime *out)
+{
+    struct stat st;
+    bool created = false;
+    int fd;
+
+    if (lstat(path, &st) != 0) {
+        if (errno != ENOENT) {
+            set_error(act, "cannot stat FIFO %s: %s", path, strerror(errno));
+            return NX_ERR_IO;
+        }
+        if (mkfifo(path, (mode_t)unit->mode) != 0) {
+            set_error(act, "mkfifo failed for %s: %s", path, strerror(errno));
+            return NX_ERR_IO;
+        }
+        created = true;
+        if (lstat(path, &st) != 0 || !S_ISFIFO(st.st_mode)) {
+            set_error(act, "cannot identify created FIFO %s: %s", path, strerror(errno));
+            (void)unlink(path);
+            return NX_ERR_IO;
+        }
+    } else if (!S_ISFIFO(st.st_mode)) {
+        set_error(act, "existing path %s is not a FIFO", path);
+        return NX_ERR_PARSE;
+    }
+    fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        set_error(act, "open FIFO failed for %s: %s", path, strerror(errno));
+        if (created) {
+            (void)unlink(path);
+        }
+        return NX_ERR_IO;
+    }
+    out->path_dev = st.st_dev;
+    out->path_ino = st.st_ino;
+    out->path_identity_valid = true;
+    if (nx_socket_chmod_owned(path, (mode_t)unit->mode, out) != 0) {
+        set_error(act, "chmod failed for %s: %s", path, strerror(errno));
+        close(fd);
+        if (created) {
+            (void)nx_socket_unlink_owned(path, out);
+        }
+        return NX_ERR_IO;
+    }
+    out->source = NX_SOCKET_SOURCE_BIND;
+    out->kind = NX_SOCKET_KIND_FIFO;
+    out->fd = fd;
+    out->datagram = false;
+    out->armed = true;
+    out->owns_path = created;
+    (void)snprintf(out->unix_path, sizeof(out->unix_path), "%s", path);
     out->port = 0;
     out->state = NX_SOCKET_STATE_LISTENING;
     return NX_OK;
@@ -329,11 +389,18 @@ static nx_error add_runtime(nx_activation *act, size_t unit_index, const nx_sock
         return NX_ERR_PARSE;
     }
     if (endpoint->source == NX_SOCKET_SOURCE_BIND) {
-        if (endpoint->address[0] == '/') {
-            if (create_unix(act, unit, endpoint->address,
-                            endpoint->kind == NX_SOCKET_KIND_DATAGRAM, rt) != NX_OK) {
+        if (endpoint->kind == NX_SOCKET_KIND_FIFO) {
+            if (create_fifo(act, unit, endpoint->address, rt) != NX_OK) {
                 return NX_ERR_IO;
             }
+        } else if (endpoint->address[0] == '/') {
+            if (create_unix(act, unit, endpoint->address, endpoint->kind, rt) != NX_OK) {
+                return NX_ERR_IO;
+            }
+        } else if (endpoint->kind == NX_SOCKET_KIND_SEQPACKET) {
+            set_error(act, "sequential packet endpoint '%s' requires a Unix path",
+                      endpoint->address);
+            return NX_ERR_PARSE;
         } else {
             if (create_inet(act, unit, endpoint->address,
                             endpoint->kind == NX_SOCKET_KIND_DATAGRAM, rt) != NX_OK) {

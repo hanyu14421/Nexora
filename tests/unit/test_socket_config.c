@@ -134,8 +134,13 @@ static void nx_test_rejections(void)
     nx_socket_unit unit;
     nx_unit_diag diag;
 
-    NX_CHECK(!parse_socket_text("bad1", "[Socket]\nListenFIFO=/tmp/x\n", &unit, &diag));
-    NX_CHECK(strstr(nx_unit_diag_message(&diag), "unsupported") != NULL);
+    NX_CHECK(parse_socket_text("fifo", "[Socket]\nListenFIFO=/tmp/nx-fifo\n", &unit, &diag));
+    NX_CHECK_INT(unit.endpoints[0].kind, NX_SOCKET_KIND_FIFO);
+    NX_CHECK(parse_socket_text("seq", "[Socket]\nListenSequentialPacket=/tmp/nx-seq\n",
+                               &unit, &diag));
+    NX_CHECK_INT(unit.endpoints[0].kind, NX_SOCKET_KIND_SEQPACKET);
+    NX_CHECK(!parse_socket_text("bad-fifo", "[Socket]\nListenFIFO=relative\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "absolute path") != NULL);
 
     NX_CHECK(!parse_socket_text("bad2", "[Socket]\nListenDatagram=127.0.0.1:0\nAccept=yes\n",
                                 &unit, &diag));

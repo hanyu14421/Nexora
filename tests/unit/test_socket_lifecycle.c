@@ -3,6 +3,7 @@
 #include "harness.h"
 #include "tempdir.h"
 
+#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -33,7 +34,8 @@ static bool make_activation(nx_activation *act, const char *path)
     (void)snprintf(unit.service, sizeof(unit.service), "app");
     unit.endpoints[0].source = NX_SOCKET_SOURCE_BIND;
     unit.endpoints[0].kind = NX_SOCKET_KIND_STREAM;
-    (void)snprintf(unit.endpoints[0].address, sizeof(unit.endpoints[0].address), "%s", path);
+    (void)snprintf(unit.endpoints[0].address, sizeof(unit.endpoints[0].address), "%.255s",
+                   path);
     unit.endpoint_count = 1;
     unit.backlog = 4;
     unit.mode = 0600;
@@ -231,6 +233,87 @@ static void nx_test_poll_eintr_is_not_timeout(void)
     NX_CHECK_INT(nx_activation_close(&act), NX_OK);
 }
 
+static void nx_test_fifo_and_seqpacket(void)
+{
+    char root[256];
+    char path[320];
+    nx_activation act;
+    nx_activation_request req;
+    bool ready = false;
+    nx_socket_unit unit;
+    int writer;
+
+    if (!nx_tmp_make(root, sizeof(root), "life-special")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(path, sizeof(path), "%s/feed.fifo", root);
+    memset(&unit, 0, sizeof(unit));
+    (void)snprintf(unit.name, sizeof(unit.name), "feed");
+    (void)snprintf(unit.service, sizeof(unit.service), "app");
+    unit.endpoints[0].source = NX_SOCKET_SOURCE_BIND;
+    unit.endpoints[0].kind = NX_SOCKET_KIND_FIFO;
+    (void)snprintf(unit.endpoints[0].address, sizeof(unit.endpoints[0].address), "%.255s",
+                   path);
+    unit.endpoint_count = 1;
+    unit.mode = 0600;
+    unit.mode_set = true;
+    nx_activation_init(&act);
+    act.units[0] = unit;
+    act.unit_count = 1;
+    NX_CHECK_INT(nx_activation_prepare(&act), NX_OK);
+    NX_CHECK_INT(act.sockets[0].kind, NX_SOCKET_KIND_FIFO);
+    NX_CHECK_INT(act.sockets[0].state, NX_SOCKET_STATE_LISTENING);
+
+    writer = open(path, O_WRONLY | O_NONBLOCK);
+    NX_REQUIRE(writer >= 0);
+    NX_CHECK_INT(write(writer, "x", 1), 1);
+    NX_CHECK_INT(nx_activation_wait(&act, 10, &req, &ready), NX_OK);
+    NX_CHECK(ready);
+    NX_CHECK_INT(req.kind, NX_ACTIVATION_SERVICE);
+    NX_CHECK_INT(req.fd_count, 1);
+    nx_activation_packet_close(&req);
+    close(writer);
+    NX_CHECK_INT(nx_activation_close(&act), NX_OK);
+    NX_CHECK(access(path, F_OK) != 0);
+
+    (void)snprintf(path, sizeof(path), "%s/seq.sock", root);
+    memset(&unit, 0, sizeof(unit));
+    (void)snprintf(unit.name, sizeof(unit.name), "seq");
+    (void)snprintf(unit.service, sizeof(unit.service), "app");
+    unit.endpoints[0].source = NX_SOCKET_SOURCE_BIND;
+    unit.endpoints[0].kind = NX_SOCKET_KIND_SEQPACKET;
+    (void)snprintf(unit.endpoints[0].address, sizeof(unit.endpoints[0].address), "%.255s",
+                   path);
+    unit.endpoint_count = 1;
+    unit.backlog = 4;
+    unit.mode = 0600;
+    unit.mode_set = true;
+    nx_activation_init(&act);
+    act.units[0] = unit;
+    act.unit_count = 1;
+    NX_CHECK_INT(nx_activation_prepare(&act), NX_OK);
+    NX_CHECK_INT(act.sockets[0].kind, NX_SOCKET_KIND_SEQPACKET);
+    NX_CHECK_INT(act.sockets[0].state, NX_SOCKET_STATE_LISTENING);
+    {
+        int client = socket(AF_UNIX, SOCK_SEQPACKET, 0);
+        struct sockaddr_un un;
+
+        NX_REQUIRE(client >= 0);
+        memset(&un, 0, sizeof(un));
+        un.sun_family = AF_UNIX;
+        (void)snprintf(un.sun_path, sizeof(un.sun_path), "%.107s", path);
+        NX_REQUIRE(connect(client, (struct sockaddr *)&un, sizeof(un)) == 0);
+        NX_CHECK_INT(nx_activation_wait(&act, 10, &req, &ready), NX_OK);
+        NX_CHECK(ready);
+        NX_CHECK_INT(req.kind, NX_ACTIVATION_SERVICE);
+        NX_CHECK_INT(req.fd_count, 1);
+        nx_activation_packet_close(&req);
+        close(client);
+    }
+    NX_CHECK_INT(nx_activation_close(&act), NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -238,5 +321,6 @@ int main(void)
     NX_RUN(nx_test_bind_lifecycle);
     NX_RUN(nx_test_generation_and_poll_identity);
     NX_RUN(nx_test_poll_eintr_is_not_timeout);
+    NX_RUN(nx_test_fifo_and_seqpacket);
     NX_TEST_END();
 }

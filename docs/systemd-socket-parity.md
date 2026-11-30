@@ -36,7 +36,7 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 |---|---|---|
 | 生命周期状态 | `CONFIGURED/BOUND/LISTENING/PAUSED/STOPPING/STOPPED/FAILED` | 保留，补齐 start-pre/stop-pre 等管理阶段 |
 | 事件引擎 | endpoint 注册为 `nx-event` IO source；timer 有唤醒 source；manager/IPC 仍每轮 0-timeout 轮询 | 所有等待面统一进 `nx-event` |
-| listen 类型 | TCP/Unix stream、TCP/Unix datagram | 增加 sequential packet、FIFO、netlink、special |
+| listen 类型 | TCP/Unix stream、TCP/Unix datagram、Unix sequential packet、FIFO | 增加 netlink、special |
 | 多地址 | 每 unit 最多 4 个 endpoint，全局 16 | 对齐 systemd 的多 listen 地址与动态容量 |
 | Accept=no | 同 service 的 listener `dup()` 后交付 | 保留；补齐 fd 名称、顺序和激活协议 |
 | Accept=yes | 每事件 accept 一个，交 Manager 起 handler | 补齐 per-connection 生命周期、连接对象和上限 |
@@ -66,6 +66,17 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 验收：`test_socket_endpoint` 覆盖 event source 注册、可读请求、PAUSED 不触发、恢复后重新触发、close 注销；`test_nx_event` 覆盖 source 语义；全量 94/94、ASan/UBSan 94/94 通过。
 
 ### Phase E2：配置面全量对齐
+
+已完成第一批 listen 类型：
+
+- `ListenSequentialPacket=`：Unix `SOCK_SEQPACKET`，走 `listen()/accept4()`，Accept=yes 与 stream 一样受 `MaxConnections`、`Handoff` 约束；
+- `ListenFIFO=`：要求绝对路径；不存在时 `mkfifo()`，已存在时只接受 FIFO 节点；`O_RDWR|O_NONBLOCK|O_CLOEXEC` 打开，按首次可读交付；
+- FIFO 只记录自己创建的路径，已存在的 FIFO 不接管、不删除；close 仍按 dev/ino 身份校验；
+- 解析约束：`Accept=yes` 同时拒绝 datagram 与 FIFO；FIFO/sequential packet 路径必须绝对；每类最多 4 个地址，每 unit 最多 8 个 endpoint。
+
+测试：`test_socket_config` 覆盖新指令与非法路径；`test_socket_lifecycle` 覆盖 FIFO 实际可读交付、close 删除自建节点，以及 Unix sequential packet 的 bind/listen/connect/request。
+
+尚未完成：netlink、special、Exec 钩子、PassCredentials/PassSecurity、完整 socket 选项。继续按下面原清单推进。
 
 - 扩展 `.socket` parser：listen 类型、地址、选项、Exec 钩子、凭据、权限、资源字段；
 - 每个指令必须有范围校验、重复检测、冲突检测和错误行号；

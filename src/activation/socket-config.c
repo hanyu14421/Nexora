@@ -233,6 +233,24 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
                              NULL, lineno, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
+        } else if (strcmp(key, "ListenSequentialPacket") == 0) {
+            if (value[0] != '/') {
+                diag_set(diag, lineno, "ListenSequentialPacket requires a Unix path");
+                return NX_ERR_PARSE;
+            }
+            if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_SEQPACKET, value, NULL,
+                             NULL, lineno, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
+        } else if (strcmp(key, "ListenFIFO") == 0) {
+            if (value[0] != '/') {
+                diag_set(diag, lineno, "ListenFIFO requires an absolute path");
+                return NX_ERR_PARSE;
+            }
+            if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_FIFO, value, NULL,
+                             NULL, lineno, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
         } else if (strcmp(key, "Backlog") == 0) {
             unsigned v = 0;
             if (seen.backlog || !parse_unsigned(value, 65535u, &v) || v == 0) {
@@ -378,11 +396,12 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
         }
     }
     if (unit->endpoint_count == 0) {
-        diag_set(diag, 0, "socket unit needs ListenStream/ListenDatagram or FdHolder/FdHolderId");
+        diag_set(diag, 0, "socket unit needs ListenStream/ListenDatagram/ListenSequentialPacket/ListenFIFO or FdHolder/FdHolderId");
         return NX_ERR_PARSE;
     }
-    if (unit->accept && count_kind(unit, NX_SOCKET_KIND_DATAGRAM) > 0) {
-        diag_set(diag, 0, "Accept=yes is only valid with stream endpoints");
+    if (unit->accept && (count_kind(unit, NX_SOCKET_KIND_DATAGRAM) > 0 ||
+                         count_kind(unit, NX_SOCKET_KIND_FIFO) > 0)) {
+        diag_set(diag, 0, "Accept=yes is only valid with stream/sequential packet endpoints");
         return NX_ERR_PARSE;
     }
     if (seen.handoff && !unit->accept) {

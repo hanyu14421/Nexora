@@ -153,8 +153,9 @@ nx_error nx_socket_attach(nx_activation *act, const nx_socket_unit *unit,
 
     if (fd < 0) return NX_ERR_INVALID_ARGUMENT;
     if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &optlen) != 0 ||
-        (type != SOCK_STREAM && type != SOCK_DGRAM)) {
-        set_error(act, "fd is not a stream/datagram socket for '%s'", unit->name);
+        (type != SOCK_STREAM && type != SOCK_DGRAM && type != SOCK_SEQPACKET)) {
+        set_error(act, "fd is not a stream/datagram/sequential packet socket for '%s'",
+                  unit->name);
         return NX_ERR_INVALID_ARGUMENT;
     }
     datagram = type == SOCK_DGRAM;
@@ -179,7 +180,9 @@ nx_error nx_socket_attach(nx_activation *act, const nx_socket_unit *unit,
         return NX_ERR_IO;
     }
     rt->source = source;
-    rt->kind = datagram ? NX_SOCKET_KIND_DATAGRAM : NX_SOCKET_KIND_STREAM;
+    rt->kind = datagram ? NX_SOCKET_KIND_DATAGRAM
+               : type == SOCK_SEQPACKET ? NX_SOCKET_KIND_SEQPACKET
+                                       : NX_SOCKET_KIND_STREAM;
     rt->fd = fd;
     rt->datagram = datagram;
     rt->armed = true;

@@ -68,6 +68,8 @@ typedef enum {
 typedef enum {
     NX_SOCKET_KIND_STREAM = 0,
     NX_SOCKET_KIND_DATAGRAM,
+    NX_SOCKET_KIND_SEQPACKET,
+    NX_SOCKET_KIND_FIFO,
     NX_SOCKET_KIND_ANY /* resolved from the descriptor */
 } nx_socket_kind;
 
