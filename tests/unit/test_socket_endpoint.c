@@ -154,10 +154,64 @@ static void nx_test_round_robin_across_endpoints(void)
     NX_CHECK_INT(nx_activation_close(&act), NX_OK);
 }
 
+typedef struct {
+    unsigned requests;
+} event_probe;
+
+static void event_request_cb(nx_activation_request *request, nx_error error, void *user)
+{
+    event_probe *probe = user;
+
+    NX_CHECK_INT(error, NX_OK);
+    if (request != NULL) {
+        probe->requests++;
+        nx_activation_packet_close(request);
+    }
+}
+
+static void nx_test_event_sources_follow_endpoint_state(void)
+{
+    nx_activation act;
+    nx_event_loop *loop;
+    event_probe probe = {0};
+    uint64_t gen0;
+    int client;
+
+    NX_CHECK(make_dual_activation(&act));
+    loop = nx_event_new();
+    NX_REQUIRE(loop != NULL);
+    NX_CHECK_INT(nx_activation_attach_event(&act, loop, event_request_cb, &probe), NX_OK);
+    NX_CHECK(act.sockets[0].event_source != NULL);
+    NX_CHECK(act.sockets[1].event_source != NULL);
+
+    client = tcp_connect_port(act.sockets[0].port);
+    NX_REQUIRE(client >= 0);
+    NX_CHECK_INT(nx_event_run(loop, 20) >= 1, 1);
+    NX_CHECK_INT(probe.requests, 1);
+    close(client);
+
+    gen0 = act.sockets[0].generation;
+    NX_CHECK_INT(nx_activation_set_backpressure_endpoint(&act, 0, gen0, true), NX_OK);
+    client = tcp_connect_port(act.sockets[0].port);
+    NX_REQUIRE(client >= 0);
+    NX_CHECK_INT(nx_event_run(loop, 20), 0);
+    NX_CHECK_INT(probe.requests, 1);
+
+    NX_CHECK_INT(nx_activation_set_backpressure_endpoint(&act, 0, gen0, false), NX_OK);
+    NX_CHECK_INT(nx_event_run(loop, 20) >= 1, 1);
+    NX_CHECK_INT(probe.requests, 2);
+    close(client);
+
+    NX_CHECK_INT(nx_activation_close(&act), NX_OK);
+    NX_CHECK(act.sockets[0].event_source == NULL);
+    nx_event_free(loop);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_endpoint_backpressure_isolation);
     NX_RUN(nx_test_round_robin_across_endpoints);
+    NX_RUN(nx_test_event_sources_follow_endpoint_state);
     NX_TEST_END();
 }

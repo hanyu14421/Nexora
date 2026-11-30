@@ -37,6 +37,10 @@ typedef int (*nx_recovery_prompt_fn)(void *ctx, const char *reason, bool recover
 typedef struct {
     nx_manager manager;
     nx_activation activation;
+    nx_event_loop *event_loop;
+    nx_event_source *timer_source;
+    nx_activation_request pending_activation;
+    bool pending_activation_valid;
     nx_timers timers;
     nx_event_bus events;      /* retained for IPC subscribers */
     nx_event_bus log_events;  /* drained by the log sink */

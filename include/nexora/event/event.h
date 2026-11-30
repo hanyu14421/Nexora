@@ -80,6 +80,7 @@ int nx_event_trigger(nx_event_source *source);
 /* timeout_ms < 0 waits forever, 0 polls once. Returns the number of sources
  * dispatched, or NX_EVENT_ABORT if a callback aborted or epoll failed. */
 int nx_event_run(nx_event_loop *loop, int timeout_ms);
+bool nx_event_has_waitable_sources(const nx_event_loop *loop);
 /* Runs until nx_event_quit() or a callback returns NX_EVENT_ABORT. */
 int nx_event_loop_run(nx_event_loop *loop);
 void nx_event_quit(nx_event_loop *loop);

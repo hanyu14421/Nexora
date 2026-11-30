@@ -1,0 +1,102 @@
+#include "runtime-internal.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static void activation_rearm_add(nx_runtime *runtime, const char *service)
+{
+    for (unsigned i = 0; i < runtime->activation_rearm_count; i++) {
+        if (strcmp(runtime->activation_rearm_services[i], service) == 0) {
+            return;
+        }
+    }
+    if (runtime->activation_rearm_count >= NX_SOCKET_UNIT_MAX) {
+        /* The socket unit cap bounds the number of distinct services too. */
+        return;
+    }
+    (void)snprintf(runtime->activation_rearm_services[runtime->activation_rearm_count],
+                   NX_UNIT_NAME_MAX, "%s", service);
+    runtime->activation_rearm_count++;
+}
+void nx_runtime_activation_step(nx_runtime *runtime)
+{
+    unsigned i = 0;
+    while (i < runtime->activation_rearm_count) {
+        const char *service = runtime->activation_rearm_services[i];
+        nx_service_state state = nx_manager_state(&runtime->manager, service);
+
+        if (state == NX_SERVICE_STARTING || nx_manager_service_busy(&runtime->manager, service)) {
+            i++;
+            continue;
+        }
+        nx_activation_rearm(&runtime->activation, service);
+        for (unsigned j = i + 1; j < runtime->activation_rearm_count; j++) {
+            memcpy(runtime->activation_rearm_services[j - 1],
+                   runtime->activation_rearm_services[j], NX_UNIT_NAME_MAX);
+        }
+        runtime->activation_rearm_count--;
+        runtime->activation_rearm_services[runtime->activation_rearm_count][0] = '\0';
+    }
+}
+
+void runtime_activation_cb(nx_activation_request *request, nx_error error, void *user)
+{
+    nx_runtime *runtime = user;
+
+    if (error != NX_OK) {
+        nx_runtime_emit(runtime, NX_EVENT_ACTIVATION, "socket", NULL, error,
+                     nx_activation_error(&runtime->activation));
+        return;
+    }
+    if (request == NULL) {
+        return;
+    }
+    if (runtime->pending_activation_valid) {
+        /* The rearm gate normally prevents a second request while one is
+         * queued. If it still happens, keep exactly one and drop the newer
+         * packet instead of leaking fds into the manager path. */
+        nx_activation_packet_close(request);
+        return;
+    }
+    runtime->pending_activation = *request;
+    runtime->pending_activation_valid = true;
+}
+
+unsigned nx_runtime_process_activation(nx_runtime *runtime)
+{
+    nx_activation_request request;
+    char service[NX_UNIT_NAME_MAX];
+    nx_service_state state;
+    nx_error err;
+
+    if (!runtime->pending_activation_valid) {
+        return 0;
+    }
+    request = runtime->pending_activation;
+    memset(&runtime->pending_activation, 0, sizeof(runtime->pending_activation));
+    runtime->pending_activation_valid = false;
+    nx_manager_set_request_id(&runtime->manager, 0);
+    (void)snprintf(service, sizeof(service), "%s", request.service);
+    state = nx_manager_state(&runtime->manager, service);
+    if (state == NX_SERVICE_RUNNING || state == NX_SERVICE_STARTING) {
+        runtime->duplicate_suppressed++;
+        nx_activation_packet_close(&request);
+        nx_activation_rearm(&runtime->activation, service);
+        nx_runtime_emit(runtime, NX_EVENT_ACTIVATION, "socket", service, NX_OK,
+                     "activation suppressed: unit already active");
+        return 0;
+    }
+    runtime->socket_activations++;
+    err = nx_manager_start_activation_async(&runtime->manager, &request);
+    nx_runtime_emit(runtime, NX_EVENT_ACTIVATION, "socket", service, err,
+                 err == NX_OK ? "socket activation accepted"
+                              : nx_manager_error_message(&runtime->manager));
+    if (err == NX_OK &&
+        nx_manager_state(&runtime->manager, service) != NX_SERVICE_RUNNING) {
+        activation_rearm_add(runtime, service);
+    } else {
+        nx_activation_rearm(&runtime->activation, service);
+    }
+    return 1;
+}
+

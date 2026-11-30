@@ -548,6 +548,23 @@ int nx_event_run(nx_event_loop *loop, int timeout_ms)
     return dispatched;
 }
 
+bool nx_event_has_waitable_sources(const nx_event_loop *loop)
+{
+    size_t i;
+
+    if (loop == NULL) {
+        return false;
+    }
+    for (i = 0; i < NX_EVENT_MAX_SOURCES; i++) {
+        const nx_event_source *source = &loop->sources[i];
+
+        if (source->used && source->enabled && source->kind != NX_EVENT_KIND_DEFER) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int nx_event_loop_run(nx_event_loop *loop)
 {
     int total = 0;

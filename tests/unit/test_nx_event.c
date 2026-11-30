@@ -181,6 +181,47 @@ static void test_free_inside_callback(void)
     (void)close(pipefd[1]);
 }
 
+static int noop_io(nx_event_source *source, int fd, unsigned revents, void *user)
+{
+    (void)source;
+    (void)fd;
+    (void)revents;
+    (void)user;
+    return NX_EVENT_CONTINUE;
+}
+
+static int noop_defer(nx_event_source *source, void *user)
+{
+    (void)source;
+    (void)user;
+    return NX_EVENT_CONTINUE;
+}
+
+static void test_waitable_sources(void)
+{
+    nx_event_loop *loop = nx_event_new();
+    nx_event_source *defer;
+    nx_event_source *io;
+    int pipefd[2];
+
+    NX_REQUIRE(loop != NULL);
+    defer = nx_event_add_defer(loop, 0, noop_defer, NULL);
+    NX_REQUIRE(defer != NULL);
+    NX_CHECK(!nx_event_has_waitable_sources(loop));
+
+    NX_REQUIRE(pipe(pipefd) == 0);
+    io = nx_event_add_io(loop, pipefd[0], NX_EVENT_READ, 0, noop_io, NULL);
+    NX_REQUIRE(io != NULL);
+    NX_CHECK(nx_event_has_waitable_sources(loop));
+    nx_event_source_free(io);
+    NX_CHECK(!nx_event_has_waitable_sources(loop));
+
+    nx_event_source_free(defer);
+    close(pipefd[0]);
+    close(pipefd[1]);
+    nx_event_free(loop);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -189,5 +230,6 @@ int main(void)
     NX_RUN(test_defer_priority);
     NX_RUN(test_disable_enable);
     NX_RUN(test_free_inside_callback);
+    NX_RUN(test_waitable_sources);
     NX_TEST_END();
 }

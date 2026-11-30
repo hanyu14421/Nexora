@@ -16,6 +16,7 @@ nx_error nx_activation_close(nx_activation *act)
     if (act == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    nx_activation_detach_event(act);
     for (i = 0; i < act->socket_count; i++) {
         nx_socket_runtime *rt = &act->sockets[i];
         bool endpoint_failed = false;

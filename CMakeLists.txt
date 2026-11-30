@@ -253,6 +253,7 @@ set(NEXORA_ACTIVATION_SOURCES
     src/activation/socket-config.c
     src/activation/socket.c
     src/activation/socket-poll.c
+    src/activation/socket-event.c
     src/activation/socket-close.c
     src/activation/socket-owner.c
     src/activation/socket-runtime.c
@@ -267,7 +268,7 @@ set(NEXORA_ACTIVATION_SOURCES
 
 add_library(nexora_activation STATIC ${NEXORA_ACTIVATION_SOURCES})
 add_library(Nexora::activation ALIAS nexora_activation)
-target_link_libraries(nexora_activation PUBLIC nexora_common nexora_service)
+target_link_libraries(nexora_activation PUBLIC nexora_common nexora_service nexora_event)
 target_compile_definitions(nexora_activation PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_activation)
 
@@ -295,6 +296,7 @@ set(NEXORA_RUNTIME_SOURCES
     src/runtime/ipc.c
     src/runtime/ipc-command.c
     src/runtime/runtime.c
+    src/runtime/runtime-activation.c
     src/runtime/runtime-init.c
     src/runtime/recovery.c
     src/runtime/shutdown.c)

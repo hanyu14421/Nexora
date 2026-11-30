@@ -23,6 +23,7 @@
 #include "nexora/common/activation.h"
 #include "nexora/common/error.h"
 #include "nexora/config/unit.h"
+#include "nexora/event/event.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -105,6 +106,10 @@ typedef struct {
     int ipv6_only; /* 0 = dual stack, 1 = IPv6 only */
 } nx_socket_unit;
 
+typedef nx_activation_packet nx_activation_request;
+typedef void (*nx_activation_event_fn)(nx_activation_request *request, nx_error error,
+                                       void *user);
+
 typedef struct {
     char name[NX_SOCKET_NAME_MAX];
     char description[128];
@@ -132,6 +137,8 @@ typedef struct {
     ino_t path_ino;
     char unix_path[NX_SOCKET_ADDR_MAX];
     unsigned port; /* TCP/UDP bound port, 0 for Unix */
+    /* Non-NULL only while this endpoint is registered with nx-event. */
+    nx_event_source *event_source;
 } nx_socket_runtime;
 
 typedef int (*nx_activation_unlink_hook)(const char *path);
@@ -147,13 +154,15 @@ typedef struct {
     bool cleanup_pending; /* a previous close retained owned resources */
     char last_error[256];
     nx_activation_unlink_hook unlink_hook; /* NULL uses unlink() */
+    nx_event_loop *event_loop;
+    nx_activation_event_fn event_cb;
+    void *event_user;
+    nx_event_source *event_sources[NX_SOCKET_MAX];
 } nx_activation;
 
 /* The activation module emits the same packet the manager and process layer
  * consume. Accept=yes sets kind=CONNECTION with exactly one fd; Accept=no
  * sets kind=SERVICE with the listener set. */
-typedef nx_activation_packet nx_activation_request;
-
 void nx_activation_init(nx_activation *act);
 const char *nx_activation_error(const nx_activation *act);
 
@@ -181,6 +190,13 @@ nx_error nx_activation_import_from_fdholder(nx_activation *act, const nx_socket_
  * NX_OK with ready=false. */
 nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activation_request *req,
                             bool *ready);
+
+/* Register every LISTENING endpoint as one nx-event IO source. The callback
+ * owns the request it receives and must close it. On error request is NULL.
+ * attach requires a prepared activation; detach is called by close. */
+nx_error nx_activation_attach_event(nx_activation *act, nx_event_loop *loop,
+                                    nx_activation_event_fn cb, void *user);
+void nx_activation_detach_event(nx_activation *act);
 
 /* Close all listener fds but keep parsed configuration for a later prepare.
  * Returns NX_ERR_IO if a close/unlink failed; the error text stays in

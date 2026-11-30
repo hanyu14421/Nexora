@@ -433,6 +433,7 @@ static nx_error apply_backpressure(nx_socket_runtime *rt, bool full)
             return NX_ERR_CONFLICT;
         }
         rt->state = NX_SOCKET_STATE_PAUSED;
+        nx_socket_event_disable(rt);
         return NX_OK;
     }
     if (rt->state == NX_SOCKET_STATE_LISTENING) {
@@ -442,6 +443,7 @@ static nx_error apply_backpressure(nx_socket_runtime *rt, bool full)
         return NX_ERR_CONFLICT;
     }
     rt->state = NX_SOCKET_STATE_LISTENING;
+    nx_socket_event_enable(rt);
     return NX_OK;
 }
 
@@ -493,6 +495,9 @@ void nx_activation_rearm(nx_activation *act, const char *service)
             if (act->sockets[i].state == NX_SOCKET_STATE_LISTENING ||
                 act->sockets[i].state == NX_SOCKET_STATE_PAUSED) {
                 act->sockets[i].armed = true;
+                if (act->sockets[i].state == NX_SOCKET_STATE_LISTENING) {
+                    nx_socket_event_enable(&act->sockets[i]);
+                }
             }
         }
     }

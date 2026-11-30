@@ -105,6 +105,7 @@ void nx_socket_fail(nx_activation *act, nx_socket_runtime *rt, const char *messa
     if (rt != NULL) {
         rt->state = NX_SOCKET_STATE_FAILED;
         (void)snprintf(rt->last_error, sizeof(rt->last_error), "%s", message);
+        nx_socket_event_disable(rt);
     }
     if (act != NULL) {
         (void)snprintf(act->last_error, sizeof(act->last_error), "%s", message);

@@ -45,6 +45,90 @@ static void set_error(nx_activation *act, const char *fmt, ...)
     va_end(args);
 }
 
+nx_error nx_socket_endpoint_request(nx_activation *act, size_t i, nx_activation_request *req,
+                                    bool *ready)
+{
+    nx_socket_runtime *rt;
+    char message[160];
+
+    *ready = false;
+    if (act == NULL || req == NULL || ready == NULL || i >= act->socket_count) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    rt = &act->sockets[i];
+    (void)snprintf(req->service, sizeof(req->service), "%s", rt->service);
+    if (rt->accept) {
+        int conn = accept_connection(rt->fd);
+
+        if (conn < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+                return NX_OK;
+            }
+            if (errno == EMFILE || errno == ENFILE) {
+                /* Transient fd pressure: keep the listener and queue. */
+                rt->state = NX_SOCKET_STATE_PAUSED;
+                (void)snprintf(message, sizeof(message), "accept deferred for '%s': %s",
+                               rt->name, strerror(errno));
+                set_error(act, "%s", message);
+                (void)snprintf(rt->last_error, sizeof(rt->last_error), "%.127s", message);
+                nx_socket_event_disable(rt);
+                return NX_OK;
+            }
+            (void)snprintf(message, sizeof(message), "accept failed for '%s': %s", rt->name,
+                           strerror(errno));
+            nx_socket_fail(act, rt, message);
+            return NX_ERR_IO;
+        }
+        req->kind = NX_ACTIVATION_CONNECTION;
+        req->layout = rt->layout;
+        req->fds[0] = conn;
+        req->fd_count = 1;
+        req->max_handlers = rt->max_connections;
+        (void)snprintf(req->log_dir, sizeof(req->log_dir), "%s", rt->log_dir);
+        (void)snprintf(req->names[0], NX_SOCKET_NAME_MAX, "%s", rt->fd_name);
+        act->poll_cursor = (i + 1) % act->socket_count;
+        *ready = true;
+        return NX_OK;
+    }
+    req->kind = NX_ACTIVATION_SERVICE;
+    req->layout = NX_FD_LAYOUT_SYSTEMD;
+    {
+        size_t j;
+        for (j = 0; j < act->socket_count; j++) {
+            nx_socket_runtime *source = &act->sockets[j];
+            int dupfd;
+
+            if (strcmp(source->service, req->service) != 0 ||
+                source->state != NX_SOCKET_STATE_LISTENING || source->fd < 0) {
+                continue;
+            }
+            if (req->fd_count >= NX_ACTIVATION_FD_MAX) {
+                nx_activation_packet_close(req);
+                set_error(act, "too many socket fds for one service");
+                return NX_ERR_OVERFLOW;
+            }
+            dupfd = dup(source->fd);
+            if (dupfd >= 0 && !nx_socket_set_cloexec(dupfd)) {
+                close(dupfd);
+                dupfd = -1;
+            }
+            if (dupfd < 0) {
+                nx_activation_packet_close(req);
+                set_error(act, "dup listener failed: %s", strerror(errno));
+                return NX_ERR_IO;
+            }
+            req->fds[req->fd_count] = dupfd;
+            (void)snprintf(req->names[req->fd_count], NX_SOCKET_NAME_MAX, "%s", source->name);
+            req->fd_count++;
+            source->armed = false;
+            nx_socket_event_disable(source);
+        }
+    }
+    act->poll_cursor = (i + 1) % act->socket_count;
+    *ready = true;
+    return NX_OK;
+}
+
 nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activation_request *req,
                             bool *ready)
 {
@@ -128,78 +212,7 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
         if (!rt->armed) {
             continue;
         }
-        (void)snprintf(req->service, sizeof(req->service), "%s", rt->service);
-        if (rt->accept) {
-            int conn = accept_connection(rt->fd);
-            if (conn < 0) {
-                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
-                    return NX_OK;
-                }
-                if (errno == EMFILE || errno == ENFILE) {
-                    /* Process/system fd exhaustion is transient. Keep the
-                     * listener and kernel queue: pausing is recoverable,
-                     * FAILED would require an explicit rebuild. The CLI's
-                     * per-endpoint backpressure update resumes it when the
-                     * handler count drops. */
-                    rt->state = NX_SOCKET_STATE_PAUSED;
-                    (void)snprintf(message, sizeof(message),
-                                   "accept deferred for '%s': %s", rt->name, strerror(errno));
-                    set_error(act, "%s", message);
-                    (void)snprintf(rt->last_error, sizeof(rt->last_error), "%.127s", message);
-                    return NX_OK;
-                }
-                (void)snprintf(message, sizeof(message), "accept failed for '%s': %s", rt->name,
-                               strerror(errno));
-                nx_socket_fail(act, rt, message);
-                return NX_ERR_IO;
-            }
-            req->kind = NX_ACTIVATION_CONNECTION;
-            req->layout = rt->layout;
-            req->fds[0] = conn;
-            req->fd_count = 1;
-            req->max_handlers = rt->max_connections;
-            (void)snprintf(req->log_dir, sizeof(req->log_dir), "%s", rt->log_dir);
-            (void)snprintf(req->names[0], NX_SOCKET_NAME_MAX, "%s", rt->fd_name);
-            act->poll_cursor = (i + 1) % act->socket_count;
-            *ready = true;
-            return NX_OK;
-        }
-        req->kind = NX_ACTIVATION_SERVICE;
-        req->layout = NX_FD_LAYOUT_SYSTEMD;
-        {
-            size_t j;
-            for (j = 0; j < act->socket_count; j++) {
-                nx_socket_runtime *source = &act->sockets[j];
-                int dupfd;
-                if (strcmp(source->service, req->service) != 0 ||
-                    source->state != NX_SOCKET_STATE_LISTENING || source->fd < 0) {
-                    continue;
-                }
-                if (req->fd_count >= NX_ACTIVATION_FD_MAX) {
-                    nx_activation_packet_close(req);
-                    set_error(act, "too many socket fds for one service");
-                    return NX_ERR_OVERFLOW;
-                }
-                dupfd = dup(source->fd);
-                if (dupfd >= 0 && !nx_socket_set_cloexec(dupfd)) {
-                    close(dupfd);
-                    dupfd = -1;
-                }
-                if (dupfd < 0) {
-                    nx_activation_packet_close(req);
-                    set_error(act, "dup listener failed: %s", strerror(errno));
-                    return NX_ERR_IO;
-                }
-                req->fds[req->fd_count] = dupfd;
-                (void)snprintf(req->names[req->fd_count], NX_SOCKET_NAME_MAX, "%s",
-                               source->name);
-                req->fd_count++;
-                source->armed = false;
-            }
-        }
-        act->poll_cursor = (i + 1) % act->socket_count;
-        *ready = true;
-        return NX_OK;
+        return nx_socket_endpoint_request(act, i, req, ready);
     }
     if (pr > 0) {
         /* Every readable listener is already disarmed. Do not busy-spin: the

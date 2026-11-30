@@ -25,16 +25,17 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 - priority 范围 `-64..63`，数值小的先执行；
 - source 有 generation 和固定数组索引，epoll token 同时校验 generation，回调内释放 source 不会误触新对象；
 - `nx_event_enable/disable/set_timer/set_priority`；
-- `nx_event_run()` / `nx_event_loop_run()` / `nx_event_quit()`。
+- `nx_event_run()` / `nx_event_loop_run()` / `nx_event_quit()`；
+- `nx_event_has_waitable_sources()` 供运行时判断是否还有可等待 fd，避免没有 socket/timer 时忙转。
 
-测试 `test_nx_event` 覆盖 IO readiness、timer 重启、defer priority、disable/enable、回调内释放 source。
+测试 `test_nx_event` 覆盖 IO readiness、timer 重启、defer priority、disable/enable、回调内释放 source、无 fd 等待判断。
 
 ## 当前 socket 能力矩阵
 
 | 能力 | 当前 | 目标 |
 |---|---|---|
 | 生命周期状态 | `CONFIGURED/BOUND/LISTENING/PAUSED/STOPPING/STOPPED/FAILED` | 保留，补齐 start-pre/stop-pre 等管理阶段 |
-| 事件引擎 | 同步 `poll()` | 每个 endpoint 注册为 `nx-event` IO source |
+| 事件引擎 | endpoint 注册为 `nx-event` IO source；timer 有唤醒 source；manager/IPC 仍每轮 0-timeout 轮询 | 所有等待面统一进 `nx-event` |
 | listen 类型 | TCP/Unix stream、TCP/Unix datagram | 增加 sequential packet、FIFO、netlink、special |
 | 多地址 | 每 unit 最多 4 个 endpoint，全局 16 | 对齐 systemd 的多 listen 地址与动态容量 |
 | Accept=no | 同 service 的 listener `dup()` 后交付 | 保留；补齐 fd 名称、顺序和激活协议 |
@@ -50,15 +51,19 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 
 ## 实施阶段
 
-### Phase E1：事件引擎并入 socket 运行时
+### Phase E1：事件引擎并入 socket 运行时（已完成基础接入）
 
-- `nx_activation` 增加 `nx_event_loop *` 绑定与 endpoint source 表；
-- 每个 LISTENING endpoint 注册一个 IO source；
-- 回调走同一套 accept/dup/request 构造逻辑，不复制 poll 实现；
-- close/prepare 时严格 enable/disable/free，source generation 与 endpoint generation 对齐；
-- `nx-runtime` 主循环改为 `nx_event_run()` 驱动，旧 `nx_activation_wait()` 仅保留给 `nx-activate` 诊断。
+- `nx_activation` 增加 `nx_event_loop *` 绑定、endpoint source 表和事件回调；
+- 每个 LISTENING endpoint 注册一个 `nx-event` IO source；
+- 事件回调复用 `nx_socket_endpoint_request()`，没有复制 accept/dup/poll 逻辑；
+- 端点进入 `PAUSED/FAILED` 或 `Accept=no` 交付 listener 集时 disable source，rearm/背压恢复时 enable；
+- 事件 loop 注册失败、close、stop、start rollback 均释放 source，source generation 与 endpoint generation 一致；
+- `nx-runtime` 的 socket 等待改由 `nx_event_run()` 驱动；Timer 增加一个内部 timer source 负责按 `nx_timers_next_delay_ms()` 唤醒；
+- 旧 `nx_activation_wait()` 仅保留给 `nx-activate` 诊断，不再是 runtime 主路径。
 
-验收：同一组 socket 测试在 poll 路径和 event 路径产生完全一致的请求；event source 注册/注销无泄漏；FD 复用后旧事件不触发。
+仍保留的同步面：Manager 输出 pipe、IPC 监听和控制连接、日志 drain 仍在每轮 `nx_runtime_poll()` 以 0-timeout 轮询。它们不构成 socket activation 的第二条 accept 路径，但尚未统一为 `nx-event` source。
+
+验收：`test_socket_endpoint` 覆盖 event source 注册、可读请求、PAUSED 不触发、恢复后重新触发、close 注销；`test_nx_event` 覆盖 source 语义；全量 94/94、ASan/UBSan 94/94 通过。
 
 ### Phase E2：配置面全量对齐
 

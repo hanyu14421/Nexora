@@ -30,6 +30,15 @@ bool nx_socket_path_is_owned(const char *path, const nx_socket_runtime *rt);
 int nx_socket_chmod_owned(const char *path, mode_t mode, nx_socket_runtime *rt);
 int nx_socket_unlink_owned(const char *path, nx_socket_runtime *rt);
 
+/* Shared accept/dup request builder. Caller has already checked endpoint
+ * state, armed and readability. */
+nx_error nx_socket_endpoint_request(nx_activation *act, size_t index,
+                                    nx_activation_request *req, bool *ready);
+/* Event source enable/disable helpers: no-op when the endpoint is not
+ * attached to an nx-event loop. */
+void nx_socket_event_disable(nx_socket_runtime *rt);
+void nx_socket_event_enable(nx_socket_runtime *rt);
+
 nx_error nx_socket_attach(nx_activation *act, const nx_socket_unit *unit,
                           nx_socket_source source, int fd, bool owns_path,
                           const char *owned_unix_path, nx_socket_runtime *rt);
