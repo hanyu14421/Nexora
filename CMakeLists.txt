@@ -254,6 +254,7 @@ set(NEXORA_ACTIVATION_SOURCES
     src/activation/socket.c
     src/activation/socket-poll.c
     src/activation/socket-event.c
+    src/activation/socket-special.c
     src/activation/socket-close.c
     src/activation/socket-owner.c
     src/activation/socket-runtime.c

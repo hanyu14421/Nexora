@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <linux/netlink.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,6 +118,32 @@ static bool parse_mode(const char *s, unsigned *out)
     return true;
 }
 
+static bool parse_netlink_family(const char *s, int *out)
+{
+    static const struct {
+        const char *name;
+        int value;
+    } families[] = {
+        {"route", NETLINK_ROUTE},
+        {"usersock", NETLINK_USERSOCK},
+        {"firewall", NETLINK_FIREWALL},
+        {"inet-diag", NETLINK_INET_DIAG},
+        {"netfilter", NETLINK_NETFILTER},
+        {"kobject-uevent", NETLINK_KOBJECT_UEVENT},
+        {"generic", NETLINK_GENERIC},
+        {"audit", NETLINK_AUDIT},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
+        if (strcmp(s, families[i].name) == 0) {
+            *out = families[i].value;
+            return true;
+        }
+    }
+    return false;
+}
+
 static nx_error add_endpoint(nx_socket_unit *unit, nx_socket_source source, nx_socket_kind kind,
                              const char *address, const char *provider, const char *provider_id,
                              int line, nx_unit_diag *diag)
@@ -156,6 +183,30 @@ static nx_error add_endpoint(nx_socket_unit *unit, nx_socket_source source, nx_s
     (void)snprintf(unit->endpoints[unit->endpoint_count].provider_id, NX_SOCKET_NAME_MAX, "%s",
                    provider_id_text);
     unit->endpoint_count++;
+    return NX_OK;
+}
+
+static nx_error add_netlink_endpoint(nx_socket_unit *unit, const char *value, int line,
+                                    nx_unit_diag *diag)
+{
+    char family_text[32];
+    unsigned protocol = 0;
+    char extra = '\0';
+    int family = 0;
+    nx_error err;
+
+    if (sscanf(value, "%31s %u %c", family_text, &protocol, &extra) != 2 ||
+        !parse_netlink_family(family_text, &family) || protocol > 255u) {
+        diag_set(diag, line, "invalid ListenNetlink (family protocol)");
+        return NX_ERR_PARSE;
+    }
+    err = add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_NETLINK, value, NULL, NULL,
+                       line, diag);
+    if (err != NX_OK) {
+        return err;
+    }
+    unit->endpoints[unit->endpoint_count - 1].netlink_family = family;
+    unit->endpoints[unit->endpoint_count - 1].netlink_groups = (int)protocol;
     return NX_OK;
 }
 
@@ -248,6 +299,19 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
                 return NX_ERR_PARSE;
             }
             if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_FIFO, value, NULL,
+                             NULL, lineno, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
+        } else if (strcmp(key, "ListenNetlink") == 0) {
+            if (add_netlink_endpoint(unit, value, lineno, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
+        } else if (strcmp(key, "ListenSpecial") == 0) {
+            if (value[0] != '/') {
+                diag_set(diag, lineno, "ListenSpecial requires an absolute path");
+                return NX_ERR_PARSE;
+            }
+            if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_SPECIAL, value, NULL,
                              NULL, lineno, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
@@ -396,11 +460,13 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
         }
     }
     if (unit->endpoint_count == 0) {
-        diag_set(diag, 0, "socket unit needs ListenStream/ListenDatagram/ListenSequentialPacket/ListenFIFO or FdHolder/FdHolderId");
+        diag_set(diag, 0, "socket unit needs ListenStream/ListenDatagram/ListenSequentialPacket/ListenFIFO/ListenNetlink/ListenSpecial or FdHolder/FdHolderId");
         return NX_ERR_PARSE;
     }
     if (unit->accept && (count_kind(unit, NX_SOCKET_KIND_DATAGRAM) > 0 ||
-                         count_kind(unit, NX_SOCKET_KIND_FIFO) > 0)) {
+                         count_kind(unit, NX_SOCKET_KIND_FIFO) > 0 ||
+                         count_kind(unit, NX_SOCKET_KIND_NETLINK) > 0 ||
+                         count_kind(unit, NX_SOCKET_KIND_SPECIAL) > 0)) {
         diag_set(diag, 0, "Accept=yes is only valid with stream/sequential packet endpoints");
         return NX_ERR_PARSE;
     }

@@ -36,7 +36,7 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 |---|---|---|
 | 生命周期状态 | `CONFIGURED/BOUND/LISTENING/PAUSED/STOPPING/STOPPED/FAILED` | 保留，补齐 start-pre/stop-pre 等管理阶段 |
 | 事件引擎 | endpoint 注册为 `nx-event` IO source；timer 有唤醒 source；manager/IPC 仍每轮 0-timeout 轮询 | 所有等待面统一进 `nx-event` |
-| listen 类型 | TCP/Unix stream、TCP/Unix datagram、Unix sequential packet、FIFO | 增加 netlink、special |
+| listen 类型 | TCP/Unix stream、TCP/Unix datagram、Unix sequential packet、FIFO、netlink、special | 补 socket 选项和特殊地址形式 |
 | 多地址 | 每 unit 最多 4 个 endpoint，全局 16 | 对齐 systemd 的多 listen 地址与动态容量 |
 | Accept=no | 同 service 的 listener `dup()` 后交付 | 保留；补齐 fd 名称、顺序和激活协议 |
 | Accept=yes | 每事件 accept 一个，交 Manager 起 handler | 补齐 per-connection 生命周期、连接对象和上限 |
@@ -72,11 +72,14 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 - `ListenSequentialPacket=`：Unix `SOCK_SEQPACKET`，走 `listen()/accept4()`，Accept=yes 与 stream 一样受 `MaxConnections`、`Handoff` 约束；
 - `ListenFIFO=`：要求绝对路径；不存在时 `mkfifo()`，已存在时只接受 FIFO 节点；`O_RDWR|O_NONBLOCK|O_CLOEXEC` 打开，按首次可读交付；
 - FIFO 只记录自己创建的路径，已存在的 FIFO 不接管、不删除；close 仍按 dev/ino 身份校验；
-- 解析约束：`Accept=yes` 同时拒绝 datagram 与 FIFO；FIFO/sequential packet 路径必须绝对；每类最多 4 个地址，每 unit 最多 8 个 endpoint。
+- 解析约束：`Accept=yes` 同时拒绝 datagram/FIFO/netlink/special；FIFO、sequential packet、special 路径必须绝对；每类最多 4 个地址，每 unit 最多 8 个 endpoint。
 
-测试：`test_socket_config` 覆盖新指令与非法路径；`test_socket_lifecycle` 覆盖 FIFO 实际可读交付、close 删除自建节点，以及 Unix sequential packet 的 bind/listen/connect/request。
+- `ListenNetlink=`：语法 `family groups`；family 支持 `route/usersock/firewall/inet-diag/netfilter/kobject-uevent/generic/audit`。创建 `AF_NETLINK/SOCK_RAW`，`bind()` 设置 `nl_groups`；只走 Accept=no 的服务交付，不做 accept。
+- `ListenSpecial=`：绝对路径，要求字符设备或块设备；`O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOCTTY` 打开，按可读事件交付；不接管路径、不 unlink。
 
-尚未完成：netlink、special、Exec 钩子、PassCredentials/PassSecurity、完整 socket 选项。继续按下面原清单推进。
+测试：`test_socket_config` 覆盖新指令与非法路径；`test_socket_lifecycle` 覆盖 FIFO 实际可读交付、close 删除自建节点、Unix sequential packet 的 bind/listen/connect/request、netlink bind 和 special 文件请求。
+
+尚未完成：netlink 的完整 family/协议名称表、special 的更多设备类型、Exec 钩子、PassCredentials/PassSecurity、完整 socket 选项。继续按下面原清单推进。
 
 - 扩展 `.socket` parser：listen 类型、地址、选项、Exec 钩子、凭据、权限、资源字段；
 - 每个指令必须有范围校验、重复检测、冲突检测和错误行号；

@@ -70,6 +70,8 @@ typedef enum {
     NX_SOCKET_KIND_DATAGRAM,
     NX_SOCKET_KIND_SEQPACKET,
     NX_SOCKET_KIND_FIFO,
+    NX_SOCKET_KIND_NETLINK,
+    NX_SOCKET_KIND_SPECIAL,
     NX_SOCKET_KIND_ANY /* resolved from the descriptor */
 } nx_socket_kind;
 
@@ -79,6 +81,8 @@ typedef struct {
     char address[NX_SOCKET_ADDR_MAX];   /* BIND: host:port or Unix path */
     char provider[NX_SOCKET_ADDR_MAX];  /* FDHOLDER: Unix socket path */
     char provider_id[NX_SOCKET_NAME_MAX]; /* FDHOLDER: stored id */
+    int netlink_family;   /* NETLINK: netlink protocol/family, e.g. NETLINK_ROUTE */
+    int netlink_groups; /* NETLINK: group mask passed to bind */
 } nx_socket_endpoint;
 
 typedef struct {

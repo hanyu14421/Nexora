@@ -39,6 +39,13 @@ nx_error nx_socket_endpoint_request(nx_activation *act, size_t index,
 void nx_socket_event_disable(nx_socket_runtime *rt);
 void nx_socket_event_enable(nx_socket_runtime *rt);
 
+nx_error nx_socket_create_fifo(nx_activation *act, const nx_socket_unit *unit, const char *path,
+                                nx_socket_runtime *out);
+nx_error nx_socket_create_netlink(nx_activation *act, const nx_socket_unit *unit,
+                                  const nx_socket_endpoint *endpoint, nx_socket_runtime *out);
+nx_error nx_socket_create_special(nx_activation *act, const nx_socket_unit *unit, const char *path,
+                                  nx_socket_runtime *out);
+
 nx_error nx_socket_attach(nx_activation *act, const nx_socket_unit *unit,
                           nx_socket_source source, int fd, bool owns_path,
                           const char *owned_unix_path, nx_socket_runtime *rt);

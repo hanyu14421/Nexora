@@ -5,6 +5,8 @@
 
 #include "nexora/activation/socket.h"
 
+#include <linux/netlink.h>
+
 static int parse_socket_text(const char *name, const char *text, nx_socket_unit *unit,
                              nx_unit_diag *diag)
 {
@@ -139,6 +141,16 @@ static void nx_test_rejections(void)
     NX_CHECK(parse_socket_text("seq", "[Socket]\nListenSequentialPacket=/tmp/nx-seq\n",
                                &unit, &diag));
     NX_CHECK_INT(unit.endpoints[0].kind, NX_SOCKET_KIND_SEQPACKET);
+    NX_CHECK(parse_socket_text("nl", "[Socket]\nListenNetlink=usersock 0\n", &unit, &diag));
+    NX_CHECK_INT(unit.endpoints[0].kind, NX_SOCKET_KIND_NETLINK);
+    NX_CHECK_INT(unit.endpoints[0].netlink_family, NETLINK_USERSOCK);
+    NX_CHECK_INT(unit.endpoints[0].netlink_groups, 0);
+    NX_CHECK(parse_socket_text("special", "[Socket]\nListenSpecial=/dev/null\n", &unit,
+                               &diag));
+    NX_CHECK_INT(unit.endpoints[0].kind, NX_SOCKET_KIND_SPECIAL);
+    NX_CHECK(!parse_socket_text("bad-nl", "[Socket]\nListenNetlink=nope 0\n", &unit, &diag));
+    NX_CHECK(!parse_socket_text("bad-special", "[Socket]\nListenSpecial=relative\n", &unit,
+                                &diag));
     NX_CHECK(!parse_socket_text("bad-fifo", "[Socket]\nListenFIFO=relative\n", &unit, &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "absolute path") != NULL);
 

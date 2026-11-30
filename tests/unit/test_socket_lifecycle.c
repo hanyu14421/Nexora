@@ -4,6 +4,7 @@
 #include "tempdir.h"
 
 #include <fcntl.h>
+#include <linux/netlink.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -314,6 +315,50 @@ static void nx_test_fifo_and_seqpacket(void)
     NX_CHECK_INT(nx_activation_close(&act), NX_OK);
 }
 
+static void nx_test_netlink_and_special(void)
+{
+    nx_activation act;
+    nx_activation_request req;
+    nx_socket_unit unit;
+    bool ready = false;
+
+    memset(&unit, 0, sizeof(unit));
+    (void)snprintf(unit.name, sizeof(unit.name), "events");
+    (void)snprintf(unit.service, sizeof(unit.service), "app");
+    unit.endpoints[0].source = NX_SOCKET_SOURCE_BIND;
+    unit.endpoints[0].kind = NX_SOCKET_KIND_NETLINK;
+    unit.endpoints[0].netlink_family = NETLINK_USERSOCK;
+    unit.endpoints[0].netlink_groups = 0;
+    (void)snprintf(unit.endpoints[0].address, sizeof(unit.endpoints[0].address),
+                   "usersock 0");
+    unit.endpoint_count = 1;
+    nx_activation_init(&act);
+    act.units[0] = unit;
+    act.unit_count = 1;
+    NX_CHECK_INT(nx_activation_prepare(&act), NX_OK);
+    NX_CHECK_INT(act.sockets[0].kind, NX_SOCKET_KIND_NETLINK);
+    NX_CHECK(act.sockets[0].fd >= 0);
+    NX_CHECK_INT(nx_activation_close(&act), NX_OK);
+
+    memset(&unit, 0, sizeof(unit));
+    (void)snprintf(unit.name, sizeof(unit.name), "special");
+    (void)snprintf(unit.service, sizeof(unit.service), "app");
+    unit.endpoints[0].source = NX_SOCKET_SOURCE_BIND;
+    unit.endpoints[0].kind = NX_SOCKET_KIND_SPECIAL;
+    (void)snprintf(unit.endpoints[0].address, sizeof(unit.endpoints[0].address), "/dev/null");
+    unit.endpoint_count = 1;
+    nx_activation_init(&act);
+    act.units[0] = unit;
+    act.unit_count = 1;
+    NX_CHECK_INT(nx_activation_prepare(&act), NX_OK);
+    NX_CHECK_INT(nx_activation_wait(&act, 0, &req, &ready), NX_OK);
+    NX_CHECK(ready);
+    NX_CHECK_INT(req.fd_count, 1);
+    nx_activation_packet_close(&req);
+    NX_CHECK_INT(nx_activation_close(&act), NX_OK);
+    NX_CHECK(access("/dev/null", F_OK) == 0);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -322,5 +367,6 @@ int main(void)
     NX_RUN(nx_test_generation_and_poll_identity);
     NX_RUN(nx_test_poll_eintr_is_not_timeout);
     NX_RUN(nx_test_fifo_and_seqpacket);
+    NX_RUN(nx_test_netlink_and_special);
     NX_TEST_END();
 }
