@@ -528,6 +528,23 @@ static void nx_test_shared_syntax_and_link(void)
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "outside a section") != NULL);
 }
 
+static void nx_test_calendar_32bit_horizon_is_not_wrapped(void)
+{
+    nx_calendar cal;
+    nx_unit_diag diag;
+    time_t after = (time_t)1699959600; /* 2023-11-14 11:00:00 UTC */
+    time_t next;
+
+    NX_CHECK_INT(nx_calendar_parse("2100-01-01 00:00:00 UTC", &cal, &diag), NX_OK);
+    next = nx_calendar_next(&cal, after);
+    if (sizeof(time_t) <= 4) {
+        NX_CHECK_INT(next, (time_t)-1);
+    } else {
+        NX_CHECK(next != (time_t)-1);
+        NX_CHECK(next > after);
+    }
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -543,5 +560,6 @@ int main(void)
     NX_RUN(nx_test_timezone_dst_and_identity);
     NX_RUN(nx_test_random_delay_bounds);
     NX_RUN(nx_test_shared_syntax_and_link);
+    NX_RUN(nx_test_calendar_32bit_horizon_is_not_wrapped);
     NX_TEST_END();
 }
