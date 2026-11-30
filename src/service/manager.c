@@ -56,6 +56,7 @@ void nx_manager_init(nx_manager *mgr)
     nx_mgr_jobs_init(mgr);
 }
 
+
 size_t nx_manager_count(const nx_manager *mgr)
 {
     return mgr == NULL ? 0 : mgr->count;
