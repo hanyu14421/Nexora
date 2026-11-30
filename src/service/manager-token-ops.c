@@ -221,10 +221,17 @@ static nx_error timer_close_prepare(nx_manager *mgr, const nx_timer_producer_ref
             return NX_ERR_INVALID_ARGUMENT;
         }
         for (j = 0; j < plan->count; j++) {
-            if (plan->selected[j]->producer_id != prod->producer_id) {
+            nx_timer_producer_record *other = plan->selected[j];
+
+            /* count only advances after a non-NULL selection, but keep the
+             * invariant explicit so corrupt state cannot become a NULL deref. */
+            if (other == NULL) {
+                return NX_ERR_INTERNAL;
+            }
+            if (other->producer_id != prod->producer_id) {
                 continue;
             }
-            if (plan->selected[j]->generation != prod->generation) {
+            if (other->generation != prod->generation) {
                 return NX_ERR_INVALID_ARGUMENT;
             }
             duplicate = true;
