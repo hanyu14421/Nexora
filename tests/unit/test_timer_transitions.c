@@ -21,6 +21,8 @@ static void two_unit_triggers(nx_timer_unit *unit)
     unit->triggers[1].offset_us = 2000000ULL;
 }
 
+static bool load_one(nx_manager *mgr, const char *root);
+
 static void nx_test_start_failure_does_not_arm_inactive(void)
 {
     nx_timer_unit unit;
@@ -63,6 +65,68 @@ static void nx_test_fast_run_arms_both_triggers(void)
     transitions[1].to = NX_SERVICE_FAILED;
 
     nx_timer_apply_transitions(&unit, &rt, transitions, 2, 1000000ULL, 1000000ULL,
+                               5000000ULL);
+    NX_CHECK(rt.triggers[0].scheduled);
+    NX_CHECK_INT(rt.triggers[0].due, 2100000ULL);
+    NX_CHECK(rt.triggers[1].scheduled);
+    NX_CHECK_INT(rt.triggers[1].due, 2200000ULL);
+    NX_CHECK(!rt.active_observed);
+}
+static void nx_test_initial_stopping_snapshot_keeps_run_identity(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_service *svc;
+    nx_timer_unit unit;
+    nx_timer_runtime rt;
+
+    if (!nx_tmp_make(root, sizeof(root), "timerstopping")) {
+        NX_CHECK(false);
+        return;
+    }
+    if (!load_one(&mgr, root)) {
+        NX_CHECK(false);
+        return;
+    }
+    svc = nx_manager_find(&mgr, "one");
+    NX_CHECK(svc != NULL);
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STARTING, "stop test start"));
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "stop test run"));
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STOPPING, "stop test stopping"));
+
+    two_unit_triggers(&unit);
+    (void)snprintf(unit.service, sizeof(unit.service), "one");
+    memset(&rt, 0, sizeof(rt));
+    nx_timer_observe_service(&mgr, &unit, &rt, 1000000ULL, 1000000ULL, 1000000ULL);
+    NX_CHECK(rt.active_observed);
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STOPPED, "stop test stopped"));
+    nx_timer_observe_service(&mgr, &unit, &rt, 1000000ULL, 1000000ULL, 2000000ULL);
+    NX_CHECK(rt.triggers[1].scheduled);
+    NX_CHECK(!rt.active_observed);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+static void nx_test_stopping_flow_arms_inactive(void)
+{
+    nx_timer_unit unit;
+    nx_timer_runtime rt;
+    nx_service_transition transitions[3];
+
+    two_unit_triggers(&unit);
+    memset(&rt, 0, sizeof(rt));
+    transitions[0].seq = 1;
+    transitions[0].at_ms = 100;
+    transitions[0].from = NX_SERVICE_STARTING;
+    transitions[0].to = NX_SERVICE_RUNNING;
+    transitions[1].seq = 2;
+    transitions[1].at_ms = 150;
+    transitions[1].from = NX_SERVICE_RUNNING;
+    transitions[1].to = NX_SERVICE_STOPPING;
+    transitions[2].seq = 3;
+    transitions[2].at_ms = 200;
+    transitions[2].from = NX_SERVICE_STOPPING;
+    transitions[2].to = NX_SERVICE_STOPPED;
+
+    nx_timer_apply_transitions(&unit, &rt, transitions, 3, 1000000ULL, 1000000ULL,
                                5000000ULL);
     NX_CHECK(rt.triggers[0].scheduled);
     NX_CHECK_INT(rt.triggers[0].due, 2100000ULL);
@@ -519,6 +583,8 @@ int main(void)
     NX_TEST_BEGIN();
     NX_RUN(nx_test_start_failure_does_not_arm_inactive);
     NX_RUN(nx_test_fast_run_arms_both_triggers);
+    NX_RUN(nx_test_stopping_flow_arms_inactive);
+    NX_RUN(nx_test_initial_stopping_snapshot_keeps_run_identity);
     NX_RUN(nx_test_multiple_unit_active_slots_share_transition);
     NX_RUN(nx_test_manager_transition_log_bounded);
     NX_RUN(nx_test_timer_ignores_start_failure_transition);

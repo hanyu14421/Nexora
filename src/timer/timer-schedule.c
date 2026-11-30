@@ -87,7 +87,12 @@ void nx_timer_apply_transitions(const nx_timer_unit *unit, nx_timer_runtime *rt,
             (void)schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE, tr->seq,
                                 tr->at_ms, mono_start, boot_now, mono_now);
         } else if (tr->to == NX_SERVICE_STOPPED || tr->to == NX_SERVICE_FAILED) {
-            bool real_run_exit = tr->from == NX_SERVICE_RUNNING;
+            /* A normal stop is usually RUNNING -> STOPPING -> STOPPED; the
+             * terminal edge therefore comes from STOPPING, not RUNNING. Use
+             * the observed RUNNING watermark to distinguish that from a
+             * STARTING -> FAILED attempt that never ran. */
+            bool real_run_exit = tr->from == NX_SERVICE_RUNNING ||
+                                 tr->from == NX_SERVICE_STOPPING;
             rt->observed_inactive_ms = tr->at_ms;
             rt->observed_inactive_seq = tr->seq;
             if (real_run_exit && rt->active_observed) {
@@ -197,7 +202,11 @@ void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
         rt->observed_inactive_ms = obs.last_inactive_ms;
         rt->observed_active_seq = obs.last_active_seq;
         rt->observed_inactive_seq = obs.last_inactive_seq;
-        rt->active_observed = obs.state == NX_SERVICE_RUNNING;
+        /* An initial snapshot may catch a service in STOPPING. It still
+         * represents an outstanding run, so the terminal edge must be treated
+         * as a run exit rather than a never-started attempt. */
+        rt->active_observed = obs.state == NX_SERVICE_RUNNING ||
+                              obs.last_active_seq > obs.last_inactive_seq;
         /* A service that was previously missing (or a fresh runtime without a
          * snapshot) already has state but no transition to replay. Re-derive
          * the unit-relative deadlines from the observation, exactly as the

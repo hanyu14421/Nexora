@@ -105,7 +105,10 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
         rt->observed_inactive_ms = obs.last_inactive_ms;
         rt->observed_active_seq = obs.last_active_seq;
         rt->observed_inactive_seq = obs.last_inactive_seq;
-        rt->active_observed = state == NX_SERVICE_RUNNING;
+        /* STOPPING still belongs to the observed run. Keep the watermark so
+         * the later STOPPING -> STOPPED edge can arm OnUnitInactiveSec. */
+        rt->active_observed = state == NX_SERVICE_RUNNING ||
+                              obs.last_active_seq > obs.last_inactive_seq;
         if (unit->persistent) {
             int stamp_state = nx_timer_stamp_read(timers, unit, &rt->last_trigger_wall);
             if (stamp_state == NX_STAMP_INVALID) {
