@@ -545,6 +545,29 @@ static void nx_test_calendar_32bit_horizon_is_not_wrapped(void)
     }
 }
 
+static void nx_test_calendar_y2k_and_year_horizon(void)
+{
+    nx_calendar cal;
+    nx_unit_diag diag;
+    time_t after = (time_t)946681200; /* 1999-12-31 23:00:00 UTC */
+    time_t next;
+    struct tm tm;
+
+    NX_CHECK_INT(nx_calendar_parse("2000-02-29 00:00:00 UTC", &cal, &diag), NX_OK);
+    next = nx_calendar_next(&cal, after);
+    NX_CHECK_INT(next, (time_t)951782400); /* 2000-02-29 00:00:00 UTC */
+    gmtime_r(&next, &tm);
+    NX_CHECK_INT(tm.tm_year + 1900, 2000);
+    NX_CHECK_INT(tm.tm_mon + 1, 2);
+    NX_CHECK_INT(tm.tm_mday, 29);
+
+    /* 2100 is not a leap year and 10000 is outside the supported calendar
+     * horizon; both must be rejected rather than overflowed into a date. */
+    NX_CHECK(nx_calendar_parse("2100-02-29 00:00:00 UTC", &cal, &diag) != NX_OK);
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "day") != NULL);
+    NX_CHECK(nx_calendar_parse("10000-01-01 00:00:00 UTC", &cal, &diag) != NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -561,5 +584,6 @@ int main(void)
     NX_RUN(nx_test_random_delay_bounds);
     NX_RUN(nx_test_shared_syntax_and_link);
     NX_RUN(nx_test_calendar_32bit_horizon_is_not_wrapped);
+    NX_RUN(nx_test_calendar_y2k_and_year_horizon);
     NX_TEST_END();
 }

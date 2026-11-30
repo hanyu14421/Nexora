@@ -2,6 +2,7 @@
 
 #include "nexora/timer/timer.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -143,8 +144,19 @@ static time_t local_next(const nx_calendar *cal, time_t after)
                         tm.tm_min = mi;
                         tm.tm_sec = s;
                         tm.tm_isdst = -1;
+                        errno = 0;
                         candidate = mktime(&tm);
-                        if (candidate == (time_t)-1 || candidate <= after) {
+                        if (candidate == (time_t)-1) {
+                            if (errno == EOVERFLOW) {
+                                /* The platform time_t cannot represent this
+                                 * local occurrence. Do not keep scanning to
+                                 * 2200 and do not wrap a negative value into
+                                 * an immediate Timer fire. */
+                                return (time_t)-1;
+                            }
+                            continue;
+                        }
+                        if (candidate <= after) {
                             continue;
                         }
                         localtime_r(&candidate, &check);
