@@ -34,6 +34,8 @@ int nx_fdh_decode_deadline(const char *p, uint64_t *expires_ms);
 void nx_fdh_encode_deadline(uint64_t expires_ms, char out[12]);
 
 nx_fdholder_entry *nx_fdh_find_entry(nx_fdholder *holder, const char *id);
+/* Allocates a fresh non-zero entry generation. Never returns 0. */
+uint64_t nx_fdh_next_generation(nx_fdholder *holder);
 /* Adds or replaces an entry. Takes ownership of fd on success. Returns an
  * errno value or 0. The _n form takes an explicit length and rejects empty,
  * oversized, embedded-NUL, and unterminated-over-length identifiers. */

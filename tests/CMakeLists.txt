@@ -158,6 +158,9 @@ target_include_directories(test_fdholder_lease PRIVATE
 nx_add_test(test_fdholder_wire unit/test_fdholder_wire.c nexora_activation)
 target_include_directories(test_fdholder_wire PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}/../src/activation)
+nx_add_test(test_fdholder_atomic unit/test_fdholder_atomic.c nexora_activation)
+target_include_directories(test_fdholder_atomic PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}/../src/activation)
 target_compile_definitions(test_fdholder_access PRIVATE
                            NX_FDHOLDER_CLI="$<TARGET_FILE:nx-fdholder>")
 add_dependencies(test_fdholder_access nx-fdholder)

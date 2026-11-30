@@ -262,9 +262,13 @@ int nx_fdh_handle_retrieve(nx_fdholder *holder, int client, const char *p, size_
         unsigned char out[5];
         uint32_t token;
 
-        do {
-            token = ++holder->lease_seq;
-        } while (token == 0);
+        /* Never wrap a 32-bit token: a reused token could collide with an old
+         * lease and make a stale ACK look valid. At exhaustion the holder
+         * fails closed instead of issuing an ambiguous token. */
+        if (holder->lease_seq == UINT32_MAX) {
+            return EOVERFLOW;
+        }
+        token = ++holder->lease_seq;
         out[0] = 0;
         out[1] = (unsigned char)(token >> 24);
         out[2] = (unsigned char)(token >> 16);

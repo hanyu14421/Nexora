@@ -124,6 +124,95 @@ static void nx_test_consume_lease_expiry_rolls_back(void)
 }
 
 
+/* A slot reused after ACK/delete gets a new generation; old identities can
+ * never describe the new occupant. */
+static void nx_test_entry_generation_changes_on_reuse(void)
+{
+    nx_fdholder holder;
+    int p1[2];
+    int p2[2];
+    uint64_t first;
+    uint64_t second;
+
+    nx_fdholder_init(&holder);
+    NX_REQUIRE(pipe(p1) == 0);
+    NX_REQUIRE(pipe(p2) == 0);
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, "g", p1[0], 0, false), 0);
+    first = holder.entries[0].generation;
+    NX_CHECK(first != 0);
+
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, "g", p2[0], 0, true), 0);
+    second = holder.entries[0].generation;
+    NX_CHECK(second != 0);
+    NX_CHECK(second > first);
+    NX_CHECK_INT(fcntl(p1[0], F_GETFD), -1); /* replaced fd closed */
+    NX_CHECK(fcntl(p2[0], F_GETFD) >= 0);
+
+    close(p1[1]);
+    close(p2[1]);
+    nx_fdholder_close(&holder); /* closes p2[0] */
+}
+
+/* Lease tokens must never wrap: a wrapped token could match an old lease.
+ * Exhaustion is a hard error, not a fresh 32-bit sequence. */
+static void nx_test_lease_token_exhaustion_fails_closed(void)
+{
+    nx_fdholder holder;
+    nx_fdh_auth auth;
+    char payload[4];
+    int sv[2];
+    int data[2];
+
+    nx_fdholder_init(&holder);
+    memset(&auth, 0, sizeof(auth));
+    auth.permissive = true;
+    NX_REQUIRE(pipe(data) == 0);
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, "x", data[0], 0, false), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    holder.lease_seq = UINT32_MAX;
+
+    payload[0] = 2;
+    payload[1] = 1;
+    payload[2] = 'x';
+    payload[3] = '\0';
+    NX_CHECK_INT(nx_fdh_handle_retrieve(&holder, sv[0], payload, 4, &auth), EOVERFLOW);
+    NX_CHECK(!holder.entries[0].leased);
+    NX_CHECK(fcntl(data[0], F_GETFD) >= 0);
+
+    close(sv[0]);
+    close(sv[1]);
+    close(data[1]);
+    nx_fdholder_close(&holder);
+}
+
+/* Drain is listener-only: stored fds survive, and the drained predicate waits
+ * for unacknowledged leases instead of dropping them. */
+static void nx_test_drain_waits_for_leases(void)
+{
+    nx_fdholder holder;
+    int data[2];
+
+    nx_fdholder_init(&holder);
+    NX_REQUIRE(pipe(data) == 0);
+    NX_CHECK_INT(nx_fdh_put_entry(&holder, "d", data[0], 0, false), 0);
+    holder.entries[0].leased = true;
+    holder.entries[0].lease_token = 9;
+    holder.entries[0].lease_ms = 1; /* due */
+    NX_CHECK(nx_fdh_find_entry(&holder, "d") != NULL);
+    NX_CHECK(nx_fdholder_drained(&holder) == true);
+    NX_CHECK(!holder.entries[0].leased);
+    nx_fdholder_close(&holder);
+
+    nx_fdholder_init(&holder);
+    holder.listen_fd = 0; /* pretend still accepting */
+    NX_CHECK(nx_fdholder_drained(&holder) == false);
+    NX_CHECK_INT(nx_fdholder_drain(NULL), NX_ERR_INVALID_ARGUMENT);
+    holder.listen_fd = -1;
+    NX_CHECK(nx_fdholder_drain(&holder) == NX_OK);
+    NX_CHECK(nx_fdholder_drained(&holder) == true);
+    close(data[1]);
+}
+
 static void nx_test_deadline_rejects_unbounded_ttl(void)
 {
     char deadline[12] = {0};
@@ -147,6 +236,9 @@ int main(void)
     NX_TEST_BEGIN();
     NX_RUN(nx_test_consume_ack_commits_on_confirmation);
     NX_RUN(nx_test_consume_lease_expiry_rolls_back);
+    NX_RUN(nx_test_entry_generation_changes_on_reuse);
+    NX_RUN(nx_test_lease_token_exhaustion_fails_closed);
+    NX_RUN(nx_test_drain_waits_for_leases);
     NX_RUN(nx_test_deadline_rejects_unbounded_ttl);
     NX_TEST_END();
 }

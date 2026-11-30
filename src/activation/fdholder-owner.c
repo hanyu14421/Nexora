@@ -266,6 +266,49 @@ nx_error nx_fdholder_open(nx_fdholder *holder, const char *path)
     return nx_fdholder_open_rules(holder, path, NULL);
 }
 
+static void close_listener(nx_fdholder *holder)
+{
+    if (holder->listen_fd < 0) {
+        return;
+    }
+    close(holder->listen_fd);
+    holder->listen_fd = -1;
+    /* Only the inode this holder created is removed; a pathname replaced
+     * by another process is left alone. */
+    if (holder->unlink_on_close && holder->dir_fd >= 0 && holder->base[0] != '\0' &&
+        holder_path_is_owned(holder)) {
+        (void)unlinkat(holder->dir_fd, holder->base, 0);
+    }
+    holder->unlink_on_close = false;
+}
+
+nx_error nx_fdholder_drain(nx_fdholder *holder)
+{
+    if (holder == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (holder->listen_fd >= 0) {
+        close_listener(holder);
+    }
+    return NX_OK;
+}
+
+bool nx_fdholder_drained(nx_fdholder *holder)
+{
+    size_t i;
+
+    if (holder == NULL || holder->listen_fd >= 0) {
+        return false;
+    }
+    nx_fdh_expire_entries(holder);
+    for (i = 0; i < NX_FDHOLDER_MAX; i++) {
+        if (holder->entries[i].used && holder->entries[i].leased) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void nx_fdholder_close(nx_fdholder *holder)
 {
     size_t i;
@@ -278,15 +321,7 @@ void nx_fdholder_close(nx_fdholder *holder)
             close(holder->entries[i].fd);
         }
     }
-    if (holder->listen_fd >= 0) {
-        close(holder->listen_fd);
-        /* Only the inode this holder created is removed; a pathname replaced
-         * by another process is left alone. */
-        if (holder->unlink_on_close && holder->dir_fd >= 0 && holder->base[0] != '\0' &&
-            holder_path_is_owned(holder)) {
-            (void)unlinkat(holder->dir_fd, holder->base, 0);
-        }
-    }
+    close_listener(holder);
     if (holder->dir_fd >= 0) {
         (void)close(holder->dir_fd);
     }

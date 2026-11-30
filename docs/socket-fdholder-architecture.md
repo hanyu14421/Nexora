@@ -287,3 +287,24 @@ Phase B 已落地（2026-11-30）：
 - 不重写 FDHolder wire 为不兼容的自定义版本。
 - 不因“支持更多协议”扩大当前 Socket 类型范围；新增类型必须单独设计、测试和兼容说明。
 - 不把 Fuzz harness / corpus / workflow 混入 main 生产代码。
+
+### Phase C：FDHolder identity / atomic restore / drain
+
+Phase C 已落地（2026-11-30）：
+
+- `nx_fdholder_entry` 增加 `uint64_t generation`，每次 `FREE -> STORED`（含同名替换）递增，lease 到期回滚保留 generation；slots 复用后不再共用同一身份。
+- `nx_fdh_put_entry_n()` 在提交新条目时分配 generation，替换时先关闭旧 fd 再重置 slot，避免旧描述符被新条目继承。
+- **token 不靠 generation 兜底**：s6 wire 的 ACK 只带 32 位 token，协议没有 generation 字段。与其假装校验一个线路上不存在的身份，不如让 `lease_seq` 永不回绕：到达 `UINT32_MAX` 时 `RETRIEVE(consume)` 返回 `EOVERFLOW`，不发出模糊 token。entry generation 用于 holder 内部身份与测试，不改变 wire 兼容性。
+- `SETDUMP` 改为真正的事务：
+  1. 整帧解析、重复 ID、deadline、容量校验不变；
+  2. 提交前检查所有目标条目，若任一目标为 `leased`，整帧 `EBUSY`，不替换任何前面的条目；
+  3. 在旁路 `next[]` 上构建完整后态，成功后才交换 `holder->entries`；旧 fd 在交换前统一关闭。
+  这样“第二条冲突导致第一条已提交”的半恢复路径被移除，而不是靠提交失败后猜测回滚。
+- 新增 `nx_fdholder_drain()` / `nx_fdholder_drained()`：drain 只关闭 listener 并按 inode 身份删除自有路径，保留已存 fd 和已接受连接；`drained()` 先让到期 lease 回滚，再判断是否还有未确认 lease。这样优雅退出可以先停止接新请求，再等待在途 lease，而不是 `close()` 立即丢弃所有条目。
+
+测试补充：
+
+- `test_fdholder_lease`：slot 复用后 generation 递增、旧 fd 被关闭；lease token 耗尽 `EOVERFLOW` 且条目不进入 leased；drain 在 lease 到期前不报告 drained，到期后回滚并报告。
+- `test_fdholder_wire`：SETDUMP 目标为 leased 时整帧 `EBUSY`，已存在的普通条目和两个原 fd 均保持原状，输入 fd 全部关闭。
+
+边界说明：`nx_fdholder_drain()` 不负责等待，调用方需循环检查 `nx_fdholder_drained()`；尚未建立独立“lameduck 超时后强制终止”的策略，留到集成阶段按 runtime 生命周期决定。
