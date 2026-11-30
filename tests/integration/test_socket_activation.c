@@ -214,6 +214,7 @@ static nx_error start_request(nx_manager *mgr, nx_activation_request *req)
 
 static int prepare_all(nx_manager *mgr, nx_activation *act, const char *root)
 {
+    nx_manager_init(mgr);
     nx_unit_diag diag;
 
     if (nx_manager_load_dir(mgr, root, &diag) != NX_OK) {
@@ -527,6 +528,7 @@ static void nx_test_fd_budget_per_service(void)
 
 static void nx_test_bind_failure_is_reported(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     nx_manager mgr;
     nx_activation act;
