@@ -17,6 +17,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
 
 #include "nexora/common/activation.h"
@@ -34,6 +35,21 @@ extern "C" {
 #define NX_SOCKET_NAME_MAX 48
 #define NX_SOCKET_CONNECTION_MAX 8
 #define NX_SOCKET_ADDR_MAX 256
+#define NX_SOCKET_INDEX_NONE ((size_t)-1)
+
+/* One endpoint's lifecycle. `armed` is an event gate on top of this state,
+ * not a second lifecycle model: it only decides whether a readiness event
+ * that arrives in LISTENING may produce one activation request. Path
+ * ownership (owns_path/path_identity_valid) is a separate cleanup fact. */
+typedef enum {
+    NX_SOCKET_STATE_CONFIGURED = 0, /* unit reserved; no descriptor yet */
+    NX_SOCKET_STATE_BOUND,          /* descriptor acquired, not published */
+    NX_SOCKET_STATE_LISTENING,      /* bound and ready to produce requests */
+    NX_SOCKET_STATE_PAUSED,         /* accept backpressure; keep kernel queue */
+    NX_SOCKET_STATE_STOPPING,       /* close/unlink in progress */
+    NX_SOCKET_STATE_STOPPED,        /* descriptor closed, path handled */
+    NX_SOCKET_STATE_FAILED          /* unusable; close or rebuild explicitly */
+} nx_socket_state;
 
 /* One socket unit owns a set of endpoints. Every endpoint is the same
  * model regardless of where the bound descriptor comes from:
@@ -93,6 +109,13 @@ typedef struct {
     char name[NX_SOCKET_NAME_MAX];
     char description[128];
     char service[NX_UNIT_NAME_MAX];
+    /* Stable endpoint identity. Imported endpoints use INDEX_NONE because
+     * they are not part of act->units. */
+    size_t unit_index;
+    size_t endpoint_index;
+    uint64_t generation; /* allocated by nx_socket_reserve; never zero */
+    nx_socket_state state;
+    char last_error[128];
     nx_socket_source source;
     nx_socket_kind kind;
     int fd;
@@ -103,7 +126,6 @@ typedef struct {
     unsigned max_connections;
     char fd_name[NX_SOCKET_NAME_MAX];
     char log_dir[NX_SOCKET_ADDR_MAX];
-    bool backpressure; /* Accept=yes handler limit reached: do not accept now */
     bool owns_path; /* BIND created the Unix path; unlink it on close */
     bool path_identity_valid; /* dev/ino of the node created by bind() */
     dev_t path_dev;
@@ -119,6 +141,7 @@ typedef struct {
     size_t unit_count;
     nx_socket_runtime sockets[NX_SOCKET_MAX];
     size_t socket_count;
+    uint64_t socket_generation; /* last allocated endpoint generation */
     bool prepared;
     bool cleanup_pending; /* a previous close retained owned resources */
     char last_error[256];
@@ -178,6 +201,7 @@ void nx_activation_set_backpressure(nx_activation *act, const char *socket_name,
 
 unsigned nx_activation_bound_port(const nx_activation *act, const char *socket_name);
 const nx_socket_runtime *nx_activation_find(const nx_activation *act, const char *socket_name);
+const char *nx_socket_state_name(nx_socket_state state);
 
 #ifdef __cplusplus
 }

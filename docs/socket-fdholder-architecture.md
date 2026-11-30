@@ -229,10 +229,18 @@ STORED -> FREE               (delete / TTL)
 
 ### Phase A：正式化现有状态（低风险）
 
-- 在 `include/nexora/activation/socket.h` 增加 `nx_socket_state`，在 `nx_socket_runtime` 尾部追回 `state/generation/unit_index/endpoint_index`。
+- 在 `include/nexora/activation/socket.h` 增加 `nx_socket_state`，在 `nx_socket_runtime` 增加 `state/generation/unit_index/endpoint_index/last_error`。
 - `nx_socket_reserve/attach/create/close` 设置状态；不改变现有请求顺序。
 - 修复 `nx_activation_wait()` / `nx_fdholder_step()` 的 timeout 钳制。
 - 加 `test_socket_lifecycle` 与 poll timeout 单元测试。
+
+Phase A 已落地（2026-11-30）：
+
+- `backpressure` 布尔量被 `NX_SOCKET_STATE_PAUSED` 取代，pause/resume 直接做状态转换，不再维护第二套标志。
+- `generation` 在 reserve 时分配，跳过 0，close 后不回收，供后续并发/旧事件隔离使用；`unit_index/endpoint_index` 记录稳定端点身份。
+- `nx_activation_wait()` 只 poll `LISTENING` 端点；`PAUSED` 保留内核队列但不 accept；`FAILED/STOPPED` 不参与 poll。
+- timeout 统一经 `nx_activation_poll_timeout()` 钳制到 `INT_MAX`；`EINTR` 返回 `NX_OK + ready=false` 并记录 `poll interrupted`；`POLLNVAL` 清空已失效 fd 并置 `FAILED`。
+- close 显式经过 `STOPPING`，成功后 `STOPPED`；`EBADF` 视为已经关闭，保证失败端点可幂等 close。
 
 ### Phase B：Endpoint / backpressure / fairness
 
@@ -259,7 +267,8 @@ STORED -> FREE               (delete / TTL)
 兼容：
 
 - 保留现有公开函数名、`nx_activation` 字段、`nx_fdholder` 字段和 s6 wire 格式。
-- 新增字段追加到结构末尾；不改变 `nx_activation_wait()` 成功路径的 fd 顺序和名称。
+- `nx_socket_runtime` 新增身份/状态字段；原 `backpressure` 布尔量由 `state` 取代，仓库内没有直接读取该字段的调用方。
+- 新增字段不改变 `nx_activation_wait()` 成功路径的 fd 顺序和名称。
 - `NX_ACTIVATION_FD_MAX` / `NX_SOCKET_MAX` / `NX_FDHOLDER_MAX` 不扩大。
 
 非目标：

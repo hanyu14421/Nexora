@@ -3,6 +3,7 @@
 
 #include "nexora/activation/socket.h"
 #include "nexora/activation/fdholder.h"
+#include "activation-poll.h"
 #include "socket-internal.h"
 
 #include <arpa/inet.h>
@@ -214,6 +215,7 @@ static nx_error create_inet(nx_activation *act, const nx_socket_unit *unit, cons
         close(fd);
         return NX_ERR_IO;
     }
+    out->state = NX_SOCKET_STATE_BOUND;
     if (!datagram && listen(fd, (int)unit->backlog) != 0) {
         set_error(act, "listen failed for %s: %s", addr, strerror(errno));
         close(fd);
@@ -244,6 +246,7 @@ static nx_error create_inet(nx_activation *act, const nx_socket_unit *unit, cons
     out->datagram = datagram;
     out->armed = true;
     out->owns_path = false;
+    out->state = NX_SOCKET_STATE_LISTENING;
     return NX_OK;
 }
 
@@ -276,6 +279,7 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         close(fd);
         return NX_ERR_IO;
     }
+    out->state = NX_SOCKET_STATE_BOUND;
     {
         struct stat st;
 
@@ -315,13 +319,14 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
     out->owns_path = true;
     (void)snprintf(out->unix_path, sizeof(out->unix_path), "%s", addr);
     out->port = 0;
+    out->state = NX_SOCKET_STATE_LISTENING;
     return NX_OK;
 }
 
-static nx_error add_runtime(nx_activation *act, const nx_socket_unit *unit,
-                            const nx_socket_endpoint *endpoint)
+static nx_error add_runtime(nx_activation *act, size_t unit_index, const nx_socket_unit *unit,
+                            size_t endpoint_index, const nx_socket_endpoint *endpoint)
 {
-    nx_socket_runtime *rt = nx_socket_reserve(act, unit);
+    nx_socket_runtime *rt = nx_socket_reserve(act, unit, unit_index, endpoint_index);
     if (rt == NULL) {
         return NX_ERR_PARSE;
     }
@@ -394,7 +399,7 @@ nx_error nx_activation_prepare(nx_activation *act)
         const nx_socket_unit *u = &act->units[i];
         size_t j;
         for (j = 0; j < u->endpoint_count; j++) {
-            nx_error err = add_runtime(act, u, &u->endpoints[j]);
+            nx_error err = add_runtime(act, i, u, j, &u->endpoints[j]);
             if (err != NX_OK) {
                 (void)nx_activation_close(act);
                 return err;
@@ -428,10 +433,18 @@ void nx_activation_set_backpressure(nx_activation *act, const char *socket_name,
         return;
     }
     for (i = 0; i < act->socket_count; i++) {
-        if (strcmp(act->sockets[i].name, socket_name) == 0) {
-            act->sockets[i].backpressure = full;
-            return;
+        nx_socket_runtime *rt = &act->sockets[i];
+        if (strcmp(rt->name, socket_name) != 0) {
+            continue;
         }
+        if (full) {
+            if (rt->state == NX_SOCKET_STATE_LISTENING) {
+                rt->state = NX_SOCKET_STATE_PAUSED;
+            }
+        } else if (rt->state == NX_SOCKET_STATE_PAUSED) {
+            rt->state = NX_SOCKET_STATE_LISTENING;
+        }
+        return;
     }
 }
 
@@ -444,7 +457,10 @@ void nx_activation_rearm(nx_activation *act, const char *service)
     }
     for (i = 0; i < act->socket_count; i++) {
         if (service == NULL || strcmp(act->sockets[i].service, service) == 0) {
-            act->sockets[i].armed = true;
+            if (act->sockets[i].state == NX_SOCKET_STATE_LISTENING ||
+                act->sockets[i].state == NX_SOCKET_STATE_PAUSED) {
+                act->sockets[i].armed = true;
+            }
         }
     }
 }
@@ -462,6 +478,7 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
     struct pollfd pfds[NX_SOCKET_MAX];
     size_t i;
     int pr;
+    int timeout = nx_activation_poll_timeout(timeout_ms);
 
     if (act == NULL || req == NULL || ready == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
@@ -473,63 +490,83 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
         return NX_ERR_INVALID_ARGUMENT;
     }
     for (i = 0; i < act->socket_count; i++) {
-        pfds[i].fd = act->sockets[i].backpressure ? -1 : act->sockets[i].fd;
+        /* PAUSED keeps the kernel queue but never participates in accept.
+         * FAILED/STOPPED descriptors are not polled at all. */
+        pfds[i].fd = act->sockets[i].state == NX_SOCKET_STATE_LISTENING
+                         ? act->sockets[i].fd
+                         : -1;
         pfds[i].events = POLLIN;
         pfds[i].revents = 0;
     }
-    pr = poll(pfds, (nfds_t)act->socket_count, (int)timeout_ms);
+    pr = poll(pfds, (nfds_t)act->socket_count, timeout);
     if (pr < 0) {
         if (errno == EINTR) {
+            /* A signal is not a timeout and must not advance activation
+             * state. Keep the endpoints armed and let the caller retry. */
+            set_error(act, "poll interrupted");
             return NX_OK;
         }
         set_error(act, "poll failed: %s", strerror(errno));
         return NX_ERR_IO;
     }
     if (pr == 0) {
-        /* Nothing is readable: any previous request has been drained. */
+        /* Nothing is readable: any previous request has been drained.
+         * PAUSED endpoints stay disarmed so resuming cannot replay a stale
+         * queue entry. */
         for (i = 0; i < act->socket_count; i++) {
-            if (!act->sockets[i].backpressure) {
+            if (act->sockets[i].state == NX_SOCKET_STATE_LISTENING) {
                 act->sockets[i].armed = true;
             }
         }
         return NX_OK;
     }
     for (i = 0; i < act->socket_count; i++) {
-        if (act->sockets[i].backpressure) {
+        nx_socket_runtime *rt = &act->sockets[i];
+        char message[160];
+
+        if (rt->state != NX_SOCKET_STATE_LISTENING) {
             continue;
         }
         if ((pfds[i].revents & POLLNVAL) != 0) {
-            set_error(act, "socket '%s' poll reports POLLNVAL", act->sockets[i].name);
+            (void)snprintf(message, sizeof(message), "socket '%s' poll reports POLLNVAL", rt->name);
+            /* The descriptor is already invalid; drop the number so a later
+             * close cannot target a recycled fd. */
+            rt->fd = -1;
+            nx_socket_fail(act, rt, message);
             return NX_ERR_IO;
         }
         if ((pfds[i].revents & (POLLERR | POLLHUP)) != 0) {
-            set_error(act, "socket '%s' poll reports error/hangup", act->sockets[i].name);
+            (void)snprintf(message, sizeof(message), "socket '%s' poll reports error/hangup",
+                           rt->name);
+            nx_socket_fail(act, rt, message);
             return NX_ERR_IO;
         }
         if ((pfds[i].revents & POLLIN) == 0) {
-            act->sockets[i].armed = true;
+            rt->armed = true;
             continue;
         }
-        if (!act->sockets[i].armed) {
+        if (!rt->armed) {
             continue;
         }
-        (void)snprintf(req->service, sizeof(req->service), "%s", act->sockets[i].service);
-        if (act->sockets[i].accept) {
-            int conn = accept4(act->sockets[i].fd, NULL, NULL, SOCK_CLOEXEC);
+        (void)snprintf(req->service, sizeof(req->service), "%s", rt->service);
+        if (rt->accept) {
+            int conn = accept4(rt->fd, NULL, NULL, SOCK_CLOEXEC);
             if (conn < 0) {
                 if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
                     return NX_OK;
                 }
-                set_error(act, "accept failed: %s", strerror(errno));
+                (void)snprintf(message, sizeof(message), "accept failed for '%s': %s", rt->name,
+                               strerror(errno));
+                nx_socket_fail(act, rt, message);
                 return NX_ERR_IO;
             }
             req->kind = NX_ACTIVATION_CONNECTION;
-            req->layout = act->sockets[i].layout;
+            req->layout = rt->layout;
             req->fds[0] = conn;
             req->fd_count = 1;
-            req->max_handlers = act->sockets[i].max_connections;
-            (void)snprintf(req->log_dir, sizeof(req->log_dir), "%s", act->sockets[i].log_dir);
-            (void)snprintf(req->names[0], NX_SOCKET_NAME_MAX, "%s", act->sockets[i].fd_name);
+            req->max_handlers = rt->max_connections;
+            (void)snprintf(req->log_dir, sizeof(req->log_dir), "%s", rt->log_dir);
+            (void)snprintf(req->names[0], NX_SOCKET_NAME_MAX, "%s", rt->fd_name);
             *ready = true;
             return NX_OK;
         }
@@ -538,38 +575,32 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
         {
             size_t j;
             for (j = 0; j < act->socket_count; j++) {
+                nx_socket_runtime *source = &act->sockets[j];
                 int dupfd;
-                if (strcmp(act->sockets[j].service, req->service) != 0) {
+                if (strcmp(source->service, req->service) != 0 ||
+                    source->state != NX_SOCKET_STATE_LISTENING || source->fd < 0) {
                     continue;
                 }
                 if (req->fd_count >= NX_ACTIVATION_FD_MAX) {
-                    size_t k;
-                    for (k = 0; k < req->fd_count; k++) {
-                        close(req->fds[k]);
-                    }
-                    req->fd_count = 0;
+                    nx_activation_packet_close(req);
                     set_error(act, "too many socket fds for one service");
                     return NX_ERR_OVERFLOW;
                 }
-                dupfd = dup(act->sockets[j].fd);
+                dupfd = dup(source->fd);
                 if (dupfd >= 0 && !set_cloexec(dupfd)) {
                     close(dupfd);
                     dupfd = -1;
                 }
                 if (dupfd < 0) {
-                    size_t k;
-                    for (k = 0; k < req->fd_count; k++) {
-                        close(req->fds[k]);
-                    }
-                    req->fd_count = 0;
+                    nx_activation_packet_close(req);
                     set_error(act, "dup listener failed: %s", strerror(errno));
                     return NX_ERR_IO;
                 }
                 req->fds[req->fd_count] = dupfd;
                 (void)snprintf(req->names[req->fd_count], NX_SOCKET_NAME_MAX, "%s",
-                               act->sockets[j].name);
+                               source->name);
                 req->fd_count++;
-                act->sockets[j].armed = false;
+                source->armed = false;
             }
         }
         *ready = true;
@@ -578,7 +609,7 @@ nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activati
     if (pr > 0) {
         /* Every readable listener is already disarmed. Do not busy-spin: the
          * caller gets one bounded wait, but no duplicate request. */
-        (void)poll(NULL, 0, timeout_ms == 0 ? 100 : (int)timeout_ms);
+        (void)poll(NULL, 0, timeout_ms == 0 ? 100 : timeout);
     }
     return NX_OK;
 }

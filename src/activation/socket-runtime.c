@@ -44,10 +44,12 @@ static bool set_nonblock(int fd)
     return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 
-nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *unit)
+nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *unit,
+                                     size_t unit_index, size_t endpoint_index)
 {
     nx_socket_runtime *rt;
     size_t i, for_service = 0;
+    uint64_t generation;
     if (act->socket_count >= NX_SOCKET_MAX) {
         set_error(act, "too many listeners (limit 16)");
         return NULL;
@@ -61,9 +63,18 @@ nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *u
         set_error(act, "too many listeners for service '%s' (max 8 fds)", unit->service);
         return NULL;
     }
+    generation = act->socket_generation + 1u;
+    if (generation == 0) {
+        generation = 1u; /* 0 means "no endpoint"; never expose it */
+    }
+    act->socket_generation = generation;
     rt = &act->sockets[act->socket_count];
     memset(rt, 0, sizeof(*rt));
     rt->fd = -1;
+    rt->generation = generation;
+    rt->unit_index = unit_index;
+    rt->endpoint_index = endpoint_index;
+    rt->state = NX_SOCKET_STATE_CONFIGURED;
     (void)snprintf(rt->name, sizeof(rt->name), "%s", unit->name);
     (void)snprintf(rt->description, sizeof(rt->description), "%s", unit->description);
     (void)snprintf(rt->service, sizeof(rt->service), "%s", unit->service);
@@ -73,6 +84,31 @@ nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *u
     (void)snprintf(rt->fd_name, sizeof(rt->fd_name), "%s", unit->fd_name);
     (void)snprintf(rt->log_dir, sizeof(rt->log_dir), "%s", unit->log_dir);
     return rt;
+}
+
+const char *nx_socket_state_name(nx_socket_state state)
+{
+    switch (state) {
+    case NX_SOCKET_STATE_CONFIGURED: return "configured";
+    case NX_SOCKET_STATE_BOUND: return "bound";
+    case NX_SOCKET_STATE_LISTENING: return "listening";
+    case NX_SOCKET_STATE_PAUSED: return "paused";
+    case NX_SOCKET_STATE_STOPPING: return "stopping";
+    case NX_SOCKET_STATE_STOPPED: return "stopped";
+    case NX_SOCKET_STATE_FAILED: return "failed";
+    default: return "unknown";
+    }
+}
+
+void nx_socket_fail(nx_activation *act, nx_socket_runtime *rt, const char *message)
+{
+    if (rt != NULL) {
+        rt->state = NX_SOCKET_STATE_FAILED;
+        (void)snprintf(rt->last_error, sizeof(rt->last_error), "%s", message);
+    }
+    if (act != NULL) {
+        (void)snprintf(act->last_error, sizeof(act->last_error), "%s", message);
+    }
 }
 
 static _Atomic(nx_socket_flag_hook) flag_hook;
@@ -141,6 +177,7 @@ nx_error nx_socket_attach(nx_activation *act, const nx_socket_unit *unit,
     rt->fd = fd;
     rt->datagram = datagram;
     rt->armed = true;
+    rt->state = NX_SOCKET_STATE_BOUND;
     rt->owns_path = owns_path;
     rt->unix_path[0] = '\0';
     rt->port = 0;
@@ -157,5 +194,6 @@ nx_error nx_socket_attach(nx_activation *act, const nx_socket_unit *unit,
     }
     if (owns_path && owned_unix_path != NULL)
         (void)snprintf(rt->unix_path, sizeof(rt->unix_path), "%s", owned_unix_path);
+    rt->state = NX_SOCKET_STATE_LISTENING;
     return NX_OK;
 }

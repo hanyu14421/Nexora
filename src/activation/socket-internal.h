@@ -4,8 +4,11 @@
 
 #include "nexora/activation/socket.h"
 
-/* Reserve the next runtime slot and copy the unit's delivery policy. */
-nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *unit);
+/* Reserve the next runtime slot and copy the unit's delivery policy.
+ * Allocates a fresh non-zero generation for the endpoint and records its
+ * stable (unit_index, endpoint_index) identity. */
+nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *unit,
+                                     size_t unit_index, size_t endpoint_index);
 /* Attach an already acquired descriptor to the runtime. Validates socket
  * type/listening state, records the bound address, applies Accept=yes
  * nonblocking and takes ownership on success. On failure the caller still
@@ -24,5 +27,9 @@ int nx_socket_unlink_owned(const char *path, nx_socket_runtime *rt);
 nx_error nx_socket_attach(nx_activation *act, const nx_socket_unit *unit,
                           nx_socket_source source, int fd, bool owns_path,
                           const char *owned_unix_path, nx_socket_runtime *rt);
+
+/* Move the endpoint to FAILED and publish the same text on both the
+ * endpoint and the activation object. Callers format the message. */
+void nx_socket_fail(nx_activation *act, nx_socket_runtime *rt, const char *message);
 
 #endif

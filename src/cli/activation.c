@@ -61,11 +61,12 @@ static void print_listeners(const nx_activation *act)
     for (i = 0; i < act->socket_count; i++) {
         const nx_socket_runtime *rt = &act->sockets[i];
         if (rt->unix_path[0] != '\0') {
-            (void)printf("listen %-12s service=%-12s unix=%s\n", rt->name, rt->service,
-                         rt->unix_path);
+            (void)printf("listen %-12s service=%-12s state=%-9s unix=%s\n", rt->name,
+                         rt->service, nx_socket_state_name(rt->state), rt->unix_path);
         } else {
-            (void)printf("listen %-12s service=%-12s port=%u type=%s\n", rt->name, rt->service,
-                         rt->port, rt->datagram ? "udp" : "tcp");
+            (void)printf("listen %-12s service=%-12s state=%-9s port=%u type=%s\n", rt->name,
+                         rt->service, nx_socket_state_name(rt->state), rt->port,
+                         rt->datagram ? "udp" : "tcp");
         }
     }
 }
