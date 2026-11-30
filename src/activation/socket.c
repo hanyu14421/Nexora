@@ -144,36 +144,11 @@ static nx_error parse_inet_address(nx_activation *act, const char *addr, int *fa
 static nx_error apply_socket_options(nx_activation *act, const nx_socket_unit *unit, int fd,
                                      int family, int type, const char *addr)
 {
-    int one = 1;
+    char message[160];
 
-    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    if (unit->reuse_port && setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one)) != 0) {
-        set_error(act, "SO_REUSEPORT failed for %s: %s", addr, strerror(errno));
+    if (nx_socket_apply_options(unit, fd, family, type, addr, message, sizeof(message)) != NX_OK) {
+        set_error(act, "%s", message);
         return NX_ERR_IO;
-    }
-    if (unit->keep_alive && setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one)) != 0) {
-        set_error(act, "SO_KEEPALIVE failed for %s: %s", addr, strerror(errno));
-        return NX_ERR_IO;
-    }
-    if (unit->no_delay && type == SOCK_STREAM &&
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) != 0) {
-        set_error(act, "TCP_NODELAY failed for %s: %s", addr, strerror(errno));
-        return NX_ERR_IO;
-    }
-    if (unit->free_bind && setsockopt(fd, IPPROTO_IP, IP_FREEBIND, &one, sizeof(one)) != 0) {
-        set_error(act, "IP_FREEBIND failed for %s: %s", addr, strerror(errno));
-        return NX_ERR_IO;
-    }
-    if (unit->broadcast && setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof(one)) != 0) {
-        set_error(act, "SO_BROADCAST failed for %s: %s", addr, strerror(errno));
-        return NX_ERR_IO;
-    }
-    if (family == AF_INET6) {
-        int v6only = unit->ipv6_only ? 1 : 0;
-        if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only)) != 0) {
-            set_error(act, "IPV6_V6ONLY failed for %s: %s", addr, strerror(errno));
-            return NX_ERR_IO;
-        }
     }
     return NX_OK;
 }
@@ -272,6 +247,10 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         close(fd);
         return NX_ERR_IO;
     }
+    if (apply_socket_options(act, unit, fd, AF_UNIX, type, addr) != NX_OK) {
+        close(fd);
+        return NX_ERR_IO;
+    }
     memset(&sa, 0, sizeof(sa));
     sa.sun_family = AF_UNIX;
     (void)snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", addr);
@@ -299,6 +278,16 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         close(fd);
         (void)nx_socket_unlink_owned(addr, out);
         return NX_ERR_IO;
+    }
+    {
+        char message[160];
+
+        if (nx_socket_chown_owned(addr, unit, out, message, sizeof(message)) != 0) {
+            set_error(act, "%s", message);
+            close(fd);
+            (void)nx_socket_unlink_owned(addr, out);
+            return NX_ERR_IO;
+        }
     }
     if (!datagram && listen(fd, (int)unit->backlog) != 0) {
         set_error(act, "listen failed for %s: %s", addr, strerror(errno));

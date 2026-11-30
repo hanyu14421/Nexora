@@ -41,7 +41,7 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 | Accept=no | 同 service 的 listener `dup()` 后交付 | 保留；补齐 fd 名称、顺序和激活协议 |
 | Accept=yes | 每事件 accept 一个，交 Manager 起 handler | 补齐 per-connection 生命周期、连接对象和上限 |
 | 背压 | Manager handler 计数驱动端点 `PAUSED` | 保留权威计数，增加连接对象级可观测性 |
-| Socket 选项 | Backlog、SocketMode、ReusePort、KeepAlive、NoDelay、FreeBind、Broadcast、BindIPv6Only | 全量 `.socket` 指令 |
+| Socket 选项 | Backlog、SocketMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup | 继续补 SELinux、Symlinks、TriggerLimit、完整 `.socket` 指令 |
 | Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-` 前缀 | 补 `@:+!` 等 systemd 前缀与超时控制 |
 | 凭据与安全 | SO_PEERCRED（FDHolder） | `PassCredentials`、`PassSecurity`、SELinux/审计相关面 |
 | 控制面 | 文件配置 + CLI | D-Bus 接口、属性读写、`systemctl` 等价命令 |
@@ -90,7 +90,17 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 
 测试：`test_socket_config` 覆盖四阶段解析、重复上限、`-` 前缀保留；`test_socket_exec` 覆盖执行顺序、四个 marker 落盘、失败时 `StartPost` 不执行并返回 `NX_ERR_IO`。全量 95/95、ASan 95/95 通过。
 
-尚未完成：netlink 的完整 family/协议名称表、special 的更多设备类型、Exec 的 systemd 前缀（`@:+!` 等）与 `TimeoutStartSec` 控制、PassCredentials/PassSecurity、完整 socket 选项。继续按下面原清单推进。
+### Phase E2d：公共 socket 选项（已完成）
+
+- 新增 `BindToDevice`、`ReceiveBuffer`、`SendBuffer`、`Priority`、`IPTOS`、`IPTTL`、`Mark`、`KeepAliveTimeSec/IntervalSec/Count`、`DeferAcceptSec`、`SocketUser/SocketGroup`；
+- 所有选项在 `bind()` 前通过 `nx_socket_apply_options()` 落到 fd；Unix、TCP/UDP、netlink 共用同一路径，不保留“只解析不生效”的装饰性字段；
+- `SocketUser/SocketGroup` 在 Unix socket/FIFO 路径创建并记录 dev/ino 身份后执行 `chown()`，仍先校验路径没有被替换；
+- 约束：keep-alive 调优要求 `KeepAlive=yes`；`DeferAcceptSec` 要求 `Accept=yes` 且为 TCP stream；`SocketUser/Group` 要求 Unix 路径 endpoint；网络类选项要求至少一个 fd endpoint；
+- 解析器拆分 `socket-config-options.c`，运行时选项统一到 `socket-options.c`，避免 `socket.c` / `socket-config.c` 超 600 行。
+
+测试：`test_socket_config` 覆盖选项解析、重复检测、keep-alive/defer/user 约束；新增 `test_socket_options` 在真实 fd 上读取 `SO_RCVBUF/SO_SNDBUF/SO_REUSEPORT/SO_KEEPALIVE/SO_PRIORITY/IP_TOS/IP_TTL/TCP_NODELAY/TCP_KEEPIDLE/TCP_KEEPINTVL/TCP_KEEPCNT/TCP_DEFER_ACCEPT`，并校验 Unix socket 的 uid/gid。全量 96/96、ASan 96/96 通过。
+
+尚未完成：netlink 的完整 family/协议名称表、special 的更多设备类型、Exec 的 systemd 前缀（`@:+!` 等）与 `TimeoutStartSec` 控制、PassCredentials/PassSecurity、SELinux/Symlinks/TriggerLimit、完整 socket 选项。继续按下面原清单推进。
 
 - 扩展 `.socket` parser：listen 类型、地址、选项、Exec 钩子、凭据、权限、资源字段；
 - 每个指令必须有范围校验、重复检测、冲突检测和错误行号；

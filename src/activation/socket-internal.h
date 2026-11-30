@@ -26,6 +26,10 @@ bool nx_socket_set_cloexec(int fd);
 
 /* Pathname ownership by inode identity: the runtime records dev/ino of the
  * node bind() created, so chmod/unlink never act on a replacement. */
+nx_error nx_socket_apply_options(const nx_socket_unit *unit, int fd, int family, int type,
+                                 const char *addr, char *err, size_t cap);
+int nx_socket_chown_owned(const char *path, const nx_socket_unit *unit,
+                          nx_socket_runtime *rt, char *err, size_t cap);
 bool nx_socket_path_is_owned(const char *path, const nx_socket_runtime *rt);
 int nx_socket_chmod_owned(const char *path, mode_t mode, nx_socket_runtime *rt);
 int nx_socket_unlink_owned(const char *path, nx_socket_runtime *rt);

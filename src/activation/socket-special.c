@@ -77,6 +77,18 @@ nx_error nx_socket_create_fifo(nx_activation *act, const nx_socket_unit *unit, c
         }
         return NX_ERR_IO;
     }
+    {
+        char message[160];
+
+        if (nx_socket_chown_owned(path, unit, out, message, sizeof(message)) != 0) {
+            set_error(act, "%s", message);
+            close(fd);
+            if (created) {
+                (void)nx_socket_unlink_owned(path, out);
+            }
+            return NX_ERR_IO;
+        }
+    }
     out->source = NX_SOCKET_SOURCE_BIND;
     out->kind = NX_SOCKET_KIND_FIFO;
     out->fd = fd;
@@ -102,6 +114,16 @@ nx_error nx_socket_create_netlink(nx_activation *act, const nx_socket_unit *unit
         set_error(act, "netlink socket() failed for '%s': %s", endpoint->address,
                   strerror(errno));
         return NX_ERR_IO;
+    }
+    {
+        char message[160];
+
+        if (nx_socket_apply_options(unit, fd, AF_NETLINK, SOCK_RAW, endpoint->address,
+                                    message, sizeof(message)) != NX_OK) {
+            set_error(act, "%s", message);
+            close(fd);
+            return NX_ERR_IO;
+        }
     }
     memset(&sa, 0, sizeof(sa));
     sa.nl_family = AF_NETLINK;

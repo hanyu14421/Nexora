@@ -119,6 +119,51 @@ static bool parse_mode(const char *s, unsigned *out)
     return true;
 }
 
+static bool has_socket_endpoint(const nx_socket_unit *unit)
+{
+    size_t i;
+
+    for (i = 0; i < unit->endpoint_count; i++) {
+        nx_socket_kind kind = unit->endpoints[i].kind;
+
+        if (kind == NX_SOCKET_KIND_STREAM || kind == NX_SOCKET_KIND_DATAGRAM ||
+            kind == NX_SOCKET_KIND_SEQPACKET || kind == NX_SOCKET_KIND_NETLINK) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool has_unix_path_endpoint(const nx_socket_unit *unit)
+{
+    size_t i;
+
+    for (i = 0; i < unit->endpoint_count; i++) {
+        const nx_socket_endpoint *e = &unit->endpoints[i];
+
+        if (e->address[0] == '/' &&
+            (e->kind == NX_SOCKET_KIND_STREAM || e->kind == NX_SOCKET_KIND_DATAGRAM ||
+             e->kind == NX_SOCKET_KIND_SEQPACKET || e->kind == NX_SOCKET_KIND_FIFO)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool has_unix_stream_endpoint(const nx_socket_unit *unit)
+{
+    size_t i;
+
+    for (i = 0; i < unit->endpoint_count; i++) {
+        const nx_socket_endpoint *e = &unit->endpoints[i];
+
+        if (e->kind == NX_SOCKET_KIND_STREAM && e->address[0] == '/') {
+            return true;
+        }
+    }
+    return false;
+}
+
 static size_t count_kind(const nx_socket_unit *unit, nx_socket_kind kind)
 {
     size_t i;
@@ -363,10 +408,17 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             seen.ipv6_only = true;
             unit->ipv6_only = v;
         } else {
-            char msg[160];
-            (void)snprintf(msg, sizeof(msg), "unsupported [Socket] directive '%s'", key);
-            diag_set(diag, lineno, msg);
-            return NX_ERR_PARSE;
+            int handled = nx_socket_config_parse_option(unit, key, value, lineno, diag);
+
+            if (handled < 0) {
+                return NX_ERR_PARSE;
+            }
+            if (handled == 0) {
+                char msg[160];
+                (void)snprintf(msg, sizeof(msg), "unsupported [Socket] directive '%s'", key);
+                diag_set(diag, lineno, msg);
+                return NX_ERR_PARSE;
+            }
         }
     }
     if (syntax_err != NX_OK) {
@@ -403,6 +455,28 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
     }
     if (unit->broadcast && count_kind(unit, NX_SOCKET_KIND_DATAGRAM) == 0) {
         diag_set(diag, 0, "Broadcast=yes requires ListenDatagram");
+        return NX_ERR_PARSE;
+    }
+    if ((unit->keep_alive_time_sec != 0 || unit->keep_alive_interval_sec != 0 ||
+         unit->keep_alive_count != 0) && !unit->keep_alive) {
+        diag_set(diag, 0, "KeepAliveTimeSec/IntervalSec/Count require KeepAlive=yes");
+        return NX_ERR_PARSE;
+    }
+    if (unit->defer_accept_set &&
+        (!unit->accept || count_kind(unit, NX_SOCKET_KIND_STREAM) == 0 ||
+         has_unix_stream_endpoint(unit))) {
+        diag_set(diag, 0, "DeferAcceptSec requires Accept=yes and a TCP stream endpoint");
+        return NX_ERR_PARSE;
+    }
+    if ((unit->socket_user[0] != '\0' || unit->socket_group[0] != '\0') &&
+        !has_unix_path_endpoint(unit)) {
+        diag_set(diag, 0, "SocketUser/SocketGroup require a Unix path endpoint");
+        return NX_ERR_PARSE;
+    }
+    if ((unit->bind_to_device[0] != '\0' || unit->receive_buffer != 0 ||
+         unit->send_buffer != 0 || unit->priority_set || unit->ip_tos_set ||
+         unit->ip_ttl_set || unit->mark_set) && !has_socket_endpoint(unit)) {
+        diag_set(diag, 0, "socket options require a stream/datagram/seqpacket/netlink endpoint");
         return NX_ERR_PARSE;
     }
     (void)source;

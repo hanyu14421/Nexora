@@ -106,6 +106,25 @@ typedef struct {
     unsigned backlog;
     unsigned mode; /* Unix socket mode, octal value */
     bool mode_set;
+    char socket_user[32];  /* Unix socket file owner name; empty inherits */
+    char socket_group[32]; /* Unix socket file group name; empty inherits */
+    char bind_to_device[32]; /* SO_BINDTODEVICE interface name */
+    unsigned receive_buffer; /* SO_RCVBUF, 0 = unset */
+    unsigned send_buffer;    /* SO_SNDBUF, 0 = unset */
+    int priority;            /* SO_PRIORITY */
+    int ip_tos;              /* IP_TOS/IPV6_TCLASS */
+    int ip_ttl;              /* IP_TTL/IPV6_UNICAST_HOPS */
+    int mark;                /* SO_MARK */
+    bool priority_set;
+    bool ip_tos_set;
+    bool ip_ttl_set;
+    bool mark_set;
+    unsigned keep_alive_time_sec;     /* TCP_KEEPIDLE, 0 = unset */
+    unsigned keep_alive_interval_sec; /* TCP_KEEPINTVL, 0 = unset */
+    unsigned keep_alive_count;        /* TCP_KEEPCNT, 0 = unset */
+    unsigned defer_accept_sec;        /* TCP_DEFER_ACCEPT */
+    bool defer_accept_set;
+    unsigned option_mask; /* duplicate detection for option extensions */
 
     /* Accept=yes (systemd / s6 super-server style): accept one connection
      * per event and start a managed transient handler for it. */

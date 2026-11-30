@@ -91,6 +91,56 @@ static void nx_test_exec_hooks(void)
                                 "ExecStartPre=/bin/true\n", &unit, &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "too many Exec commands") != NULL);
 }
+
+static void nx_test_socket_options(void)
+{
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_socket_text("opts",
+                               "[Socket]\nListenStream=127.0.0.1:0\n"
+                               "BindToDevice=lo\nReceiveBuffer=65536\nSendBuffer=131072\n"
+                               "Priority=6\nIPTOS=16\nIPTTL=64\nMark=42\n"
+                               "KeepAlive=yes\nKeepAliveTimeSec=30\n"
+                               "KeepAliveIntervalSec=5\nKeepAliveCount=4\n"
+                               "DeferAcceptSec=10\nAccept=yes\n", &unit, &diag));
+    NX_CHECK_STR(unit.bind_to_device, "lo");
+    NX_CHECK_INT(unit.receive_buffer, 65536);
+    NX_CHECK_INT(unit.send_buffer, 131072);
+    NX_CHECK_INT(unit.priority, 6);
+    NX_CHECK_INT(unit.ip_tos, 16);
+    NX_CHECK_INT(unit.ip_ttl, 64);
+    NX_CHECK_INT(unit.mark, 42);
+    NX_CHECK_INT(unit.keep_alive_time_sec, 30);
+    NX_CHECK_INT(unit.keep_alive_interval_sec, 5);
+    NX_CHECK_INT(unit.keep_alive_count, 4);
+    NX_CHECK(unit.defer_accept_set);
+    NX_CHECK_INT(unit.defer_accept_sec, 10);
+    NX_CHECK(parse_socket_text("unixopts",
+                               "[Socket]\nListenStream=/tmp/nexora-owner.sock\n"
+                               "SocketUser=root\nSocketGroup=root\n", &unit, &diag));
+    NX_CHECK_STR(unit.socket_user, "root");
+    NX_CHECK_STR(unit.socket_group, "root");
+    NX_CHECK(!parse_socket_text("userbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "SocketUser=root\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "require a Unix path") != NULL);
+
+    NX_CHECK(!parse_socket_text("dupopt",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "ReceiveBuffer=1024\nReceiveBuffer=2048\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "duplicate ReceiveBuffer") != NULL);
+
+    NX_CHECK(!parse_socket_text("keepbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "KeepAliveTimeSec=30\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "require KeepAlive=yes") != NULL);
+
+    NX_CHECK(!parse_socket_text("deferbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "DeferAcceptSec=5\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "requires Accept=yes") != NULL);
+}
 static void nx_test_accept_and_socket_options(void)
 {
     static const char *text =
@@ -289,6 +339,7 @@ int main(void)
     NX_TEST_BEGIN();
     NX_RUN(nx_test_good_socket_unit);
     NX_RUN(nx_test_exec_hooks);
+    NX_RUN(nx_test_socket_options);
     NX_RUN(nx_test_defaults_and_name);
     NX_RUN(nx_test_accept_and_socket_options);
     NX_RUN(nx_test_fdholder_and_log_options);

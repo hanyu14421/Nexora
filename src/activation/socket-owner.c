@@ -6,6 +6,12 @@
 #include "socket-internal.h"
 
 #include <errno.h>
+#include <grp.h>
+#include <pwd.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -29,6 +35,75 @@ int nx_socket_chmod_owned(const char *path, mode_t mode, nx_socket_runtime *rt)
         return -1;
     }
     return chmod(path, mode);
+}
+
+static int resolve_owner(const char *name, bool user, uid_t *uid, gid_t *gid,
+                         char *err, size_t cap)
+{
+    char *end = NULL;
+    unsigned long v;
+
+    if (name == NULL || name[0] == '\0') {
+        return 0;
+    }
+    if (name[0] >= '0' && name[0] <= '9') {
+        v = strtoul(name, &end, 10);
+        if (end == NULL || *end != '\0') {
+            (void)snprintf(err, cap, "invalid numeric socket %s '%s'",
+                           user ? "user" : "group", name);
+            errno = EINVAL;
+            return -1;
+        }
+        if (user) {
+            *uid = (uid_t)v;
+        } else {
+            *gid = (gid_t)v;
+        }
+        return 0;
+    }
+    if (user) {
+        struct passwd *pw = getpwnam(name);
+        if (pw == NULL) {
+            (void)snprintf(err, cap, "unknown socket user '%s'", name);
+            errno = EINVAL;
+            return -1;
+        }
+        *uid = pw->pw_uid;
+    } else {
+        struct group *gr = getgrnam(name);
+        if (gr == NULL) {
+            (void)snprintf(err, cap, "unknown socket group '%s'", name);
+            errno = EINVAL;
+            return -1;
+        }
+        *gid = gr->gr_gid;
+    }
+    return 0;
+}
+
+int nx_socket_chown_owned(const char *path, const nx_socket_unit *unit,
+                          nx_socket_runtime *rt, char *err, size_t cap)
+{
+    uid_t uid = getuid();
+    gid_t gid = getgid();
+
+    if (rt->path_identity_valid && !nx_socket_path_is_owned(path, rt)) {
+        errno = EBUSY;
+        (void)snprintf(err, cap, "socket path %s was replaced", path);
+        return -1;
+    }
+    if (resolve_owner(unit->socket_user, true, &uid, &gid, err, cap) != 0 ||
+        resolve_owner(unit->socket_group, false, &uid, &gid, err, cap) != 0) {
+        return -1;
+    }
+    if (unit->socket_user[0] == '\0' && unit->socket_group[0] == '\0') {
+        return 0;
+    }
+    if (chown(path, uid, gid) != 0) {
+        (void)snprintf(err, cap, "chown socket path %s: %s", path, strerror(errno));
+        return -1;
+    }
+    return 0;
 }
 
 int nx_socket_unlink_owned(const char *path, nx_socket_runtime *rt)

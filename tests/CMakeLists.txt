@@ -167,6 +167,7 @@ target_compile_definitions(test_fdholder_access PRIVATE
 add_dependencies(test_fdholder_access nx-fdholder)
 nx_add_test(test_socket_faults integration/test_socket_faults.c nexora_activation)
 nx_add_test(test_path_ownership unit/test_path_ownership.c nexora_activation)
+nx_add_test(test_socket_options unit/test_socket_options.c nexora_activation)
 nx_add_test(test_socket_accept integration/test_socket_accept.c nexora_activation)
 target_compile_definitions(test_socket_accept PRIVATE
                            NX_ECHO_HELPER="$<TARGET_FILE:nx_test_echo_service>"
