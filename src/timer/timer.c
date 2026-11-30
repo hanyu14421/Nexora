@@ -298,9 +298,14 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
                                                    obs.state_since_ms * 1000ULL);
                 }
             } else if (kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
-                if (state_is_inactive(state)) {
+                /* A terminal state is not necessarily a completed run:
+                 * STARTING -> FAILED must not arm OnUnitInactiveSec. The
+                 * sequence equality proves the latest inactive transition
+                 * was the terminal edge of an actual RUNNING epoch. */
+                if (state_is_inactive(state) && obs.last_run_exit_seq != 0 &&
+                    obs.last_run_exit_seq == obs.last_inactive_seq) {
                     nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now,
-                                                   obs.state_since_ms * 1000ULL);
+                                                   obs.last_run_exit_ms * 1000ULL);
                 }
             } else {
                 nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now, 0);
