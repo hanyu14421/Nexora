@@ -264,6 +264,8 @@ struct nx_manager {
     nx_log_sink *log;
 };
 
+/* Initial construction only. Do not call on a live manager; use
+ * nx_manager_shutdown() and wait for successful completion before reloading. */
 void nx_manager_init(nx_manager *mgr);
 
 /* Set the cgroup base used for automatic per-service containment. PID 1 uses
@@ -272,9 +274,11 @@ void nx_manager_init(nx_manager *mgr);
  * start. NULL restores discovery from the manager's own cgroup. */
 void nx_manager_set_cgroup_root(nx_manager *mgr, const char *root);
 
-/* Initial construction only. This resets manager storage and must not be used
- * as an online reload while services, instances, or manager-owned resources
- * may still be alive. The current runtime has no online unit-directory reload. */
+/* Load a unit directory into an initialized manager. A second load is allowed
+ * only after shutdown has stopped every service/instance and all jobs, process
+ * and containment cleanup have completed. Unsafe reload returns NX_ERR_CONFLICT
+ * without resetting the old manager. This is not an online Runtime reload:
+ * Socket/Timer/IPC ownership belongs to nx_runtime. */
 nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *diag);
 
 /* Register units whose activation is owned outside the Service Manager
