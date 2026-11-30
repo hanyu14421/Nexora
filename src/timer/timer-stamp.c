@@ -142,6 +142,12 @@ bool nx_timer_stamp_write(const nx_timers *timers, const nx_timer_unit *unit, ti
     int dfd;
     int fd;
 
+    /* time_t before the epoch is not representable in the persisted
+     * non-negative decimal format. Refuse it instead of writing a value that
+     * the reader would later classify as malformed and disable the timer. */
+    if (stamp < (time_t)0) {
+        return false;
+    }
     (void)snprintf(name, sizeof(name), "%s.stamp", unit->name);
     dfd = open_state_dir(timers->state_dir);
     if (dfd < 0) {

@@ -5,6 +5,18 @@
 #include "nexora/timer/timer.h"
 #include "timer-internal.h"
 
+void nx_timer_drive_manager_after_accept(nx_manager *mgr)
+{
+    uint64_t deadline = nx_timer_add_delay(nx_timer_now_mono_us(), 1000000ULL);
+
+    /* Preserve the synchronous nx_timers_poll contract: the caller observes
+     * STARTING/RUNNING and transition-log effects before the poll returns.
+     * The async variant intentionally skips this. */
+    while (nx_manager_job_count(mgr) > 0 && nx_timer_now_mono_us() < deadline) {
+        (void)nx_manager_poll(mgr, 1);
+    }
+}
+
 static uint64_t schedule_add_delay(uint64_t base, uint64_t delay)
 {
     if (delay > UINT64_MAX - base) {

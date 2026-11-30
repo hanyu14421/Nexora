@@ -65,8 +65,19 @@ static bool parse_duration(const char *s, uint64_t *out)
     unsigned long long value;
     uint64_t mult = 1000000ULL;
     size_t len;
+    const char *first = s;
 
-    if (s == NULL || *s == '\0' || *s == '-') {
+    if (s == NULL || *s == '\0') {
+        return false;
+    }
+    /* strtoull() skips leading whitespace and accepts a sign. A value such as
+     * " -1us" would otherwise become UINT64_MAX microseconds for the smallest
+     * multiplier. Reject a sign after the whitespace rather than relying on
+     * the overflow guard, which does not trigger when mult == 1. */
+    while (first != NULL && isspace((unsigned char)*first)) {
+        first++;
+    }
+    if (first == NULL || *first == '\0' || *first == '-') {
         return false;
     }
     errno = 0;

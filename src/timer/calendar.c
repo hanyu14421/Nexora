@@ -375,34 +375,9 @@ static bool parse_date(const char *text, nx_calendar *cal, nx_unit_diag *diag)
             cal->year = lo;
         }
     }
-    {
-        int month;
-        int year_for_feb = 2000; /* any-year February permits leap day */
-        if (!cal->any_year && cal->year > 0) {
-            year_for_feb = cal->year;
-        }
-        if (!cal->any_day) {
-            for (month = 1; month <= 12; month++) {
-                int max_day;
-                int day;
-                if ((cal->months & (1u << month)) == 0) {
-                    continue;
-                }
-                if (month == 2) {
-                    max_day = ((year_for_feb % 4 == 0 && year_for_feb % 100 != 0) ||
-                               year_for_feb % 400 == 0) ? 29 : 28;
-                } else {
-                    static const int dim[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-                    max_day = dim[month - 1];
-                }
-                for (day = 1; day <= 31; day++) {
-                    if ((cal->days & (1u << day)) != 0 && day > max_day) {
-                        diag_set(diag, "calendar day does not exist in the selected month/year");
-                        return false;
-                    }
-                }
-            }
-        }
+    if (!nx_calendar_selection_possible(cal)) {
+        diag_set(diag, "calendar day does not exist in the selected month/year");
+        return false;
     }
     return true;
 }

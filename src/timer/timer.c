@@ -22,15 +22,6 @@
 
 #define NX_CLOCK_JUMP_SEC 2
 
-static bool stamp_is_future_too_far(time_t stamp, time_t now)
-{
-    if (stamp <= now) {
-        return false;
-    }
-    return (long double)stamp - (long double)now >
-           (long double)NX_TIMER_STAMP_FUTURE_SEC;
-}
-
 nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
 {
     uint64_t mono_start;
@@ -45,6 +36,19 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
     if (timers->started) {
         (void)snprintf(timers->last_error, sizeof(timers->last_error), "timers already started");
         return NX_ERR_CONFLICT;
+    }
+    /* A failed registration cleanup may leave a producer generation alive.
+     * Starting again would overwrite its only local reference and leak the
+     * Manager-side generation; require an explicit stop_with_manager first. */
+    for (i = 0; i < timers->unit_count; i++) {
+        if (timers->runtimes[i].producer_registered ||
+            timers->runtimes[i].occurrence_token_valid ||
+            timers->runtimes[i].commit_token_valid) {
+            (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                           "timers retain a Manager identity from a failed start; "
+                           "use stop_with_manager");
+            return NX_ERR_CONFLICT;
+        }
     }
     if (timers->unit_count > 0 && timers->state_dir_set) {
         if (nx_timer_state_dir_check(timers->state_dir) != 0) {
@@ -121,7 +125,7 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
             }
             rt->have_last_trigger = stamp_state == NX_STAMP_OK;
             if (rt->have_last_trigger &&
-                stamp_is_future_too_far(rt->last_trigger_wall, wall_now)) {
+                nx_timer_stamp_is_future_too_far(rt->last_trigger_wall, wall_now)) {
                 (void)snprintf(timers->last_error, sizeof(timers->last_error),
                                "persistent stamp for '%s' is more than %llu seconds "
                                "in the future; timer disabled", unit->name,
@@ -195,9 +199,14 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
                     refs[count++] = timers->runtimes[k].producer;
                 }
             }
-            (void)nx_manager_timer_producers_close(mgr, refs, count);
+            if (nx_manager_timer_producers_close(mgr, refs, count) == NX_OK) {
+                memset(timers->runtimes, 0, sizeof(timers->runtimes));
+            } else {
+                (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                               "cannot register Timer producer for '%s'; cleanup of "
+                               "previous producers also failed", unit->name);
+            }
         }
-        memset(timers->runtimes, 0, sizeof(timers->runtimes));
         return reg_err;
     }
     timers->started = true;
@@ -322,18 +331,6 @@ int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer
     return 0;
 }
 
-static void drive_manager_after_accept(nx_manager *mgr)
-{
-    uint64_t deadline = nx_timer_add_delay(nx_timer_now_mono_us(), 1000000ULL);
-
-    /* Preserve the synchronous nx_timers_poll contract: the caller observes
-     * STARTING/RUNNING and transition-log effects before the poll returns.
-     * The async variant intentionally skips this. */
-    while (nx_manager_job_count(mgr) > 0 && nx_timer_now_mono_us() < deadline) {
-        (void)nx_manager_poll(mgr, 1);
-    }
-}
-
 /* Submit one occurrence against an explicit token slot. The poll path uses the
  * runtime token; the persistent retry path uses commit_token so a second
  * trigger firing in between cannot overwrite the pending occurrence identity. */
@@ -365,9 +362,16 @@ static nx_error submit_occurrence(nx_timers *timers, nx_manager *mgr,
     }
     if (result.token.request_seq == 0) {
         /* Decline paths that never allocated a request must not leave a
-         * zero token looking like a live Manager identity. */
+         * zero token looking like a live Manager identity. An acceptance
+         * disposition with a zero sequence is a protocol-integrity failure:
+         * never let it write a Persistent stamp or advance accepted water. */
         *token_valid = false;
         memset(token_slot, 0, sizeof(*token_slot));
+        if (result.disposition == NX_START_CREATED ||
+            result.disposition == NX_START_ATTACHED_TO_JOB) {
+            *disposition = NX_START_REJECTED;
+            return NX_ERR_INTERNAL;
+        }
     } else {
         *token_slot = result.token;
         *token_valid = true;
@@ -379,7 +383,7 @@ static nx_error submit_occurrence(nx_timers *timers, nx_manager *mgr,
             rt->accepted_high_water = result.token.request_seq;
         }
         if (synchronous) {
-            drive_manager_after_accept(mgr);
+            nx_timer_drive_manager_after_accept(mgr);
         }
         return result.error == NX_OK ? NX_OK : result.error;
     }
@@ -574,6 +578,13 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
         wait_ms = nx_timers_next_delay_ms(timers, remaining_ms);
         if (wait_ms == 0) {
             wait_ms = 1;
+        }
+        /* poll(2) takes an int millisecond timeout. Clamping is required:
+         * casting an unsigned value above INT_MAX would produce a negative
+         * timeout, which poll interprets as an infinite wait and would stall
+         * the Timer loop past its own deadline. */
+        if (wait_ms > (unsigned)INT_MAX) {
+            wait_ms = (unsigned)INT_MAX;
         }
         (void)poll(NULL, 0, (int)wait_ms);
     }
