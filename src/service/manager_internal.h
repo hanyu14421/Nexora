@@ -34,6 +34,12 @@ void nx_mgr_close_instance(nx_manager *mgr, nx_instance *inst);
 
 nx_error nx_mgr_enqueue_start_plan(nx_manager *mgr, const nx_start_plan *plan,
                                    const char *target, bool require_target);
+/* Job terminal callback for the Timer request ledger. Called before a done
+ * job slot is released so accepted tokens keep a durable result copy. */
+void nx_mgr_tokens_job_terminal(nx_manager *mgr, uint64_t job_id, nx_error result);
+/* Final manager teardown only: close every producer generation and invalidate
+ * outstanding tokens. Never call from a normal Timer stop. */
+void nx_mgr_close_all_timer_producers_for_shutdown(nx_manager *mgr);
 nx_error nx_mgr_enqueue_stop(nx_manager *mgr, const char *name, bool release);
 nx_error nx_mgr_wait_jobs(nx_manager *mgr, unsigned timeout_ms);
 bool nx_mgr_job_covers(const nx_manager *mgr, size_t service_index);

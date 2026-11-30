@@ -39,6 +39,10 @@ as PID 1 or performs host-level lifecycle operations.
   already-attempted states. It does not execute recovery transactions.
 - nx-fuzz-manager-policy: model-checks production restart-policy decisions and
   start-limit budget/window accounting over generated exit and clock samples.
+- nx-fuzz-manager-tokens: drives the bounded Manager Timer-producer/token
+  registry without spawning services. It covers batch-close atomicity,
+  generation invalidation, pending/terminal delivery, ACK/retire gap behavior
+  and final shutdown sealing.
 
 The lifecycle target is deterministic model-level stateful fuzzing. The new
 manager target covers pure restart policy and start-limit accounting, not
@@ -62,7 +66,7 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
       -DNEXORA_BUILD_FUZZERS=ON \
       -DNEXORA_LTO=OFF \
       -DNEXORA_WERROR=ON
-    cmake --build build-fuzz --target nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar nx-fuzz-fdholder-wire nx-fuzz-ipc-command nx-fuzz-socket-import nx-fuzz-recovery-requests nx-fuzz-manager-policy
+    cmake --build build-fuzz --target nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar nx-fuzz-fdholder-wire nx-fuzz-ipc-command nx-fuzz-socket-import nx-fuzz-recovery-requests nx-fuzz-manager-policy nx-fuzz-manager-tokens
 
 ## Run
 
@@ -78,6 +82,13 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/nx-fuzz-socket-import fuzz/corpus/socket-import -max_len=128 -timeout=5
     ./build-fuzz/nx-fuzz-recovery-requests fuzz/corpus/recovery -max_len=4096 -timeout=5
     ./build-fuzz/nx-fuzz-manager-policy fuzz/corpus/manager-policy -max_len=4096 -timeout=5
+    ./build-fuzz/nx-fuzz-manager-tokens fuzz/corpus/manager-tokens -max_len=4096 -timeout=5
+
+The `manager-tokens` corpus carries the S1-S15 contract seeds: empty/duplicate
+close, invalid generation, terminal-unacked close, ACK on pending/terminal,
+gap pressure, generation reuse, job terminal success/failure, missing service,
+multi-producer and final shutdown. Each seed is a byte-coded operation log and
+can be replayed individually.
 
 For a short smoke run, add -max_total_time=30. Longer campaigns should have
 explicit time and resource limits.

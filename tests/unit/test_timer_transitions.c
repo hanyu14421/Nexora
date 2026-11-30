@@ -422,9 +422,11 @@ static void nx_test_lost_history_does_not_replay_old_inactive_after_running(void
     NX_CHECK(active != SIZE_MAX && inactive != SIZE_MAX);
     NX_CHECK(rt->active_observed);
     NX_CHECK(rt->triggers[active].scheduled);
-    /* The missed inactive event still gets its deadline, but it must not
-     * overwrite the newer RUNNING state reconstructed from sequence order. */
-    NX_CHECK(rt->triggers[inactive].scheduled);
+    /* The old inactive edge predates the newest traced RUNNING entry, so it is
+     * not a real run-exit for this snapshot and must not arm a deadline. It
+     * also must not overwrite the newer RUNNING state reconstructed from
+     * sequence order. */
+    NX_CHECK(!rt->triggers[inactive].scheduled);
     NX_CHECK_INT(rt->observed_active_seq, newest);
     NX_CHECK_INT(rt->observed_inactive_seq, 2);
     NX_CHECK_INT(rt->transition_cursor, newest);
@@ -451,6 +453,8 @@ static void nx_test_manager_reinitialization_resets_timer_cursor(void)
         if (timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE ||
             timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
             rt->triggers[i].scheduled = true;
+            rt->triggers[i].source_seq = 9;
+            rt->triggers[i].consumed_source_seq = 9;
         }
     }
 
@@ -467,6 +471,8 @@ static void nx_test_manager_reinitialization_resets_timer_cursor(void)
         if (timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE ||
             timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
             NX_CHECK(!rt->triggers[i].scheduled);
+            NX_CHECK_INT(rt->triggers[i].source_seq, 0);
+            NX_CHECK_INT(rt->triggers[i].consumed_source_seq, 0);
         }
     }
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);

@@ -30,6 +30,9 @@ extern "C" {
 #define NX_INSTANCE_MAX 8
 #define NX_JOB_MAX 8
 #define NX_SERVICE_TRANSITION_LOG 16
+#define NX_TIMER_PRODUCER_MAX 8
+#define NX_START_REQUEST_MAX 32
+#define NX_TIMER_RETIRED_GAP_MAX 8
 
 typedef struct nx_manager nx_manager;
 
@@ -65,6 +68,100 @@ typedef enum {
     NX_JOB_START = 1,
     NX_JOB_STOP
 } nx_job_kind;
+
+/* Identity of one Timer producer generation. The manager assigns both ids;
+ * producer_id stays stable for the same producer key while producer_incarnation
+ * changes when the producer is closed and registered again. */
+typedef struct {
+    uint64_t manager_incarnation;
+    uint64_t producer_id;
+    uint64_t producer_incarnation;
+} nx_timer_producer_ref;
+
+/* A timer start request is identified by its producer generation plus a
+ * monotonic request sequence. Retrying the same request reuses this token. */
+typedef struct {
+    nx_timer_producer_ref producer;
+    uint64_t request_seq;
+} nx_start_request_token;
+
+typedef enum {
+    NX_START_CREATED = 1,
+    NX_START_ATTACHED_TO_JOB,
+    NX_START_ALREADY_RUNNING_OTHER,
+    NX_START_QUEUED_NOT_ACCEPTED,
+    NX_START_RETRYABLE_CONFLICT,
+    NX_START_REJECTED
+} nx_start_disposition;
+
+typedef struct {
+    nx_start_request_token token;
+    uint64_t job_id; /* 0 when no job owns the request */
+    nx_start_disposition disposition;
+    nx_error error;
+} nx_start_request_result;
+
+typedef enum {
+    NX_START_REQUEST_UNKNOWN = 0,
+    NX_START_REQUEST_PENDING,
+    NX_START_REQUEST_SUCCEEDED,
+    NX_START_REQUEST_FAILED,
+    NX_START_REQUEST_ACKED,
+    NX_START_REQUEST_ABANDONED,
+    NX_START_REQUEST_STALE
+} nx_start_request_status;
+
+typedef struct {
+    uint64_t created;
+    uint64_t attached;
+    uint64_t succeeded;
+    uint64_t failed;
+    uint64_t abandoned;
+    uint64_t retired;
+    uint64_t declined;
+} nx_timer_producer_summary;
+
+/* Manager-side producer registry entry. producer_id is stable per key;
+ * generation changes on close/re-register. The retired watermark uses a small
+ * ordered gap set so out-of-order ACKs do not move it backwards. */
+typedef struct {
+    bool active;
+    char key[NX_UNIT_NAME_MAX];
+    uint64_t producer_id;
+    uint64_t generation;
+    bool closed;
+    uint64_t next_request_seq;
+    uint64_t retired_through;
+    uint64_t retired_gaps[NX_TIMER_RETIRED_GAP_MAX];
+    size_t retired_gap_count;
+    nx_timer_producer_summary summary;
+    /* Bounded aggregate for generations that were closed and re-registered.
+     * Old Job terminal callbacks still update this summary without touching
+     * the current generation's watermark. */
+    nx_timer_producer_summary retired_summary;
+} nx_timer_producer_record;
+
+/* One accepted Manager request. A slot is released only after ACK or an
+ * abandoned job reaches a terminal state. */
+typedef enum {
+    NX_TOKEN_FREE = 0,
+    NX_TOKEN_PENDING,
+    NX_TOKEN_TERMINAL,
+    NX_TOKEN_ACKED,
+    NX_TOKEN_ABANDONED_PENDING,
+    NX_TOKEN_ABANDONED_TERMINAL_BLOCKED,
+    NX_TOKEN_RETIRED
+} nx_token_state;
+
+typedef struct {
+    bool active;
+    nx_start_request_token token;
+    nx_token_state state;
+    uint64_t job_id;
+    nx_start_disposition disposition;
+    nx_error result;
+    bool abandoned;
+} nx_start_request_record;
 
 typedef struct {
     uint64_t id;
@@ -243,6 +340,16 @@ struct nx_manager {
     nx_job jobs[NX_JOB_MAX];
     uint64_t job_seq;
     bool in_poll;
+    /* Timer producer registry and accepted-request ledger. These are bounded
+     * and independent of the job slots so a token can outlive the job record. */
+    nx_timer_producer_record timer_producers[NX_TIMER_PRODUCER_MAX];
+    uint64_t timer_producer_seq;
+    uint64_t timer_producer_generation_seq;
+    nx_start_request_record start_requests[NX_START_REQUEST_MAX];
+    bool timer_shutdown_active; /* ordinary shutdown has begun; close/start fail */
+    /* Set only after the manager has irreversibly finished shutdown. Ordinary
+     * Timer close and new start requests must fail closed; queries go stale. */
+    bool timer_shutdown_final;
     nx_instance instances[NX_INSTANCE_MAX];
     size_t instance_count;
     unsigned instance_seq;
@@ -402,6 +509,39 @@ bool nx_manager_instance_name(const nx_manager *mgr, size_t index, char *out, si
 
 /* Start every loaded unit, honouring the same dependency rules. */
 nx_error nx_manager_start_all(nx_manager *mgr);
+
+/* Timer producer identity and request ledger (T3 stage A).
+ *
+ * Registering a key is idempotent while its generation is open. A producer
+ * that has been closed and registered again receives the same producer_id but
+ * a new producer_incarnation, so old tokens are stale and cannot alias new
+ * work. Registration does not start a service. */
+nx_error nx_manager_register_timer_producer(nx_manager *mgr, const char *producer_key,
+                                            nx_timer_producer_ref *out);
+/* Submit one Timer-originated start. `token` is in/out: request_seq == 0
+ * means no formal sequence has been committed yet; a sequence is assigned and
+ * committed only for CREATED or ATTACHED_TO_JOB. Declined/retryable outcomes
+ * return request_seq == 0, so retries cannot leave permanent ledger gaps.
+ * Only CREATED and ATTACHED_TO_JOB advance the accepted high-water. The call
+ * validates the whole plan before changing activation/target state. */
+nx_error nx_manager_start_request(nx_manager *mgr, const nx_timer_producer_ref *producer,
+                                  const char *name, nx_activation_reason source,
+                                  nx_start_request_token *token,
+                                  nx_start_request_result *out);
+nx_error nx_manager_start_request_query(nx_manager *mgr,
+                                        const nx_start_request_token *token,
+                                        nx_start_request_status *status,
+                                        nx_error *result);
+/* Acknowledge a terminal accepted request. A pending request must be closed
+ * (or abandoned) first; ACK never turns a pending job into success. */
+nx_error nx_manager_start_request_ack(nx_manager *mgr,
+                                      const nx_start_request_token *token);
+/* Atomically close one or more producer generations. Empty input is a no-op.
+ * Duplicate identical refs are deduplicated. Any invalid ref fails the whole
+ * batch without changing a producer or token. */
+nx_error nx_manager_timer_producers_close(nx_manager *mgr,
+                                          const nx_timer_producer_ref *refs,
+                                          size_t count);
 
 /* Stop the named unit and every loaded unit that Requires it (reverse
  * dependency propagation). Drives queued jobs to completion; SIGKILL is used

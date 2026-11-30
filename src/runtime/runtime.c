@@ -246,7 +246,7 @@ static nx_error rollback_start(nx_runtime *runtime, const char *stage, nx_error 
                        "%sipc: %s", rollback[0] == '\0' ? "" : "; ",
                        nx_ipc_error(&runtime->ipc));
     }
-    timer_err = nx_timers_stop(&runtime->timers);
+    timer_err = nx_timers_stop_with_manager(&runtime->timers, &runtime->manager);
     if (timer_err != NX_OK) {
         (void)snprintf(rollback + strlen(rollback), sizeof(rollback) - strlen(rollback),
                        "%stimers: %s", rollback[0] == '\0' ? "" : "; ",
@@ -502,6 +502,22 @@ nx_error nx_runtime_stop(nx_runtime *runtime)
                                  nx_ipc_error(&runtime->ipc));
         }
     }
+    {
+        nx_error stop_err = nx_timers_stop_with_manager(&runtime->timers,
+                                                        &runtime->manager);
+        if (stop_err != NX_OK) {
+            if (err == NX_OK) {
+                err = stop_err;
+            }
+            append_cleanup_error(summary, sizeof(summary), "timers",
+                                 nx_timers_error(&runtime->timers));
+            /* Keep the manager alive for a retry: its final shutdown would
+             * force-close the producers this Timer still owns. */
+            runtime->stopping = true;
+            set_error(runtime, summary);
+            return err;
+        }
+    }
     manager_err = nx_manager_shutdown(&runtime->manager);
     if (manager_err != NX_OK) {
         if (err == NX_OK) {
@@ -511,15 +527,7 @@ nx_error nx_runtime_stop(nx_runtime *runtime)
                              nx_manager_error_message(&runtime->manager));
     }
     {
-        nx_error stop_err = nx_timers_stop(&runtime->timers);
-        if (stop_err != NX_OK) {
-            if (err == NX_OK) {
-                err = stop_err;
-            }
-            append_cleanup_error(summary, sizeof(summary), "timers",
-                                 nx_timers_error(&runtime->timers));
-        }
-        stop_err = nx_activation_close(&runtime->activation);
+        nx_error stop_err = nx_activation_close(&runtime->activation);
         if (stop_err != NX_OK) {
             if (err == NX_OK) {
                 err = stop_err;
@@ -560,7 +568,8 @@ void nx_runtime_close(nx_runtime *runtime)
         }
     }
     {
-        nx_error stop_err = nx_timers_stop(&runtime->timers);
+        nx_error stop_err = nx_timers_stop_with_manager(&runtime->timers,
+                                                        &runtime->manager);
         if (stop_err != NX_OK) {
             set_error(runtime, nx_timers_error(&runtime->timers));
         }

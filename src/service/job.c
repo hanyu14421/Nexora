@@ -240,6 +240,7 @@ unsigned nx_mgr_jobs_step(nx_manager *mgr)
             changed++;
         }
         if (job->done) {
+            nx_mgr_tokens_job_terminal(mgr, job->id, job->result);
             job->active = false;
         }
     }

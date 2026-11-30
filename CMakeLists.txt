@@ -236,6 +236,7 @@ set(NEXORA_SERVICE_SOURCES
     src/service/scheduler.c
     src/service/manager-plan.c
     src/service/job.c
+    src/service/manager-token.c
     src/service/manager-process.c
     src/service/manager-stop.c
     src/service/manager-reload.c
@@ -532,6 +533,13 @@ if(NEXORA_BUILD_FUZZERS)
   target_link_libraries(nx-fuzz-recovery-requests PRIVATE nexora_runtime)
   nx_apply_warnings(nx-fuzz-recovery-requests)
   target_link_options(nx-fuzz-recovery-requests PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  add_executable(nx-fuzz-manager-tokens fuzz/manager_tokens.c)
+  target_include_directories(nx-fuzz-manager-tokens PRIVATE
+                             ${CMAKE_CURRENT_SOURCE_DIR}/src/service)
+  target_link_libraries(nx-fuzz-manager-tokens PRIVATE nexora_service)
+  nx_apply_warnings(nx-fuzz-manager-tokens)
+  target_link_options(nx-fuzz-manager-tokens PRIVATE -fsanitize=fuzzer,address,undefined)
 
   add_executable(nx-fuzz-manager-policy fuzz/manager_policy.c)
   target_include_directories(nx-fuzz-manager-policy PRIVATE
