@@ -20,6 +20,7 @@ static bool deny_reload_reap(void)
  * supervised but unable to reach its dependency. */
 static void nx_test_stop_dependent_failure_blocks_target(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     nx_manager mgr;
     nx_unit_diag diag;
@@ -70,6 +71,7 @@ static void nx_test_stop_dependent_failure_blocks_target(void)
  * C stays supervised and B never stops underneath it. */
 static void nx_test_nested_stop_failure_blocks_chain(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     nx_manager mgr;
     nx_unit_diag diag;
