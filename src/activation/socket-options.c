@@ -14,6 +14,9 @@
 #ifndef SO_MARK
 #define SO_MARK 36
 #endif
+#ifndef SO_PASSSEC
+#define SO_PASSSEC 34
+#endif
 
 static nx_error fail(char *err, size_t cap, const char *option, const char *addr)
 {
@@ -54,6 +57,14 @@ nx_error nx_socket_apply_options(const nx_socket_unit *unit, int fd, int family,
         if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only)) != 0) {
             return fail(err, cap, "IPV6_V6ONLY", addr);
         }
+    }
+    if (family == AF_UNIX && unit->pass_credentials &&
+        setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &one, sizeof(one)) != 0) {
+        return fail(err, cap, "SO_PASSCRED", addr);
+    }
+    if (family == AF_UNIX && unit->pass_security &&
+        setsockopt(fd, SOL_SOCKET, SO_PASSSEC, &one, sizeof(one)) != 0) {
+        return fail(err, cap, "SO_PASSSEC", addr);
     }
     if (unit->bind_to_device[0] != '\0' &&
         setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, unit->bind_to_device,

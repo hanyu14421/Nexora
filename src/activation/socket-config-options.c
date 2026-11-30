@@ -23,6 +23,8 @@
 #define OPT_DEFER (1u << 10)
 #define OPT_USER (1u << 11)
 #define OPT_GROUP (1u << 12)
+#define OPT_PASS_CREDENTIALS (1u << 13)
+#define OPT_PASS_SECURITY (1u << 14)
 
 static void diag_set(nx_unit_diag *diag, int line, const char *message)
 {
@@ -47,6 +49,19 @@ static bool parse_uint(const char *s, unsigned long max, unsigned long *out)
     }
     *out = v;
     return true;
+}
+
+static bool parse_bool(const char *s, bool *out)
+{
+    if (strcmp(s, "yes") == 0 || strcmp(s, "true") == 0 || strcmp(s, "1") == 0) {
+        *out = true;
+        return true;
+    }
+    if (strcmp(s, "no") == 0 || strcmp(s, "false") == 0 || strcmp(s, "0") == 0) {
+        *out = false;
+        return true;
+    }
+    return false;
 }
 
 static bool duplicate(const nx_socket_unit *unit, unsigned bit, int line,
@@ -164,6 +179,20 @@ int nx_socket_config_parse_option(nx_socket_unit *unit, const char *key, const c
         }
         unit->option_mask |= OPT_USER;
         (void)snprintf(unit->socket_user, sizeof(unit->socket_user), "%s", value);
+    } else if (strcmp(key, "PassCredentials") == 0) {
+        if (duplicate(unit, OPT_PASS_CREDENTIALS, line, diag) ||
+            !parse_bool(value, &unit->pass_credentials)) {
+            diag_set(diag, line, "invalid or duplicate PassCredentials");
+            return -1;
+        }
+        unit->option_mask |= OPT_PASS_CREDENTIALS;
+    } else if (strcmp(key, "PassSecurity") == 0) {
+        if (duplicate(unit, OPT_PASS_SECURITY, line, diag) ||
+            !parse_bool(value, &unit->pass_security)) {
+            diag_set(diag, line, "invalid or duplicate PassSecurity");
+            return -1;
+        }
+        unit->option_mask |= OPT_PASS_SECURITY;
     } else if (strcmp(key, "SocketGroup") == 0) {
         if (duplicate(unit, OPT_GROUP, line, diag) || value[0] == '\0' ||
             strlen(value) >= sizeof(unit->socket_group)) {
@@ -176,4 +205,44 @@ int nx_socket_config_parse_option(nx_socket_unit *unit, const char *key, const c
         return 0;
     }
     return 1;
+}
+
+int nx_socket_config_add_symlinks(nx_socket_unit *unit, const char *value, int line,
+                                  nx_unit_diag *diag)
+{
+    char copy[NX_SOCKET_ADDR_MAX];
+    char *save = NULL;
+    char *token;
+
+    if (strlen(value) >= sizeof(copy)) {
+        diag_set(diag, line, "Symlinks= value too long");
+        return -1;
+    }
+    (void)snprintf(copy, sizeof(copy), "%s", value);
+    for (token = strtok_r(copy, " \t", &save); token != NULL;
+         token = strtok_r(NULL, " \t", &save)) {
+        unsigned i;
+
+        if (token[0] != '/') {
+            diag_set(diag, line, "Symlinks= requires absolute paths");
+            return -1;
+        }
+        if (unit->symlink_count >= 4) {
+            diag_set(diag, line, "too many Symlinks= entries (limit 4)");
+            return -1;
+        }
+        for (i = 0; i < unit->symlink_count; i++) {
+            if (strcmp(unit->symlinks[i], token) == 0) {
+                diag_set(diag, line, "duplicate Symlinks= entry");
+                return -1;
+            }
+        }
+        (void)snprintf(unit->symlinks[unit->symlink_count], NX_SOCKET_ADDR_MAX, "%s", token);
+        unit->symlink_count++;
+    }
+    if (unit->symlink_count == 0) {
+        diag_set(diag, line, "Symlinks= requires at least one path");
+        return -1;
+    }
+    return 0;
 }

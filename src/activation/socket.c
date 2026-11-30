@@ -288,6 +288,12 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
             (void)nx_socket_unlink_owned(addr, out);
             return NX_ERR_IO;
         }
+        if (nx_socket_symlinks_create(unit, addr, out, message, sizeof(message)) != 0) {
+            set_error(act, "%s", message);
+            close(fd);
+            (void)nx_socket_unlink_owned(addr, out);
+            return NX_ERR_IO;
+        }
     }
     if (!datagram && listen(fd, (int)unit->backlog) != 0) {
         set_error(act, "listen failed for %s: %s", addr, strerror(errno));

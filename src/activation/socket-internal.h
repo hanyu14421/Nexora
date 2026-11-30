@@ -30,6 +30,10 @@ nx_error nx_socket_apply_options(const nx_socket_unit *unit, int fd, int family,
                                  const char *addr, char *err, size_t cap);
 int nx_socket_chown_owned(const char *path, const nx_socket_unit *unit,
                           nx_socket_runtime *rt, char *err, size_t cap);
+int nx_socket_symlinks_create(const nx_socket_unit *unit, const char *target,
+                              nx_socket_runtime *rt, char *err, size_t cap);
+void nx_socket_symlinks_remove(const nx_socket_unit *unit, const char *target,
+                               nx_socket_runtime *rt);
 bool nx_socket_path_is_owned(const char *path, const nx_socket_runtime *rt);
 int nx_socket_chmod_owned(const char *path, mode_t mode, nx_socket_runtime *rt);
 int nx_socket_unlink_owned(const char *path, nx_socket_runtime *rt);

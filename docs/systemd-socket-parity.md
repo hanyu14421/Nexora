@@ -41,9 +41,9 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 | Accept=no | 同 service 的 listener `dup()` 后交付 | 保留；补齐 fd 名称、顺序和激活协议 |
 | Accept=yes | 每事件 accept 一个，交 Manager 起 handler | 补齐 per-connection 生命周期、连接对象和上限 |
 | 背压 | Manager handler 计数驱动端点 `PAUSED` | 保留权威计数，增加连接对象级可观测性 |
-| Socket 选项 | Backlog、SocketMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup | 继续补 SELinux、Symlinks、TriggerLimit、完整 `.socket` 指令 |
+| Socket 选项 | Backlog、SocketMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup、Symlinks | 继续补 SELinux、TriggerLimit、完整 `.socket` 指令 |
 | Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-` 前缀 | 补 `@:+!` 等 systemd 前缀与超时控制 |
-| 凭据与安全 | SO_PEERCRED（FDHolder） | `PassCredentials`、`PassSecurity`、SELinux/审计相关面 |
+| 凭据与安全 | SO_PEERCRED（FDHolder）、Unix `PassCredentials`/`PassSecurity`（SO_PASSCRED/SO_PASSSEC） | 完整 SELinux 上下文与审计传播 |
 | 控制面 | 文件配置 + CLI | D-Bus 接口、属性读写、`systemctl` 等价命令 |
 | 依赖图 | socket 绑定 service | `.socket`/`.service` 依赖、target、重启传播 |
 | 优雅退出 | `nx_fdholder_drain()`；socket close | socket 的 stop-pre、lameduck、在途连接排空 |
@@ -100,7 +100,16 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 
 测试：`test_socket_config` 覆盖选项解析、重复检测、keep-alive/defer/user 约束；新增 `test_socket_options` 在真实 fd 上读取 `SO_RCVBUF/SO_SNDBUF/SO_REUSEPORT/SO_KEEPALIVE/SO_PRIORITY/IP_TOS/IP_TTL/TCP_NODELAY/TCP_KEEPIDLE/TCP_KEEPINTVL/TCP_KEEPCNT/TCP_DEFER_ACCEPT`，并校验 Unix socket 的 uid/gid。全量 96/96、ASan 96/96 通过。
 
-尚未完成：netlink 的完整 family/协议名称表、special 的更多设备类型、Exec 的 systemd 前缀（`@:+!` 等）与 `TimeoutStartSec` 控制、PassCredentials/PassSecurity、SELinux/Symlinks/TriggerLimit、完整 socket 选项。继续按下面原清单推进。
+### Phase E2e：Unix 凭据传播与 Symlinks（已完成）
+
+- `PassCredentials=yes` 在 Unix socket 上设置 `SO_PASSCRED`；`PassSecurity=yes` 设置 `SO_PASSSEC`（SELinux 可用时），两者要求 Unix 路径 endpoint；
+- `Symlinks=` 支持空格分隔的多个绝对路径，最多 4 条；socket/FIFO 路径创建成功后建立 symlink，停止时只删除仍指向本 manager 路径的链接，不碰被替换的节点；
+- symlink 创建失败会回滚当前 endpoint 的 socket 路径；close 在 unlink 主路径前先清理链接；
+- 解析 helper 移到 `socket-config-options.c` / `socket-config-endpoint.c`；运行时 symlink 逻辑独立为 `socket-symlinks.c`，`socket-config.c` 回到 600 行内。
+
+测试：`test_socket_config` 覆盖 PassCredentials/PassSecurity 的 Unix 约束、Symlinks 多路径/重复/相对路径；`test_socket_options` 在 Unix socket 上读取 `SO_PASSCRED`，校验两个 symlink 创建并在 close 后消失。全量 96/96、ASan 96/96 通过。
+
+尚未完成：netlink 的完整 family/协议名称表、special 的更多设备类型、Exec 的 systemd 前缀（`@:+!` 等）与 `TimeoutStartSec` 控制、SELinux 上下文、TriggerLimit、完整 socket 选项。继续按下面原清单推进。
 
 - 扩展 `.socket` parser：listen 类型、地址、选项、Exec 钩子、凭据、权限、资源字段；
 - 每个指令必须有范围校验、重复检测、冲突检测和错误行号；

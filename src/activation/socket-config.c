@@ -119,51 +119,6 @@ static bool parse_mode(const char *s, unsigned *out)
     return true;
 }
 
-static bool has_socket_endpoint(const nx_socket_unit *unit)
-{
-    size_t i;
-
-    for (i = 0; i < unit->endpoint_count; i++) {
-        nx_socket_kind kind = unit->endpoints[i].kind;
-
-        if (kind == NX_SOCKET_KIND_STREAM || kind == NX_SOCKET_KIND_DATAGRAM ||
-            kind == NX_SOCKET_KIND_SEQPACKET || kind == NX_SOCKET_KIND_NETLINK) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool has_unix_path_endpoint(const nx_socket_unit *unit)
-{
-    size_t i;
-
-    for (i = 0; i < unit->endpoint_count; i++) {
-        const nx_socket_endpoint *e = &unit->endpoints[i];
-
-        if (e->address[0] == '/' &&
-            (e->kind == NX_SOCKET_KIND_STREAM || e->kind == NX_SOCKET_KIND_DATAGRAM ||
-             e->kind == NX_SOCKET_KIND_SEQPACKET || e->kind == NX_SOCKET_KIND_FIFO)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool has_unix_stream_endpoint(const nx_socket_unit *unit)
-{
-    size_t i;
-
-    for (i = 0; i < unit->endpoint_count; i++) {
-        const nx_socket_endpoint *e = &unit->endpoints[i];
-
-        if (e->kind == NX_SOCKET_KIND_STREAM && e->address[0] == '/') {
-            return true;
-        }
-    }
-    return false;
-}
-
 static size_t count_kind(const nx_socket_unit *unit, nx_socket_kind kind)
 {
     size_t i;
@@ -407,6 +362,10 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             }
             seen.ipv6_only = true;
             unit->ipv6_only = v;
+        } else if (strcmp(key, "Symlinks") == 0) {
+            if (nx_socket_config_add_symlinks(unit, value, lineno, diag) != 0) {
+                return NX_ERR_PARSE;
+            }
         } else {
             int handled = nx_socket_config_parse_option(unit, key, value, lineno, diag);
 
@@ -466,6 +425,10 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
         (!unit->accept || count_kind(unit, NX_SOCKET_KIND_STREAM) == 0 ||
          has_unix_stream_endpoint(unit))) {
         diag_set(diag, 0, "DeferAcceptSec requires Accept=yes and a TCP stream endpoint");
+        return NX_ERR_PARSE;
+    }
+    if ((unit->pass_credentials || unit->pass_security) && !has_unix_path_endpoint(unit)) {
+        diag_set(diag, 0, "PassCredentials/PassSecurity require a Unix path endpoint");
         return NX_ERR_PARSE;
     }
     if ((unit->socket_user[0] != '\0' || unit->socket_group[0] != '\0') &&

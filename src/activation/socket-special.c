@@ -88,6 +88,14 @@ nx_error nx_socket_create_fifo(nx_activation *act, const nx_socket_unit *unit, c
             }
             return NX_ERR_IO;
         }
+        if (nx_socket_symlinks_create(unit, path, out, message, sizeof(message)) != 0) {
+            set_error(act, "%s", message);
+            close(fd);
+            if (created) {
+                (void)nx_socket_unlink_owned(path, out);
+            }
+            return NX_ERR_IO;
+        }
     }
     out->source = NX_SOCKET_SOURCE_BIND;
     out->kind = NX_SOCKET_KIND_FIFO;

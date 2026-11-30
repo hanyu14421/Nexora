@@ -118,9 +118,31 @@ static void nx_test_socket_options(void)
     NX_CHECK_INT(unit.defer_accept_sec, 10);
     NX_CHECK(parse_socket_text("unixopts",
                                "[Socket]\nListenStream=/tmp/nexora-owner.sock\n"
-                               "SocketUser=root\nSocketGroup=root\n", &unit, &diag));
+                               "SocketUser=root\nSocketGroup=root\n"
+                               "PassCredentials=yes\nPassSecurity=yes\n", &unit, &diag));
     NX_CHECK_STR(unit.socket_user, "root");
     NX_CHECK_STR(unit.socket_group, "root");
+    NX_CHECK(unit.pass_credentials);
+    NX_CHECK(unit.pass_security);
+    NX_CHECK(parse_socket_text("symlinks",
+                               "[Socket]\nListenStream=/tmp/nexora-link.sock\n"
+                               "Symlinks=/tmp/nexora-a.link /tmp/nexora-b.link\n",
+                               &unit, &diag));
+    NX_CHECK_INT(unit.symlink_count, 2);
+    NX_CHECK_STR(unit.symlinks[0], "/tmp/nexora-a.link");
+    NX_CHECK_STR(unit.symlinks[1], "/tmp/nexora-b.link");
+    NX_CHECK(!parse_socket_text("symlinkdup",
+                                "[Socket]\nListenStream=/tmp/nexora-link.sock\n"
+                                "Symlinks=/tmp/a /tmp/a\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "duplicate Symlinks") != NULL);
+    NX_CHECK(!parse_socket_text("symlinkrel",
+                                "[Socket]\nListenStream=/tmp/nexora-link.sock\n"
+                                "Symlinks=relative.link\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "requires absolute paths") != NULL);
+    NX_CHECK(!parse_socket_text("passbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "PassCredentials=yes\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "require a Unix path") != NULL);
     NX_CHECK(!parse_socket_text("userbad",
                                 "[Socket]\nListenStream=127.0.0.1:0\n"
                                 "SocketUser=root\n", &unit, &diag));

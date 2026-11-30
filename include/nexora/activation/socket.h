@@ -124,6 +124,10 @@ typedef struct {
     unsigned keep_alive_count;        /* TCP_KEEPCNT, 0 = unset */
     unsigned defer_accept_sec;        /* TCP_DEFER_ACCEPT */
     bool defer_accept_set;
+    bool pass_credentials; /* Unix: SO_PASSCRED */
+    bool pass_security;    /* Unix/SELinux: SO_PASSSEC */
+    char symlinks[4][NX_SOCKET_ADDR_MAX];
+    unsigned symlink_count;
     unsigned option_mask; /* duplicate detection for option extensions */
 
     /* Accept=yes (systemd / s6 super-server style): accept one connection
@@ -172,6 +176,7 @@ typedef struct {
     dev_t path_dev;
     ino_t path_ino;
     char unix_path[NX_SOCKET_ADDR_MAX];
+    unsigned symlinks_created; /* bitmask of Symlinks= entries created */
     unsigned port; /* TCP/UDP bound port, 0 for Unix */
     /* Non-NULL only while this endpoint is registered with nx-event. */
     nx_event_source *event_source;

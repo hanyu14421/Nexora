@@ -35,6 +35,9 @@ nx_error nx_activation_close(nx_activation *act)
             }
             rt->fd = -1;
         }
+        if (rt->unix_path[0] != '\0' && rt->unit_index < act->unit_count) {
+            nx_socket_symlinks_remove(&act->units[rt->unit_index], rt->unix_path, rt);
+        }
         if (rt->owns_path && rt->unix_path[0] != '\0') {
             /* Only the path this manager successfully bound is removed. Keep
              * the ownership record if unlink fails so a later close can retry. */

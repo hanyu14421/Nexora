@@ -43,6 +43,51 @@ static bool parse_netlink_family(const char *s, int *out)
     return false;
 }
 
+bool has_socket_endpoint(const nx_socket_unit *unit)
+{
+    size_t i;
+
+    for (i = 0; i < unit->endpoint_count; i++) {
+        nx_socket_kind kind = unit->endpoints[i].kind;
+
+        if (kind == NX_SOCKET_KIND_STREAM || kind == NX_SOCKET_KIND_DATAGRAM ||
+            kind == NX_SOCKET_KIND_SEQPACKET || kind == NX_SOCKET_KIND_NETLINK) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool has_unix_path_endpoint(const nx_socket_unit *unit)
+{
+    size_t i;
+
+    for (i = 0; i < unit->endpoint_count; i++) {
+        const nx_socket_endpoint *e = &unit->endpoints[i];
+
+        if (e->address[0] == '/' &&
+            (e->kind == NX_SOCKET_KIND_STREAM || e->kind == NX_SOCKET_KIND_DATAGRAM ||
+             e->kind == NX_SOCKET_KIND_SEQPACKET || e->kind == NX_SOCKET_KIND_FIFO)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool has_unix_stream_endpoint(const nx_socket_unit *unit)
+{
+    size_t i;
+
+    for (i = 0; i < unit->endpoint_count; i++) {
+        const nx_socket_endpoint *e = &unit->endpoints[i];
+
+        if (e->kind == NX_SOCKET_KIND_STREAM && e->address[0] == '/') {
+            return true;
+        }
+    }
+    return false;
+}
+
 nx_error nx_socket_config_add_endpoint(nx_socket_unit *unit, nx_socket_source source, nx_socket_kind kind,
                              const char *address, const char *provider, const char *provider_id,
                              int line, nx_unit_diag *diag)
