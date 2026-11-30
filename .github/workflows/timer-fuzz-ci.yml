@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: timer-fuzz-ci-\${{ github.ref }}
+  group: timer-fuzz-ci-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -27,7 +27,7 @@ jobs:
       - name: Select source ref
         uses: actions/checkout@v4
         with:
-          ref: \${{ inputs.ref || github.sha }}
+          ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
 
       - name: Install Clang and build tools
