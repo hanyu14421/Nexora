@@ -233,8 +233,24 @@ static time_t utc_next(const nx_calendar *cal, time_t after)
 
 time_t nx_calendar_next(const nx_calendar *calendar, time_t after)
 {
-    if (calendar == NULL) {
+    size_t i;
+    bool have_year = false;
+
+    if (calendar == NULL || calendar->months == 0 || calendar->hours == 0 ||
+        calendar->minutes == 0 || calendar->seconds == 0 ||
+        (!calendar->any_weekday && calendar->weekdays == 0)) {
         return (time_t)-1;
+    }
+    if (!calendar->any_year) {
+        for (i = 0; i < 4; i++) {
+            if (calendar->years[i] != 0) {
+                have_year = true;
+                break;
+            }
+        }
+        if (!have_year || calendar->year_end < CAL_YEAR_MIN) {
+            return (time_t)-1;
+        }
     }
     return calendar->utc ? utc_next(calendar, after) : local_next(calendar, after);
 }
