@@ -73,6 +73,7 @@ static void nx_test_fast_run_arms_both_triggers(void)
 
 static bool load_one(nx_manager *mgr, const char *root)
 {
+    nx_manager_init(mgr);
     char body[] = "[Service]\nType=simple\nExecStart=/bin/true\n";
     nx_unit_diag diag;
 
@@ -139,6 +140,7 @@ static void nx_test_manager_transition_log_bounded(void)
 
 static bool setup_timer(nx_manager *mgr, nx_timers *timers, const char *root)
 {
+    nx_manager_init(mgr);
     char service[] = "[Service]\nType=simple\nExecStart=/bin/true\nRestart=no\n";
     char timer[] = "[Timer]\nOnUnitActiveSec=5s\nOnUnitInactiveSec=5s\n"
                    "AccuracySec=0\nUnit=one\n";
@@ -163,6 +165,7 @@ static size_t trigger_index(const nx_timers *timers, nx_timer_trigger_kind kind)
 
 static bool setup_timer_snapshot(nx_manager *mgr, nx_timers *timers, const char *root)
 {
+    nx_manager_init(mgr);
     char service[] = "[Service]\nType=simple\nExecStart=/bin/true\nRestart=no\n";
     char timer[] = "[Timer]\nOnUnitActiveSec=5s\nOnUnitInactiveSec=5s\n"
                    "AccuracySec=0\nUnit=one\n";
@@ -175,6 +178,25 @@ static bool setup_timer_snapshot(nx_manager *mgr, nx_timers *timers, const char 
         return false;
     }
     return true;
+}
+
+static void nx_test_start_snapshot_arms_initial_stopped(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_timers timers;
+    size_t inactive;
+
+    if (!nx_tmp_make(root, sizeof(root), "timersnapshotstopped")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(setup_timer_snapshot(&mgr, &timers, root));
+    NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
+    inactive = trigger_index(&timers, NX_TIMER_TRIGGER_UNIT_INACTIVE);
+    NX_CHECK(inactive != SIZE_MAX);
+    NX_CHECK(timers.runtimes[0].triggers[inactive].scheduled);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
 static void nx_test_start_snapshot_does_not_arm_failed_before_running(void)
@@ -594,6 +616,7 @@ int main(void)
     NX_RUN(nx_test_multiple_timers_consume_same_transitions);
     NX_RUN(nx_test_lost_history_does_not_replay_old_inactive_after_running);
     NX_RUN(nx_test_manager_reinitialization_resets_timer_cursor);
+    NX_RUN(nx_test_start_snapshot_arms_initial_stopped);
     NX_RUN(nx_test_start_snapshot_does_not_arm_failed_before_running);
     NX_RUN(nx_test_start_snapshot_ignores_old_run_after_new_start_failure);
     NX_RUN(nx_test_start_snapshot_arms_after_real_run_exit);
