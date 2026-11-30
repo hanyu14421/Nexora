@@ -387,7 +387,9 @@ static void nx_test_lost_history_does_not_replay_old_inactive_after_running(void
     NX_CHECK(active != SIZE_MAX && inactive != SIZE_MAX);
     NX_CHECK(rt->active_observed);
     NX_CHECK(rt->triggers[active].scheduled);
-    NX_CHECK(!rt->triggers[inactive].scheduled);
+    /* The missed inactive event still gets its deadline, but it must not
+     * overwrite the newer RUNNING state reconstructed from sequence order. */
+    NX_CHECK(rt->triggers[inactive].scheduled);
     NX_CHECK_INT(rt->observed_active_seq, newest);
     NX_CHECK_INT(rt->observed_inactive_seq, 2);
     NX_CHECK_INT(rt->transition_cursor, newest);
