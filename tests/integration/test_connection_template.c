@@ -383,7 +383,6 @@ static int check_handler_scan_race_keeps_resources(void)
 
 int main(void)
 {
-    nx_manager_init(&mgr);
     char root[] = "/tmp/nx-template-XXXXXX";
     char units[300];
     char logs[300];
@@ -393,6 +392,7 @@ int main(void)
     char log_path[512];
     char helper[512];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     int sv[2];
     char buf[512];
