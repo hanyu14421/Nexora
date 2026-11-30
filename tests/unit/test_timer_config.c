@@ -118,6 +118,15 @@ static void nx_test_rejections(void)
                                &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "WakeSystem=yes") != NULL);
     NX_CHECK(!parse_timer_text("bad15", "[Timer]\nOnCalendar=*-*-* 25:00:00\n", &unit, &diag));
+    /* Regression: stepped values whose first value exceeds the field maximum
+     * must be rejected instead of producing an empty bitset and a long search. */
+    {
+        nx_calendar cal;
+        NX_CHECK_INT(nx_calendar_parse("*-*-* 7/2:7/5:72/2", &cal, &diag), NX_ERR_PARSE);
+        NX_CHECK_INT(nx_calendar_parse("*-*-* 7/2:7/5:60/2", &cal, &diag), NX_ERR_PARSE);
+        NX_CHECK_INT(nx_calendar_parse("*-*-* 24/2:00:00", &cal, &diag), NX_ERR_PARSE);
+        NX_CHECK_INT(nx_calendar_parse("*-*-* 00:60/2:00", &cal, &diag), NX_ERR_PARSE);
+    }
     NX_CHECK(parse_timer_text("nocc", "[Timer]\nOnClockChange=no\nOnTimezoneChange=no\n"
                                "OnActiveSec=1s\n", &unit, &diag));
     NX_CHECK_INT(unit.trigger_count, 1);
