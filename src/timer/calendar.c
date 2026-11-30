@@ -522,7 +522,7 @@ nx_error nx_calendar_parse(const char *text, nx_calendar *calendar, nx_unit_diag
         }
         fixed_date = !calendar->any_year;
     }
-    if (time == NULL) {
+    if (time == NULL && date == NULL) {
         (void)nx_calendar_set_shorthand("daily", calendar);
     }
     if (time != NULL && !parse_time(time, calendar, diag)) {
