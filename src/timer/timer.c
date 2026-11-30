@@ -21,186 +21,6 @@
 
 #define NX_CLOCK_JUMP_SEC 2
 
-static uint64_t clock_us(clockid_t id)
-{
-    struct timespec ts;
-
-    if (clock_gettime(id, &ts) != 0) {
-        return 0;
-    }
-    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
-}
-static uint64_t now_mono_us(void)
-{
-    return clock_us(CLOCK_MONOTONIC);
-}
-static uint64_t now_boot_us(void)
-{
-    return clock_us(CLOCK_BOOTTIME);
-}
-static uint64_t now_wall_us(void)
-{
-    return (uint64_t)time(NULL) * 1000000ULL;
-}
-static uint64_t add_delay(uint64_t base, uint64_t delay)
-{
-    if (delay > UINT64_MAX - base) {
-        return UINT64_MAX / 2;
-    }
-    return base + delay;
-}
-
-static uint64_t round_accuracy(uint64_t due, uint64_t accuracy)
-{
-    if (accuracy == 0 || due == 0) {
-        return due;
-    }
-    if (due > UINT64_MAX - accuracy) {
-        return due;
-    }
-    return ((due + accuracy - 1) / accuracy) * accuracy;
-}
-
-static bool state_is_inactive(nx_service_state state)
-{
-    return state == NX_SERVICE_STOPPED || state == NX_SERVICE_FAILED;
-}
-
-/* Wall-clock watermarks never move backwards. A backwards clock jump must not
- * make an already-persisted occurrence look uncommitted. */
-static time_t wall_high_water(nx_timer_runtime *rt, time_t wall_now)
-{
-    if (!rt->have_last_trigger || wall_now > rt->last_trigger_wall) {
-        rt->last_trigger_wall = wall_now;
-        rt->have_last_trigger = true;
-    }
-    return rt->last_trigger_wall;
-}
-
-static uint64_t hash_name(const char *name)
-{
-    uint64_t h = 1469598103934665603ULL;
-
-    while (*name != '\0') {
-        h ^= (uint64_t)(unsigned char)*name++;
-        h *= 1099511628211ULL;
-    }
-    return h;
-}
-
-static uint64_t next_random(void)
-{
-    static uint64_t state = 0;
-
-    if (state == 0) {
-        state = clock_us(CLOCK_MONOTONIC) ^ ((uint64_t)getpid() << 32) ^ 0x9e3779b97f4a7c15ULL;
-        if (state == 0) {
-            state = 1;
-        }
-    }
-    state ^= state << 13;
-    state ^= state >> 7;
-    state ^= state << 17;
-    return state;
-}
-
-static uint64_t random_span(uint64_t max) { return max == UINT64_MAX ? UINT64_MAX : max + 1; }
-
-static uint64_t random_offset(const nx_timer_unit *unit, nx_timer_runtime *rt)
-{
-    if (unit->randomized_delay_us == 0) return 0;
-    if (unit->fixed_random_delay) return rt->random_offset_us;
-    return next_random() % random_span(unit->randomized_delay_us);
-}
-
-uint64_t nx_timer_trigger_due(uint64_t base, const nx_timer_unit *unit, nx_timer_runtime *rt)
-{
-    return round_accuracy(add_delay(base, random_offset(unit, rt)), unit->accuracy_us);
-}
-
-static void schedule_calendar(const nx_timer_unit *unit, nx_timer_runtime *rt, size_t idx,
-                              uint64_t mono_now, time_t wall_now)
-{
-    nx_timer_trigger_runtime *slot = &rt->triggers[idx];
-    const nx_calendar *cal = &unit->triggers[idx].calendar;
-    time_t next = nx_calendar_next(cal, wall_now);
-
-    slot->scheduled = false;
-    slot->calendar = true;
-    if (unit->persistent && rt->have_last_trigger) {
-        time_t missed = nx_calendar_next(cal, rt->last_trigger_wall);
-        if (missed != (time_t)-1 && missed <= wall_now) {
-            slot->scheduled = true;
-            slot->calendar_wall = missed;
-            slot->due = nx_timer_trigger_due(mono_now, unit, rt);
-            return;
-        }
-    }
-    if (next == (time_t)-1) {
-        rt->elapsed = true;
-        return;
-    }
-    slot->calendar_wall = next;
-    slot->scheduled = true;
-    slot->due = nx_timer_trigger_due(add_delay(mono_now, (uint64_t)(next - wall_now) * 1000000ULL), unit,
-                            rt);
-}
-
-static void detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *rt,
-                                 uint64_t mono_now, time_t wall_now)
-{
-    long off = nx_timer_local_tz_offset(wall_now);
-    uint64_t tz_id = 0;
-    bool tz_ok = nx_timer_timezone_identity(&tz_id);
-    size_t i;
-
-    if (!rt->have_clock_baseline) {
-        rt->have_clock_baseline = true;
-        rt->last_wall = wall_now;
-        rt->last_mono = mono_now;
-        rt->last_tz_offset = off;
-        rt->last_tz_identity = tz_ok ? tz_id : 0;
-        rt->last_tz_identity_valid = tz_ok;
-        return;
-    }
-    {
-        int64_t wall_delta = (int64_t)wall_now - (int64_t)rt->last_wall;
-        int64_t mono_delta = mono_now >= rt->last_mono
-                                 ? (int64_t)((mono_now - rt->last_mono) / 1000000ULL)
-                                 : 0;
-        int64_t diff = wall_delta - mono_delta;
-        if (diff < 0) {
-            diff = -diff;
-        }
-        if (diff > NX_CLOCK_JUMP_SEC) {
-            for (i = 0; i < unit->trigger_count; i++) {
-                if (unit->triggers[i].kind == NX_TIMER_TRIGGER_CLOCK_CHANGE) {
-                    rt->triggers[i].scheduled = true;
-                    rt->triggers[i].due = mono_now;
-                    rt->triggers[i].calendar = false;
-                }
-            }
-        }
-    }
-    if (off != rt->last_tz_offset ||
-        (tz_ok && rt->last_tz_identity_valid && tz_id != rt->last_tz_identity)) {
-        for (i = 0; i < unit->trigger_count; i++) {
-            if (unit->triggers[i].kind == NX_TIMER_TRIGGER_TIMEZONE_CHANGE) {
-                rt->triggers[i].scheduled = true;
-                rt->triggers[i].due = mono_now;
-                rt->triggers[i].calendar = false;
-            }
-        }
-    }
-    rt->last_wall = wall_now;
-    rt->last_mono = mono_now;
-    rt->last_tz_offset = off;
-    if (tz_ok) {
-        rt->last_tz_identity = tz_id;
-        rt->last_tz_identity_valid = true;
-    }
-}
-
 nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
 {
     uint64_t mono_start;
@@ -249,10 +69,10 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
             return NX_ERR_INVALID_ARGUMENT;
         }
     }
-    mono_start = now_mono_us();
+    mono_start = nx_timer_now_mono_us();
     mono_now = mono_start;
-    boot_now = now_boot_us();
-    wall_now = (time_t)(now_wall_us() / 1000000ULL);
+    boot_now = nx_timer_now_boot_us();
+    wall_now = (time_t)(nx_timer_now_wall_us() / 1000000ULL);
     for (i = 0; i < timers->unit_count; i++) {
         nx_timer_unit *unit = &timers->units[i];
         nx_timer_runtime *rt = &timers->runtimes[i];
@@ -288,7 +108,7 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
         }
         if (unit->randomized_delay_us > 0 && unit->fixed_random_delay) {
             rt->random_offset_us =
-                hash_name(unit->name) % random_span(unit->randomized_delay_us);
+                nx_timer_hash_name(unit->name) % nx_timer_random_span(unit->randomized_delay_us);
         }
         rt->have_clock_baseline = true;
         rt->last_wall = wall_now;
@@ -299,7 +119,7 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
         for (j = 0; j < unit->trigger_count; j++) {
             nx_timer_trigger_kind kind = unit->triggers[j].kind;
             if (kind == NX_TIMER_TRIGGER_CALENDAR) {
-                schedule_calendar(unit, rt, j, mono_now, wall_now);
+                nx_timer_schedule_calendar(unit, rt, j, mono_now, wall_now);
             } else if (kind == NX_TIMER_TRIGGER_CLOCK_CHANGE ||
                        kind == NX_TIMER_TRIGGER_TIMEZONE_CHANGE) {
                 rt->triggers[j].scheduled = false;
@@ -315,7 +135,7 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
                  * older run's inactive edge. */
                 if ((state == NX_SERVICE_STOPPED && obs.last_active_seq == 0 &&
                      obs.last_inactive_seq == 0) ||
-                    (state_is_inactive(state) && obs.last_run_exit_seq != 0 &&
+                    (nx_timer_state_is_inactive(state) && obs.last_run_exit_seq != 0 &&
                      obs.last_run_exit_seq == obs.last_inactive_seq)) {
                     nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now,
                                                    obs.last_run_exit_ms * 1000ULL);
@@ -398,7 +218,7 @@ static void consume_trigger(nx_timers *timers, nx_timer_unit *unit, nx_timer_run
          * Otherwise the just-consumed missed occurrence is still <= wall_now
          * and is immediately queued again. The on-disk cursor is committed
          * separately, only after the start request is accepted. */
-        rt->commit_wall = wall_high_water(rt, wall_now);
+        rt->commit_wall = nx_timer_wall_high_water(rt, wall_now);
         rt->commit_pending = true;
         rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
     }
@@ -410,11 +230,11 @@ static void consume_trigger(nx_timers *timers, nx_timer_unit *unit, nx_timer_run
              * trigger that happened to fire first. */
             for (j = 0; j < unit->trigger_count; j++) {
                 if (unit->triggers[j].kind == NX_TIMER_TRIGGER_CALENDAR) {
-                    schedule_calendar(unit, rt, j, now, wall_now);
+                    nx_timer_schedule_calendar(unit, rt, j, now, wall_now);
                 }
             }
         } else {
-            schedule_calendar(unit, rt, idx, now, wall_now);
+            nx_timer_schedule_calendar(unit, rt, idx, now, wall_now);
         }
     }
 }
@@ -425,7 +245,7 @@ static void consume_trigger(nx_timers *timers, nx_timer_unit *unit, nx_timer_run
 int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer_runtime *rt,
                                 nx_error start_err, uint64_t now, time_t wall_now)
 {
-    time_t stamp_wall = wall_high_water(rt, wall_now);
+    time_t stamp_wall = nx_timer_wall_high_water(rt, wall_now);
     rt->commit_wall = stamp_wall;
     if (start_err == NX_OK && nx_timer_stamp_write(timers, unit, stamp_wall)) {
         rt->commit_pending = false;
@@ -447,12 +267,12 @@ int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer
 
 static void drive_manager_after_accept(nx_manager *mgr)
 {
-    uint64_t deadline = now_mono_us() + 1000000ULL;
+    uint64_t deadline = nx_timer_now_mono_us() + 1000000ULL;
 
     /* Preserve the synchronous nx_timers_poll contract: the caller observes
      * STARTING/RUNNING and transition-log effects before the poll returns.
      * The async variant intentionally skips this. */
-    while (nx_manager_job_count(mgr) > 0 && now_mono_us() < deadline) {
+    while (nx_manager_job_count(mgr) > 0 && nx_timer_now_mono_us() < deadline) {
         (void)nx_manager_poll(mgr, 1);
     }
 }
@@ -574,7 +394,7 @@ unsigned nx_timers_next_delay_ms(const nx_timers *timers, unsigned cap_ms)
     if (timers == NULL || !timers->started) {
         return cap_ms;
     }
-    now = now_mono_us();
+    now = nx_timer_now_mono_us();
     for (i = 0; i < timers->unit_count; i++) {
         const nx_timer_runtime *rt = &timers->runtimes[i];
         size_t j;
@@ -618,13 +438,13 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
         (void)snprintf(timers->last_error, sizeof(timers->last_error), "timers are not started");
         return NX_ERR_INVALID_ARGUMENT;
     }
-    started_at = now_mono_us();
+    started_at = nx_timer_now_mono_us();
     deadline = started_at + (uint64_t)timeout_ms * 1000ULL;
     mono_start = started_at;
-    boot_now = now_boot_us();
+    boot_now = nx_timer_now_boot_us();
     for (;;) {
-        uint64_t now = now_mono_us();
-        time_t wall_now = (time_t)(now_wall_us() / 1000000ULL);
+        uint64_t now = nx_timer_now_mono_us();
+        time_t wall_now = (time_t)(nx_timer_now_wall_us() / 1000000ULL);
         size_t index = 0;
         size_t trigger = 0;
         uint64_t due = 0;
@@ -635,7 +455,7 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
             nx_timer_unit *unit = &timers->units[i];
             nx_timer_runtime *rt = &timers->runtimes[i];
             nx_timer_observe_service(mgr, unit, rt, mono_start, boot_now, now);
-            detect_clock_changes(unit, rt, now, wall_now);
+            nx_timer_detect_clock_changes(unit, rt, now, wall_now);
         }
         if (earliest_due(timers, now, &index, &trigger, &due)) {
             nx_timer_unit *unit = &timers->units[index];

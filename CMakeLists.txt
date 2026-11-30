@@ -219,6 +219,7 @@ set(NEXORA_SERVICE_SOURCES
     src/service/manager-plan.c
     src/service/job.c
     src/service/manager-token.c
+    src/service/manager-token-ops.c
     src/service/manager-process.c
     src/service/manager-stop.c
     src/service/manager-reload.c
@@ -264,6 +265,7 @@ set(NEXORA_TIMER_SOURCES
     src/timer/calendar-shorthand.c
     src/timer/timer-config.c
     src/timer/timezone.c
+    src/timer/timer-clock.c
     src/timer/timer.c
     src/timer/timer-schedule.c
     src/timer/timer-stamp.c
