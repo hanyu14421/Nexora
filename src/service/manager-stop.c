@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "manager_internal.h"
+#include "process_internal.h"
 
 #include <signal.h>
 #include <stdatomic.h>
@@ -423,6 +424,15 @@ nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool releas
             (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
                            "stop of '%s' did not complete", name);
         }
+        return NX_ERR_IO;
+    }
+    /* A stopped service table is not sufficient if spawn-abort cleanup still
+     * owns a child or containment object. Keep the manager alive so poll() can
+     * retry that cleanup; callers must not reinitialize this storage yet. */
+    (void)nx_proc_pending_cleanup_step();
+    if (nx_proc_pending_cleanup_count() != 0) {
+        (void)snprintf(mgr->cleanup_error, sizeof(mgr->cleanup_error),
+                       "pending child/containment cleanup remains; manager lifetime retained");
         return NX_ERR_IO;
     }
     nx_mgr_drain_outputs(mgr);
