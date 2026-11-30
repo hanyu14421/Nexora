@@ -4,9 +4,6 @@ name: fuzz-ci
 # This workflow intentionally does not run the build matrix, sanitizers,
 # static analyzers, distro jobs, or the regular test suite.
 on:
-  push:
-    branches:
-      - chatgpt-deep-ci
   workflow_dispatch:
     inputs:
       ref:
@@ -44,20 +41,20 @@ jobs:
         run: |
           set -euo pipefail
           clang --version
-          cmake -S . -B build-fuzz -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_C_COMPILER=clang \
-            -DNEXORA_WERROR=ON \
-            -DNEXORA_LTO=OFF \
-            -DNEXORA_BUILD_TESTS=OFF \
+          cmake -S . -B build-fuzz -G Ninja \\
+            -DCMAKE_BUILD_TYPE=Debug \\
+            -DCMAKE_C_COMPILER=clang \\
+            -DNEXORA_WERROR=ON \\
+            -DNEXORA_LTO=OFF \\
+            -DNEXORA_BUILD_TESTS=OFF \\
             -DNEXORA_BUILD_FUZZERS=ON
 
       - name: Build fuzz targets only
         run: |
-          cmake --build build-fuzz --parallel 2 --target \
-            nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions \
-            nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar \
-            nx-fuzz-fdholder-wire nx-fuzz-ipc-command nx-fuzz-socket-import \
+          cmake --build build-fuzz --parallel 2 --target \\
+            nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions \\
+            nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar \\
+            nx-fuzz-fdholder-wire nx-fuzz-ipc-command nx-fuzz-socket-import \\
             nx-fuzz-recovery-requests nx-fuzz-manager-policy
 
       - name: Run bounded fuzz campaigns
@@ -75,64 +72,64 @@ jobs:
             echo "kernel=$(uname -sr)"
           } > evidence/metadata.txt
 
-          ./build-fuzz/nx-fuzz-unit evidence/corpus/unit \
-            -max_len=32768 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-unit evidence/corpus/unit \\
+            -max_len=32768 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-mountinfo evidence/corpus/mountinfo \
-            -max_len=65536 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-mountinfo evidence/corpus/mountinfo \\
+            -max_len=65536 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-lifecycle evidence/corpus/lifecycle \
-            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-lifecycle evidence/corpus/lifecycle \\
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-timer-transitions evidence/corpus/timer-transitions \
-            -max_len=512 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-timer-transitions evidence/corpus/timer-transitions \\
+            -max_len=512 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-event-bus evidence/corpus/event-bus \
-            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-event-bus evidence/corpus/event-bus \\
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-cgroup evidence/corpus/cgroup \
-            -max_len=65536 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-cgroup evidence/corpus/cgroup \\
+            -max_len=65536 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-calendar evidence/corpus/calendar \
-            -max_len=191 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-calendar evidence/corpus/calendar \\
+            -max_len=191 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-fdholder-wire evidence/corpus/fdholder-wire \
-            -max_len=4102 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-fdholder-wire evidence/corpus/fdholder-wire \\
+            -max_len=4102 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-ipc-command evidence/corpus/ipc \
-            -max_len=511 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-ipc-command evidence/corpus/ipc \\
+            -max_len=511 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-socket-import evidence/corpus/socket-import \
-            -max_len=128 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-socket-import evidence/corpus/socket-import \\
+            -max_len=128 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-recovery-requests evidence/corpus/recovery \
-            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-recovery-requests evidence/corpus/recovery \\
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-manager-policy evidence/corpus/manager-policy \
-            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
+          ./build-fuzz/nx-fuzz-manager-policy evidence/corpus/manager-policy \\
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \\
+            -max_total_time=1200 -print_final_stats=1 \\
             -artifact_prefix=evidence/fuzz-artifacts/
 
       - name: Upload Fuzz evidence and crash artifacts
