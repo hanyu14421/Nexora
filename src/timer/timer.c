@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <limits.h>
 #include <unistd.h>
 
 #ifndef CLOCK_BOOTTIME
@@ -220,7 +221,7 @@ static void consume_trigger(nx_timers *timers, nx_timer_unit *unit, nx_timer_run
          * separately, only after the start request is accepted. */
         rt->commit_wall = nx_timer_wall_high_water(rt, wall_now);
         rt->commit_pending = true;
-        rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+        rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
     }
     if (unit->triggers[idx].kind == NX_TIMER_TRIGGER_CALENDAR) {
         if (unit->persistent) {
@@ -256,7 +257,7 @@ int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer
      * restart (or the retry loop) can recover it. */
     rt->commit_pending = true;
     rt->commit_wall = stamp_wall;
-    rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+    rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
     if (start_err == NX_OK) {
         rt->persistence_degraded = true;
         (void)snprintf(timers->last_error, sizeof(timers->last_error),
@@ -267,7 +268,7 @@ int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer
 
 static void drive_manager_after_accept(nx_manager *mgr)
 {
-    uint64_t deadline = nx_timer_now_mono_us() + 1000000ULL;
+    uint64_t deadline = nx_timer_add_delay(nx_timer_now_mono_us(), 1000000ULL);
 
     /* Preserve the synchronous nx_timers_poll contract: the caller observes
      * STARTING/RUNNING and transition-log effects before the poll returns.
@@ -350,7 +351,7 @@ static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now,
                 rt->commit_accepted = false;
                 rt->persistence_degraded = false;
             } else {
-                rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+                rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
                 rt->persistence_degraded = true;
                 (void)snprintf(timers->last_error, sizeof(timers->last_error),
                                "cannot write persistent stamp for '%s' (retrying)",
@@ -369,14 +370,14 @@ static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now,
                     rt->persistence_degraded = false;
                     continue;
                 }
-                rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+                rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
                 rt->persistence_degraded = true;
                 (void)snprintf(timers->last_error, sizeof(timers->last_error),
                                "cannot write persistent stamp for '%s' (retrying)",
                                unit->name);
                 continue;
             }
-            rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+            rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
             (void)snprintf(timers->last_error, sizeof(timers->last_error),
                            "persistent timer '%s' could not start '%s': %s (retrying)",
                            unit->name, unit->service, nx_error_name(err));
@@ -410,7 +411,12 @@ unsigned nx_timers_next_delay_ms(const nx_timers *timers, unsigned cap_ms)
             next = rt->commit_retry_ms;
         }
     }
-    if (next == UINT64_MAX || next <= now) {
+    if (next == UINT64_MAX) {
+        /* No scheduled trigger or pending commit: sleep for the caller's
+         * full cap instead of waking immediately. */
+        return cap_ms;
+    }
+    if (next <= now) {
         return 0;
     }
     delay = (next - now) / 1000ULL;
@@ -439,7 +445,7 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
         return NX_ERR_INVALID_ARGUMENT;
     }
     started_at = nx_timer_now_mono_us();
-    deadline = started_at + (uint64_t)timeout_ms * 1000ULL;
+    deadline = nx_timer_add_delay(started_at, (uint64_t)timeout_ms * 1000ULL);
     mono_start = started_at;
     boot_now = nx_timer_now_boot_us();
     for (;;) {
@@ -487,7 +493,7 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
                     rt->commit_accepted = false;
                     rt->commit_pending = true;
                     rt->commit_wall = wall_now;
-                    rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+                    rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
                 }
                 if (start_err != NX_OK) {
                     (void)snprintf(timers->last_error, sizeof(timers->last_error),
@@ -500,7 +506,10 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
         if (timeout_ms == 0 || now >= deadline) {
             return NX_OK;
         }
-        remaining_ms = (unsigned)((deadline - now) / 1000ULL);
+        {
+            uint64_t remain = (deadline - now) / 1000ULL;
+            remaining_ms = remain > UINT_MAX ? UINT_MAX : (unsigned)remain;
+        }
         if (remaining_ms == 0) {
             remaining_ms = 1;
         }

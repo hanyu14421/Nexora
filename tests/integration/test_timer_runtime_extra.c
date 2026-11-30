@@ -159,6 +159,12 @@ static void nx_test_stop_restart_uses_new_generation(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+static long fake_zero_offset(time_t now)
+{
+    (void)now;
+    return 0;
+}
+
 static void nx_test_calendar_rebase_on_wall_jump(void)
 {
     nx_timer_unit unit;
@@ -179,6 +185,7 @@ static void nx_test_calendar_rebase_on_wall_jump(void)
     rt.last_wall = wall_base;
     rt.last_mono = mono_base;
     rt.last_tz_identity_valid = false;
+    nx_timer_set_tz_offset_hook(fake_zero_offset);
 
     /* Forward +5s wall jump after +1s monotonic: the remaining deadline
      * drops from 10s to 5s, landing at mono_base + 6s. */
@@ -194,6 +201,99 @@ static void nx_test_calendar_rebase_on_wall_jump(void)
     NX_CHECK_INT(rt.triggers[0].due, mono_base + 17000000ULL);
     NX_CHECK(rt.triggers[0].scheduled);
     NX_CHECK_INT(rt.triggers[0].calendar_wall, wall_base + 10);
+    nx_timer_set_tz_offset_hook(NULL);
+}
+
+static long fake_plus4_offset(time_t now)
+{
+    (void)now;
+    return 4 * 3600;
+}
+
+static void nx_test_timezone_offset_recalculates_calendar(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_timers timers;
+    nx_timer_unit *unit;
+    nx_timer_runtime *rt;
+    const time_t wall_base = (time_t)1700006400; /* 2023-11-15 00:00 UTC */
+    const uint64_t mono_base = 1000000ULL;
+    time_t before;
+    time_t after;
+    const char *old_tz = getenv("TZ");
+
+    if (!nx_tmp_make(root, sizeof(root), "timertzcal")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(setenv("TZ", "UTC0", 1) == 0);
+    tzset();
+    NX_CHECK(setup_units(root, "sleeper", "/bin/sleep 1", "sleeper",
+                         "[Timer]\nOnCalendar=*-*-* 00:00:00\nUnit=sleeper\n"));
+    if (!prepare(&mgr, &timers, root)) {
+        NX_CHECK(false);
+        nx_timer_set_tz_offset_hook(NULL);
+        nx_manager_shutdown(&mgr);
+        return;
+    }
+    unit = &timers.units[0];
+    rt = &timers.runtimes[0];
+    NX_CHECK_INT(unit->trigger_count, 1);
+    NX_CHECK_INT(unit->triggers[0].kind, NX_TIMER_TRIGGER_CALENDAR);
+    nx_timer_schedule_calendar(unit, rt, 0, mono_base, wall_base);
+    before = rt->triggers[0].calendar_wall;
+
+    rt->have_clock_baseline = true;
+    rt->last_wall = wall_base;
+    rt->last_mono = mono_base;
+    rt->last_tz_offset = 0;
+    rt->last_tz_identity_valid = false;
+    NX_CHECK(setenv("TZ", "XXX-4", 1) == 0);
+    tzset();
+    nx_timer_set_tz_offset_hook(fake_plus4_offset);
+    nx_timer_detect_clock_changes(unit, rt, mono_base + 1000000ULL, wall_base + 1);
+    after = rt->triggers[0].calendar_wall;
+    NX_CHECK(after != before);
+    NX_CHECK_INT(before - after, 4 * 3600);
+    NX_CHECK(rt->triggers[0].scheduled);
+    NX_CHECK(rt->triggers[0].calendar);
+
+    nx_timer_set_tz_offset_hook(NULL);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    if (old_tz != NULL) {
+        (void)setenv("TZ", old_tz, 1);
+    } else {
+        (void)unsetenv("TZ");
+    }
+    tzset();
+}
+
+static void nx_test_timer_arithmetic_saturates(void)
+{
+    NX_CHECK_INT(nx_timer_add_delay(UINT64_MAX - 5, 10), UINT64_MAX);
+    NX_CHECK_INT(nx_timer_round_accuracy(UINT64_MAX - 10, 1000000),
+                 UINT64_MAX - 10);
+}
+
+static void nx_test_idle_timer_uses_full_cap(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_timers timers;
+
+    if (!nx_tmp_make(root, sizeof(root), "timeridle")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(setup_units(root, "sleeper", "/bin/sleep 1", "sleeper",
+                         "[Timer]\nOnClockChange=yes\nUnit=sleeper\n"));
+    if (!prepare(&mgr, &timers, root)) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK_INT(nx_timers_next_delay_ms(&timers, 1000), 1000);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
 int main(void)
@@ -204,5 +304,8 @@ int main(void)
     NX_RUN(nx_test_unit_active_uses_activation_time);
     NX_RUN(nx_test_stop_restart_uses_new_generation);
     NX_RUN(nx_test_calendar_rebase_on_wall_jump);
+    NX_RUN(nx_test_timezone_offset_recalculates_calendar);
+    NX_RUN(nx_test_timer_arithmetic_saturates);
+    NX_RUN(nx_test_idle_timer_uses_full_cap);
     NX_TEST_END();
 }

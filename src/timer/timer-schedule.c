@@ -8,7 +8,7 @@
 static uint64_t schedule_add_delay(uint64_t base, uint64_t delay)
 {
     if (delay > UINT64_MAX - base) {
-        return UINT64_MAX / 2;
+        return UINT64_MAX;
     }
     return base + delay;
 }
