@@ -139,6 +139,43 @@ void nx_timer_schedule_calendar(const nx_timer_unit *unit, nx_timer_runtime *rt,
                             rt);
 }
 
+static uint64_t shift_due_us(uint64_t due, int64_t delta)
+{
+    if (delta < 0) {
+        uint64_t back = (uint64_t)(-delta);
+        return due > back ? due - back : 0;
+    }
+    if (due > UINT64_MAX - (uint64_t)delta) {
+        return UINT64_MAX / 2;
+    }
+    return due + (uint64_t)delta;
+}
+
+void nx_timer_rebase_calendar_deadlines(const nx_timer_unit *unit, nx_timer_runtime *rt,
+                                        uint64_t mono_now, time_t wall_now)
+{
+    int64_t wall_delta_us = ((int64_t)wall_now - (int64_t)rt->last_wall) * 1000000LL;
+    int64_t mono_delta_us = (int64_t)(mono_now - rt->last_mono);
+    int64_t shift_us = mono_delta_us - wall_delta_us;
+    size_t i;
+
+    for (i = 0; i < unit->trigger_count; i++) {
+        nx_timer_trigger_runtime *slot = &rt->triggers[i];
+        if (unit->triggers[i].kind != NX_TIMER_TRIGGER_CALENDAR ||
+            !slot->scheduled || !slot->calendar) {
+            continue;
+        }
+        /* Preserve the absolute wall-clock deadline while the monotonic
+         * clock keeps running. A forward jump that passes the deadline
+         * leaves due <= now so the next poll fires the missed occurrence;
+         * a backward jump extends it instead of firing early. */
+        slot->due = shift_due_us(slot->due, shift_us);
+        if (slot->due <= mono_now) {
+            slot->due = mono_now;
+        }
+    }
+}
+
 void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *rt,
                                  uint64_t mono_now, time_t wall_now)
 {
@@ -166,6 +203,7 @@ void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *
             diff = -diff;
         }
         if (diff > NX_CLOCK_JUMP_SEC) {
+            nx_timer_rebase_calendar_deadlines(unit, rt, mono_now, wall_now);
             for (i = 0; i < unit->trigger_count; i++) {
                 if (unit->triggers[i].kind == NX_TIMER_TRIGGER_CLOCK_CHANGE) {
                     rt->triggers[i].scheduled = true;
