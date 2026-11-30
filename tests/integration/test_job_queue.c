@@ -145,7 +145,7 @@ static void nx_test_reload_rejects_live_manager(void)
         return;
     }
     NX_CHECK(nx_tmp_write(root, "app.service",
-                          "[Service]\\nType=simple\\nExecStart=/bin/sleep 30\\n"
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
                           "TimeoutStopSec=2\\n"));
     nx_manager_init(&mgr);
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
