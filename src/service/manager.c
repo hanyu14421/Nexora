@@ -15,6 +15,11 @@
 
 #define NX_GROUP_KILL_MAX_ATTEMPTS 3u
 
+/* Distinguishes a reloaded manager from the previous lifetime even when the
+ * same nx_manager storage and service names are reused. The manager is
+ * single-threaded, so allocation is intentionally local and lock-free. */
+static uint64_t nx_manager_incarnation_next = 1;
+
 nx_service *nx_mgr_find_service(nx_manager *mgr, const char *name)
 {
     size_t i;
@@ -38,6 +43,10 @@ void nx_manager_init(nx_manager *mgr)
         return;
     }
     memset(mgr, 0, sizeof(*mgr));
+    mgr->incarnation = nx_manager_incarnation_next;
+    if (nx_manager_incarnation_next != UINT64_MAX) {
+        nx_manager_incarnation_next++;
+    }
     for (i = 0; i < NX_UNIT_MAX; i++) {
         nx_output_init(&mgr->services[i].output);
     }
@@ -45,43 +54,6 @@ void nx_manager_init(nx_manager *mgr)
         nx_output_init(&mgr->instances[i].output);
     }
     nx_mgr_jobs_init(mgr);
-}
-
-nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *diag)
-{
-    nx_unit units[NX_UNIT_MAX];
-    size_t count = 0;
-    size_t i;
-    nx_error err;
-
-    if (mgr == NULL || dir == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    nx_manager_init(mgr);
-    err = nx_unit_load_dir(dir, units, NX_UNIT_MAX, &count, diag);
-    if (err != NX_OK) {
-        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s", nx_unit_diag_message(diag));
-        return err;
-    }
-    for (i = 0; i < count; i++) {
-        nx_service *svc = &mgr->services[i];
-        memset(svc, 0, sizeof(*svc));
-        nx_output_init(&svc->output);
-        svc->unit = units[i];
-        svc->owner = mgr;
-        svc->last_exit_code = -1;
-        nx_proc_init(&svc->exec_stop);
-        nx_lifecycle_init(&svc->life, NX_SERVICE_STOPPED, nx_mgr_now_ms(), "loaded");
-    }
-    mgr->count = count;
-    err = nx_service_graph_build(&mgr->graph, units, count, diag);
-    if (err != NX_OK) {
-        mgr->count = 0;
-        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s",
-                       nx_unit_diag_message(diag));
-        return err;
-    }
-    return NX_OK;
 }
 
 size_t nx_manager_count(const nx_manager *mgr)

@@ -91,10 +91,13 @@ typedef struct {
     unsigned activation_rearm_count;
 } nx_runtime;
 
+/* Initial construction only. Do not call on a loaded/started runtime;
+ * use nx_runtime_stop() and nx_runtime_close() before loading a new lifetime. */
 void nx_runtime_init(nx_runtime *runtime);
 
 /* Parse Service, Socket and Timer units, validate that every Socket/Timer
- * points at a loaded service, and configure the log/control paths. */
+ * points at a loaded service, and configure the log/control paths. A second
+ * load on an existing runtime is rejected; close the previous lifetime first. */
 nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *state_dir,
                          const char *log_path, const char *control_path);
 

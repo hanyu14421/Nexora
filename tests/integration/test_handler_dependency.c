@@ -44,6 +44,7 @@ int main(void)
     char file[400];
     char text[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     nx_activation_packet pkt;
     int sv[2];

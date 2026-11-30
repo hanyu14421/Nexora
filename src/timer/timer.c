@@ -258,9 +258,12 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
         state = obs.state;
         memset(rt, 0, sizeof(*rt));
         rt->have_service_state = true;
+        rt->service_incarnation = obs.incarnation;
         rt->transition_cursor = obs.transition_seq;
         rt->observed_active_ms = obs.last_active_ms;
         rt->observed_inactive_ms = obs.last_inactive_ms;
+        rt->observed_active_seq = obs.last_active_seq;
+        rt->observed_inactive_seq = obs.last_inactive_seq;
         rt->active_observed = state == NX_SERVICE_RUNNING;
         if (unit->persistent) {
             int stamp_state = nx_timer_stamp_read(timers, unit, &rt->last_trigger_wall);
@@ -295,9 +298,16 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
                                                    obs.state_since_ms * 1000ULL);
                 }
             } else if (kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
-                if (state_is_inactive(state)) {
+                /* Preserve the initial STOPPED snapshot: it is the
+                 * timer's first activation opportunity, not a completed run.
+                 * FAILED (including a later failed restart) must not reuse an
+                 * older run's inactive edge. */
+                if ((state == NX_SERVICE_STOPPED && obs.last_active_seq == 0 &&
+                     obs.last_inactive_seq == 0) ||
+                    (state_is_inactive(state) && obs.last_run_exit_seq != 0 &&
+                     obs.last_run_exit_seq == obs.last_inactive_seq)) {
                     nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now,
-                                                   obs.state_since_ms * 1000ULL);
+                                                   obs.last_run_exit_ms * 1000ULL);
                 }
             } else {
                 nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now, 0);

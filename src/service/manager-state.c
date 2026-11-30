@@ -51,8 +51,16 @@ bool nx_mgr_set_state(nx_service *svc, nx_service_state to, const char *reason)
         }
         if (to == NX_SERVICE_RUNNING) {
             svc->last_active_ms = now;
+            svc->last_active_seq = svc->transition_seq;
+            svc->has_run_since_inactive = true;
         } else if (to == NX_SERVICE_STOPPED || to == NX_SERVICE_FAILED) {
             svc->last_inactive_ms = now;
+            svc->last_inactive_seq = svc->transition_seq;
+            if (svc->has_run_since_inactive) {
+                svc->last_run_exit_ms = now;
+                svc->last_run_exit_seq = svc->transition_seq;
+                svc->has_run_since_inactive = false;
+            }
         }
         if (to == NX_SERVICE_RUNNING && !svc->stop_queued) {
             nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
@@ -102,6 +110,11 @@ bool nx_manager_service_observation(const nx_manager *mgr, const char *name,
     out->transition_seq = svc->transition_seq;
     out->last_active_ms = svc->last_active_ms;
     out->last_inactive_ms = svc->last_inactive_ms;
+    out->last_active_seq = svc->last_active_seq;
+    out->last_inactive_seq = svc->last_inactive_seq;
+    out->last_run_exit_ms = svc->last_run_exit_ms;
+    out->last_run_exit_seq = svc->last_run_exit_seq;
+    out->incarnation = mgr->incarnation;
     return true;
 }
 
@@ -124,10 +137,11 @@ size_t nx_manager_transitions_since(const nx_manager *mgr, const char *name,
                 ? svc->transition_seq
                 : NX_SERVICE_TRANSITION_LOG;
     oldest = svc->transition_seq - count + 1u;
-    if (after_seq + 1u < oldest && lost != NULL) {
+    /* Avoid wrapping after_seq == UINT64_MAX. oldest is always >= 1 here. */
+    if (after_seq < oldest - 1u && lost != NULL) {
         *lost = true;
     }
-    for (uint64_t seq = oldest; seq <= svc->transition_seq; seq++) {
+    for (uint64_t seq = oldest;; seq++) {
         size_t idx = (svc->transition_next + NX_SERVICE_TRANSITION_LOG -
                       count + (size_t)(seq - oldest)) %
                      NX_SERVICE_TRANSITION_LOG;
@@ -135,15 +149,15 @@ size_t nx_manager_transitions_since(const nx_manager *mgr, const char *name,
             if (lost != NULL) {
                 *lost = true;
             }
-            continue;
+        } else if (seq > after_seq) {
+            if (copied < max) {
+                out[copied++] = svc->transitions[idx];
+            } else if (lost != NULL) {
+                *lost = true;
+            }
         }
-        if (seq <= after_seq) {
-            continue;
-        }
-        if (copied < max) {
-            out[copied++] = svc->transitions[idx];
-        } else if (lost != NULL) {
-            *lost = true;
+        if (seq == svc->transition_seq) {
+            break;
         }
     }
     return copied;

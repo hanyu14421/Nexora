@@ -44,6 +44,7 @@ int main(void)
     char log_path[512];
     char helper[512];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_activation act;
     nx_unit_diag diag;
     nx_activation_request req;

@@ -65,7 +65,6 @@ static int check_leader_exit_group_supervised(void)
     nx_activation_packet pkt;
     int sv[2];
     size_t i;
-
     CHECK(mkdtemp(root) != NULL);
     (void)snprintf(units, sizeof(units), "%s/units", root);
     (void)snprintf(logs, sizeof(logs), "%s/logs", root);
@@ -392,6 +391,7 @@ int main(void)
     char log_path[512];
     char helper[512];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     int sv[2];
     char buf[512];

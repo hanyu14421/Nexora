@@ -22,6 +22,7 @@ static void nx_test_stop_dependent_failure_blocks_target(void)
 {
     char root[256];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     nx_service *a;
     nx_service *b;
@@ -72,6 +73,7 @@ static void nx_test_nested_stop_failure_blocks_chain(void)
 {
     char root[256];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     nx_service *a;
     nx_service *b;

@@ -135,26 +135,6 @@ static void runtime_emit(nx_runtime *runtime, nx_event_type type, const char *mo
     (void)nx_event_bus_publish(&runtime->log_events, event);
 }
 
-void nx_runtime_init(nx_runtime *runtime)
-{
-    size_t i;
-
-    if (runtime == NULL) {
-        return;
-    }
-    memset(runtime, 0, sizeof(*runtime));
-    nx_manager_init(&runtime->manager);
-    nx_activation_init(&runtime->activation);
-    nx_timers_init(&runtime->timers);
-    nx_event_bus_init(&runtime->events);
-    nx_event_bus_init(&runtime->log_events);
-    nx_log_init(&runtime->log);
-    nx_ipc_init(&runtime->ipc);
-    for (i = 0; i < NX_UNIT_MAX; i++) {
-        runtime->last_state[i] = NX_SERVICE_STOPPED;
-    }
-}
-
 nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *state_dir,
                          const char *log_path, const char *control_path)
 {
@@ -162,6 +142,11 @@ nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *
 
     if (runtime == NULL || unit_dir == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    /* runtime_init() is construction-only. Never memset a loaded runtime:
+     * doing so would orphan listener, timer, IPC, log and manager ownership. */
+    if (runtime->loaded || runtime->started || runtime->stopping) {
+        return NX_ERR_CONFLICT;
     }
     nx_runtime_init(runtime);
     (void)snprintf(runtime->unit_dir, sizeof(runtime->unit_dir), "%s", unit_dir);
@@ -559,9 +544,15 @@ nx_error nx_runtime_stop(nx_runtime *runtime)
 
 void nx_runtime_close(nx_runtime *runtime)
 {
+    nx_error manager_err;
+
     if (runtime == NULL) {
         return;
     }
+    /* Stop every source of new work before attempting service teardown. If
+     * process/containment cleanup cannot be confirmed, retain the manager's
+     * output pipes and log sink so the old lifetime remains diagnosable and
+     * can continue to be polled/retried by the caller. */
     {
         nx_error close_err = nx_ipc_close(&runtime->ipc);
         if (close_err != NX_OK) {
@@ -569,32 +560,29 @@ void nx_runtime_close(nx_runtime *runtime)
         }
     }
     {
-        nx_error close_err = nx_activation_close(&runtime->activation);
-        if (close_err != NX_OK) {
+        nx_error stop_err = nx_timers_stop(&runtime->timers);
+        if (stop_err != NX_OK) {
+            set_error(runtime, nx_timers_error(&runtime->timers));
+        }
+        stop_err = nx_activation_close(&runtime->activation);
+        if (stop_err != NX_OK) {
             set_error(runtime, nx_activation_error(&runtime->activation));
         }
     }
-    nx_manager_close_outputs(&runtime->manager);
-    nx_log_close(&runtime->log);
-    runtime->started = false;
-    runtime->loaded = false;
-}
 
-void nx_runtime_set_log_filter(nx_runtime *runtime, nx_log_level min_level,
-                               const char *unit_filter, const char *module_filter)
-{
-    if (runtime == NULL) {
+    manager_err = nx_manager_shutdown(&runtime->manager);
+    if (manager_err != NX_OK) {
+        set_error(runtime, nx_manager_error_message(&runtime->manager));
+        runtime->started = false;
+        runtime->stopping = true;
         return;
     }
-    nx_log_set_filter(&runtime->log, min_level, unit_filter, module_filter);
-}
 
-size_t nx_runtime_service_count(const nx_runtime *runtime)
-{
-    return runtime == NULL ? 0 : nx_manager_service_count(&runtime->manager);
-}
-
-const char *nx_runtime_error(const nx_runtime *runtime)
-{
-    return runtime == NULL ? "" : runtime->last_error;
+    (void)nx_event_bus_drain_log(&runtime->log_events, &runtime->log, 64);
+    nx_manager_close_outputs(&runtime->manager);
+    nx_manager_set_log_sink(&runtime->manager, NULL);
+    nx_log_close(&runtime->log);
+    runtime->started = false;
+    runtime->stopping = false;
+    runtime->loaded = false;
 }

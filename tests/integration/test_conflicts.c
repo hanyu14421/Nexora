@@ -23,6 +23,7 @@ static void nx_test_conflicts_stop_failure_blocks_start(void)
     char root[256];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     nx_service *a;
     nx_service *b;
@@ -89,6 +90,7 @@ static void nx_test_conflicts_start_is_async_in_poll(void)
 {
     char root[256];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     nx_service *a;
     nx_service *b;
@@ -150,6 +152,7 @@ static void nx_test_conflicts_reject_plan_with_both_units(void)
 {
     char root[256];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     nx_service *a;
     nx_service *b;

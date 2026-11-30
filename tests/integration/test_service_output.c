@@ -559,6 +559,7 @@ static void nx_test_runtime_wires_service_sink(void)
                           "[Service]\nType=simple\n"
                           "ExecStart=/bin/sh -c 'echo runtime-out; sleep 30'\n"
                           "TimeoutStopSec=2\n"));
+    nx_runtime_init(&runtime);
     NX_CHECK_INT(nx_runtime_load(&runtime, root, state, log_path, control), NX_OK);
     NX_CHECK_INT(nx_manager_start(&runtime.manager, "app"), NX_OK);
     NX_CHECK(wait_log(&runtime.manager, log_path, "\"msg\":\"runtime-out\""));

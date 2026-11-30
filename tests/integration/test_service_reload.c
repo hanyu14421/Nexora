@@ -104,6 +104,7 @@ static void nx_test_reload_is_outside_the_state_machine(void)
     char unit[1024];
     char marker[300];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     nx_service *svc;
     pid_t main_pid;
@@ -161,6 +162,7 @@ static void nx_test_parallel_reload_cycles(void)
     char root[256];
     char unit[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     pid_t pids[3];
     int before;
@@ -223,6 +225,7 @@ static void nx_test_reload_does_not_starve_peer(void)
     char root[256];
     char unit[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
 
     if (!nx_tmp_make(root, sizeof(root), "reloadfair")) {
@@ -257,6 +260,7 @@ static void nx_test_reload_failure_keeps_service_running(void)
     char root[256];
     char unit[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
 
     if (!nx_tmp_make(root, sizeof(root), "reloadfail")) {
@@ -283,6 +287,7 @@ static void nx_test_reload_timeout_is_bounded(void)
     char root[256];
     char unit[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     uint64_t start;
     uint64_t elapsed;
@@ -311,6 +316,7 @@ static void nx_test_reload_requires_exec_reload(void)
 {
     char root[256];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
 
     if (!nx_tmp_make(root, sizeof(root), "reloadnone")) {
@@ -369,6 +375,7 @@ static void nx_test_reload_reap_failure_retains_stop(void)
 {
     char root[256];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
 
     if (!nx_tmp_make(root, sizeof(root), "reloadreap")) {
@@ -397,6 +404,7 @@ static void nx_test_main_failure_overrides_reloading(void)
 {
     char root[256];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
 
     if (!nx_tmp_make(root, sizeof(root), "reloadcrash")) {
@@ -435,6 +443,7 @@ static void nx_test_control_commands_inherit_exec_context(void)
     char text[256];
     FILE *fp;
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
 
     if (!nx_tmp_make(root, sizeof(root), "reloadctx")) {

@@ -118,6 +118,15 @@ static void nx_test_rejections(void)
                                &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "WakeSystem=yes") != NULL);
     NX_CHECK(!parse_timer_text("bad15", "[Timer]\nOnCalendar=*-*-* 25:00:00\n", &unit, &diag));
+    /* Regression: stepped values whose first value exceeds the field maximum
+     * must be rejected instead of producing an empty bitset and a long search. */
+    {
+        nx_calendar cal;
+        NX_CHECK_INT(nx_calendar_parse("*-*-* 7/2:7/5:72/2", &cal, &diag), NX_ERR_PARSE);
+        NX_CHECK_INT(nx_calendar_parse("*-*-* 7/2:7/5:60/2", &cal, &diag), NX_ERR_PARSE);
+        NX_CHECK_INT(nx_calendar_parse("*-*-* 24/2:00:00", &cal, &diag), NX_ERR_PARSE);
+        NX_CHECK_INT(nx_calendar_parse("*-*-* 00:60/2:00", &cal, &diag), NX_ERR_PARSE);
+    }
     NX_CHECK(parse_timer_text("nocc", "[Timer]\nOnClockChange=no\nOnTimezoneChange=no\n"
                                "OnActiveSec=1s\n", &unit, &diag));
     NX_CHECK_INT(unit.trigger_count, 1);
@@ -169,6 +178,13 @@ static void nx_test_calendar_parser(void)
     next = nx_calendar_next(&cal, anchor);
     NX_CHECK(next > anchor);
 
+    /* Public calendar structs can be corrupted by callers; impossible masks
+     * must fail fast rather than scan the full supported year range. */
+    cal.any_day = false;
+    cal.last_day = false;
+    cal.days = 0;
+    NX_CHECK_INT(nx_calendar_next(&cal, anchor), (time_t)-1);
+
     NX_CHECK_INT(nx_calendar_parse("weekly", &cal, &diag), NX_OK);
     next = nx_calendar_next(&cal, anchor);
     {
@@ -199,6 +215,23 @@ static void nx_test_calendar_parser(void)
         NX_CHECK_INT(tm.tm_hour, 12);
         NX_CHECK_INT(tm.tm_min, 34);
         NX_CHECK_INT(tm.tm_sec, 56);
+    }
+
+    /* A date-only expression means midnight on that date; do not let the
+     * daily shorthand overwrite the parsed year/month/day masks. */
+    NX_CHECK_INT(nx_calendar_parse("2027-01-02", &cal, &diag), NX_OK);
+    NX_CHECK(!cal.any_year);
+    NX_CHECK_INT(cal.year, 2027);
+    next = nx_calendar_next(&cal, anchor);
+    {
+        struct tm tm;
+        localtime_r(&next, &tm);
+        NX_CHECK_INT(tm.tm_year + 1900, 2027);
+        NX_CHECK_INT(tm.tm_mon + 1, 1);
+        NX_CHECK_INT(tm.tm_mday, 2);
+        NX_CHECK_INT(tm.tm_hour, 0);
+        NX_CHECK_INT(tm.tm_min, 0);
+        NX_CHECK_INT(tm.tm_sec, 0);
     }
 
     NX_CHECK_INT(nx_calendar_parse("2027-01-02 03:04:05", &cal, &diag), NX_OK);
@@ -284,6 +317,39 @@ static void nx_test_load_dir(void)
         }
         NX_CHECK(a && b);
     }
+}
+
+static void nx_test_calendar_year_sets_are_not_ranges(void)
+{
+    nx_calendar cal;
+    nx_unit_diag diag;
+    time_t anchor = (time_t)1735689600; /* 2025-01-01 00:00:00 UTC */
+    time_t next;
+    struct tm tm;
+
+    setenv("TZ", "UTC0", 1);
+    tzset();
+
+    NX_CHECK_INT(nx_calendar_parse("2024,2026-*-* 00:00:00 UTC", &cal, &diag), NX_OK);
+    next = nx_calendar_next(&cal, anchor);
+    gmtime_r(&next, &tm);
+    NX_CHECK_INT(tm.tm_year + 1900, 2026);
+    NX_CHECK_INT(tm.tm_mon + 1, 1);
+    NX_CHECK_INT(tm.tm_mday, 1);
+
+    NX_CHECK_INT(nx_calendar_parse("2024/2-*-* 00:00:00 UTC", &cal, &diag), NX_OK);
+    next = nx_calendar_next(&cal, anchor);
+    gmtime_r(&next, &tm);
+    NX_CHECK_INT(tm.tm_year + 1900, 2026);
+    NX_CHECK_INT(tm.tm_mon + 1, 1);
+    NX_CHECK_INT(tm.tm_mday, 1);
+
+    NX_CHECK_INT(nx_calendar_parse("2024..2026-*-* 00:00:00 UTC", &cal, &diag), NX_OK);
+    next = nx_calendar_next(&cal, anchor);
+    gmtime_r(&next, &tm);
+    NX_CHECK_INT(tm.tm_year + 1900, 2025);
+    NX_CHECK_INT(tm.tm_mon + 1, 1);
+    NX_CHECK_INT(tm.tm_mday, 2);
 }
 
 static void nx_test_calendar_midnight_anchor(void)
@@ -464,6 +530,7 @@ int main(void)
     NX_RUN(nx_test_full_calendar_and_options);
     NX_RUN(nx_test_calendar_parser);
     NX_RUN(nx_test_calendar_ranges_and_utc);
+    NX_RUN(nx_test_calendar_year_sets_are_not_ranges);
     NX_RUN(nx_test_load_dir);
     NX_RUN(nx_test_calendar_midnight_anchor);
     NX_RUN(nx_test_timezone_dst_and_identity);

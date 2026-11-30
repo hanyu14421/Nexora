@@ -32,6 +32,8 @@ static int load(nx_manager *mgr, const char *root)
 {
     nx_unit_diag diag;
 
+    nx_manager_init(mgr);
+
     return nx_manager_load_dir(mgr, root, &diag) == NX_OK;
 }
 

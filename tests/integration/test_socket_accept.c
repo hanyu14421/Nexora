@@ -180,6 +180,8 @@ static int prepare_all(nx_manager *mgr, nx_activation *act, const char *root)
 {
     nx_unit_diag diag;
 
+    nx_manager_init(mgr);
+
     if (nx_manager_load_dir(mgr, root, &diag) != NX_OK) {
         return 0;
     }

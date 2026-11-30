@@ -17,6 +17,7 @@
 static int load_one(nx_manager *mgr, const char *root, const char *name, const char *body,
                     nx_unit_diag *diag)
 {
+    nx_manager_init(mgr);
     char file[96];
     char text[1024];
 

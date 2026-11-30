@@ -96,6 +96,11 @@ typedef struct {
     uint64_t transition_seq;
     uint64_t last_active_ms;   /* most recent entry into RUNNING */
     uint64_t last_inactive_ms; /* most recent entry into STOPPED/FAILED */
+    uint64_t last_active_seq;  /* transition sequence for last_active_ms */
+    uint64_t last_inactive_seq;/* transition sequence for last_inactive_ms */
+    uint64_t last_run_exit_ms; /* most recent terminal transition after RUNNING */
+    uint64_t last_run_exit_seq;/* sequence for last_run_exit_ms */
+    uint64_t incarnation;      /* manager lifetime; changes on manager reinitialization */
 } nx_service_observation;
 
 typedef struct {
@@ -111,6 +116,11 @@ typedef struct {
     uint64_t transition_seq;
     uint64_t last_active_ms;
     uint64_t last_inactive_ms;
+    uint64_t last_active_seq;
+    uint64_t last_inactive_seq;
+    uint64_t last_run_exit_ms;
+    uint64_t last_run_exit_seq;
+    bool has_run_since_inactive;
     nx_service_transition transitions[NX_SERVICE_TRANSITION_LOG];
     size_t transition_next;
 
@@ -229,6 +239,7 @@ typedef struct {
 struct nx_manager {
     nx_service services[NX_UNIT_MAX];
     size_t count;
+    uint64_t incarnation;
     nx_job jobs[NX_JOB_MAX];
     uint64_t job_seq;
     bool in_poll;
@@ -253,6 +264,8 @@ struct nx_manager {
     nx_log_sink *log;
 };
 
+/* Initial construction only. Do not call on a live manager; use
+ * nx_manager_shutdown() and wait for successful completion before reloading. */
 void nx_manager_init(nx_manager *mgr);
 
 /* Set the cgroup base used for automatic per-service containment. PID 1 uses
@@ -261,6 +274,12 @@ void nx_manager_init(nx_manager *mgr);
  * start. NULL restores discovery from the manager's own cgroup. */
 void nx_manager_set_cgroup_root(nx_manager *mgr, const char *root);
 
+/* Load a unit directory into an initialized manager. A second load is allowed
+ * only when the previous manager is quiescent: services/instances are stopped,
+ * jobs and leases are gone, and process/containment cleanup has completed.
+ * Unsafe reload returns NX_ERR_CONFLICT without resetting the old manager.
+ * This is not an online Runtime reload: Socket/Timer/IPC ownership belongs to
+ * nx_runtime. */
 nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *diag);
 
 /* Register units whose activation is owned outside the Service Manager
@@ -307,8 +326,8 @@ bool nx_manager_service_observation(const nx_manager *mgr, const char *name,
                                     nx_service_observation *out);
 /* Copy up to `max` transitions newer than `after_seq`, in sequence order.
  * `lost` is set when the ring no longer holds the first transition the caller
- * needed, or when the result was truncated; callers must then reconcile from
- * the observation timestamps instead of guessing that nothing happened. */
+ * needed, or when the result was truncated. Reconcile against observation
+ * sequence watermarks (and its manager incarnation), not millisecond ordering. */
 size_t nx_manager_transitions_since(const nx_manager *mgr, const char *name,
                                     uint64_t after_seq, nx_service_transition *out,
                                     size_t max, bool *lost);

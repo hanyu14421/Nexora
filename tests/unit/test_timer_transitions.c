@@ -73,6 +73,7 @@ static void nx_test_fast_run_arms_both_triggers(void)
 
 static bool load_one(nx_manager *mgr, const char *root)
 {
+    nx_manager_init(mgr);
     char body[] = "[Service]\nType=simple\nExecStart=/bin/true\n";
     nx_unit_diag diag;
 
@@ -139,6 +140,7 @@ static void nx_test_manager_transition_log_bounded(void)
 
 static bool setup_timer(nx_manager *mgr, nx_timers *timers, const char *root)
 {
+    nx_manager_init(mgr);
     char service[] = "[Service]\nType=simple\nExecStart=/bin/true\nRestart=no\n";
     char timer[] = "[Timer]\nOnUnitActiveSec=5s\nOnUnitInactiveSec=5s\n"
                    "AccuracySec=0\nUnit=one\n";
@@ -157,6 +159,34 @@ static bool setup_timer(nx_manager *mgr, nx_timers *timers, const char *root)
         timers->runtimes[0].triggers[j].scheduled = false;
     }
     return true;
+}
+
+static void nx_test_transition_query_handles_max_after_sequence(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_service_transition out[NX_SERVICE_TRANSITION_LOG];
+    bool lost = true;
+    size_t count;
+
+    if (!nx_tmp_make(root, sizeof(root), "timerseqmax")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(load_one(&mgr, root));
+    {
+        nx_service *svc = nx_manager_find(&mgr, "one");
+        NX_CHECK(svc != NULL);
+        NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STARTING, "sequence test"));
+        /* Leave the synthetic service in a terminal state so shutdown does
+         * not wait for a start operation that this unit test never launched. */
+        NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_FAILED, "sequence test complete"));
+    }
+    count = nx_manager_transitions_since(&mgr, "one", UINT64_MAX, out,
+                                         NX_SERVICE_TRANSITION_LOG, &lost);
+    NX_CHECK_INT(count, 0);
+    NX_CHECK(!lost);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
 static size_t trigger_index(const nx_timers *timers, nx_timer_trigger_kind kind)
@@ -256,6 +286,7 @@ static void nx_test_start_failure_after_trigger_not_inactive(void)
         NX_CHECK(false);
         return;
     }
+    nx_manager_init(&mgr);
     NX_CHECK(nx_tmp_write(root, "one.service", service));
     NX_CHECK(nx_tmp_write(root, "one.timer", timer));
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
@@ -303,6 +334,7 @@ static void nx_test_multiple_timers_consume_same_transitions(void)
         NX_CHECK(false);
         return;
     }
+    nx_manager_init(&mgr);
     NX_CHECK(nx_tmp_write(root, "one.service", service));
     NX_CHECK(nx_tmp_write(root, "a.timer", timer_a));
     NX_CHECK(nx_tmp_write(root, "b.timer", timer_b));
@@ -338,6 +370,105 @@ static void nx_test_multiple_timers_consume_same_transitions(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+static void nx_test_lost_history_does_not_replay_old_inactive_after_running(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_timers timers;
+    nx_service *svc;
+    nx_timer_runtime *rt;
+    size_t active;
+    size_t inactive;
+    size_t i;
+    uint64_t newest = NX_SERVICE_TRANSITION_LOG + 38u;
+
+    if (!nx_tmp_make(root, sizeof(root), "timerlostorder")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(setup_timer(&mgr, &timers, root));
+    svc = nx_manager_find(&mgr, "one");
+    NX_CHECK(svc != NULL);
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STARTING, "test start"));
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "test run"));
+
+    /* Model a long transition history where the most recent inactive event
+     * predates the retained ring, while the newest event is RUNNING. */
+    svc->transition_seq = newest;
+    svc->last_inactive_ms = 900;
+    svc->last_inactive_seq = 2;
+    svc->last_active_ms = 1000;
+    svc->last_active_seq = newest;
+    svc->transition_next = (size_t)(newest % NX_SERVICE_TRANSITION_LOG);
+    for (i = 0; i < NX_SERVICE_TRANSITION_LOG; i++) {
+        uint64_t seq = newest - NX_SERVICE_TRANSITION_LOG + 1u + i;
+        size_t slot = (size_t)((seq - 1u) % NX_SERVICE_TRANSITION_LOG);
+        svc->transitions[slot].seq = seq;
+        svc->transitions[slot].at_ms = 900u + i;
+        svc->transitions[slot].from = NX_SERVICE_STOPPED;
+        svc->transitions[slot].to = NX_SERVICE_STARTING;
+    }
+    svc->transitions[(size_t)((newest - 1u) % NX_SERVICE_TRANSITION_LOG)].to =
+        NX_SERVICE_RUNNING;
+
+    rt = &timers.runtimes[0];
+    nx_timer_observe_service(&mgr, &timers.units[0], rt, 1000000ULL,
+                             1000000ULL, 5000000ULL);
+    active = trigger_index(&timers, NX_TIMER_TRIGGER_UNIT_ACTIVE);
+    inactive = trigger_index(&timers, NX_TIMER_TRIGGER_UNIT_INACTIVE);
+    NX_CHECK(active != SIZE_MAX && inactive != SIZE_MAX);
+    NX_CHECK(rt->active_observed);
+    NX_CHECK(rt->triggers[active].scheduled);
+    /* The missed inactive event still gets its deadline, but it must not
+     * overwrite the newer RUNNING state reconstructed from sequence order. */
+    NX_CHECK(rt->triggers[inactive].scheduled);
+    NX_CHECK_INT(rt->observed_active_seq, newest);
+    NX_CHECK_INT(rt->observed_inactive_seq, 2);
+    NX_CHECK_INT(rt->transition_cursor, newest);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+static void nx_test_manager_reinitialization_resets_timer_cursor(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_timers timers;
+    nx_unit_diag diag;
+    nx_timer_runtime *rt;
+    uint64_t old_incarnation;
+
+    if (!nx_tmp_make(root, sizeof(root), "timerincarnation")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(setup_timer(&mgr, &timers, root));
+    rt = &timers.runtimes[0];
+    old_incarnation = rt->service_incarnation;
+    for (size_t i = 0; i < timers.units[0].trigger_count; i++) {
+        if (timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE ||
+            timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
+            rt->triggers[i].scheduled = true;
+        }
+    }
+
+    /* Directory loading resets manager storage; only do this after the
+     * previous manager lifetime has been cleanly shut down. */
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    nx_timer_observe_service(&mgr, &timers.units[0], rt, 1000000ULL,
+                             1000000ULL, 2000000ULL);
+    NX_CHECK(rt->service_incarnation != old_incarnation);
+    NX_CHECK_INT(rt->transition_cursor, 0);
+    NX_CHECK(!rt->active_observed);
+    for (size_t i = 0; i < timers.units[0].trigger_count; i++) {
+        if (timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE ||
+            timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
+            NX_CHECK(!rt->triggers[i].scheduled);
+        }
+    }
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -348,5 +479,8 @@ int main(void)
     NX_RUN(nx_test_timer_consumes_fast_run_transitions);
     NX_RUN(nx_test_start_failure_after_trigger_not_inactive);
     NX_RUN(nx_test_multiple_timers_consume_same_transitions);
+    NX_RUN(nx_test_lost_history_does_not_replay_old_inactive_after_running);
+    NX_RUN(nx_test_manager_reinitialization_resets_timer_cursor);
+    NX_RUN(nx_test_transition_query_handles_max_after_sequence);
     NX_TEST_END();
 }

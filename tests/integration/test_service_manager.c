@@ -23,7 +23,6 @@ static int exists(const char *path)
 static void sleep_ms(unsigned ms)
 {
     struct timespec ts;
-
     ts.tv_sec = (time_t)(ms / 1000u);
     ts.tv_nsec = (long)(ms % 1000u) * 1000000L;
     (void)nanosleep(&ts, NULL);
@@ -32,7 +31,6 @@ static void sleep_ms(unsigned ms)
 static uint64_t now_ms(void)
 {
     struct timespec ts;
-
     (void)clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
@@ -40,7 +38,6 @@ static uint64_t now_ms(void)
 static int wait_file(const char *path, unsigned timeout_ms)
 {
     uint64_t deadline = now_ms() + timeout_ms;
-
     while (now_ms() < deadline) {
         if (exists(path)) {
             return 1;
@@ -53,6 +50,7 @@ static int wait_file(const char *path, unsigned timeout_ms)
 static int load_one(nx_manager *mgr, const char *root, const char *name, const char *body,
                     nx_unit_diag *diag)
 {
+    nx_manager_init(mgr);
     char file[96];
     char text[1024];
 
@@ -139,6 +137,7 @@ static void nx_test_parallel_start_and_ordering(void)
     char marker[320];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     pid_t p1;
     pid_t p2;
@@ -184,6 +183,7 @@ static void nx_test_dependency_failure_propagates(void)
     char root[256];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     const nx_service *app;
 
@@ -215,6 +215,7 @@ static void nx_test_missing_required_dependency(void)
     char root[256];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
 
     if (!nx_tmp_make(root, sizeof(root), "missingdep")) {
@@ -463,7 +464,6 @@ static void nx_test_async_kill_failure_retries(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
-
 static void nx_test_execution_context_reaches_child(void)
 {
     char root[256];
@@ -519,6 +519,7 @@ static void nx_test_cycle_and_conflict_via_manager(void)
     char root[256];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
 
     if (!nx_tmp_make(root, sizeof(root), "cycle")) {
@@ -545,6 +546,7 @@ static void nx_test_failed_start_releases_dependencies(void)
     char root[256];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     nx_service *app;
 
@@ -577,7 +579,6 @@ static void nx_test_failed_start_releases_dependencies(void)
     NX_CHECK_INT(nx_manager_wait_state(&mgr, "dep", NX_SERVICE_STOPPED, 1000), NX_OK);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 
 int main(void)
 {
