@@ -66,8 +66,14 @@ static void civil_from_days(int64_t z, int *y, int *m, int *d)
 
 static bool year_matches(const nx_calendar *cal, int y)
 {
-    return cal->any_year || (y >= cal->year_start && y <= cal->year_end &&
-                             (y - cal->year_start) % cal->year_step == 0);
+    int idx;
+
+    if (cal->any_year) {
+        return true;
+    }
+    idx = y - CAL_YEAR_MIN;
+    return idx >= 0 && idx <= CAL_YEAR_MAX - CAL_YEAR_MIN &&
+           (cal->years[idx / 64] & (1ULL << (idx % 64))) != 0;
 }
 
 static bool date_matches(const nx_calendar *cal, int y, int m, int d, int wday)

@@ -15,6 +15,11 @@
 
 #define NX_GROUP_KILL_MAX_ATTEMPTS 3u
 
+/* Distinguishes a reloaded manager from the previous lifetime even when the
+ * same nx_manager storage and service names are reused. The manager is
+ * single-threaded, so allocation is intentionally local and lock-free. */
+static uint64_t nx_manager_incarnation_next = 1;
+
 nx_service *nx_mgr_find_service(nx_manager *mgr, const char *name)
 {
     size_t i;
@@ -38,6 +43,10 @@ void nx_manager_init(nx_manager *mgr)
         return;
     }
     memset(mgr, 0, sizeof(*mgr));
+    mgr->incarnation = nx_manager_incarnation_next;
+    if (nx_manager_incarnation_next != UINT64_MAX) {
+        nx_manager_incarnation_next++;
+    }
     for (i = 0; i < NX_UNIT_MAX; i++) {
         nx_output_init(&mgr->services[i].output);
     }

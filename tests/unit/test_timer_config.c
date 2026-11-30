@@ -286,6 +286,39 @@ static void nx_test_load_dir(void)
     }
 }
 
+static void nx_test_calendar_year_sets_are_not_ranges(void)
+{
+    nx_calendar cal;
+    nx_unit_diag diag;
+    time_t anchor = (time_t)1735689600; /* 2025-01-01 00:00:00 UTC */
+    time_t next;
+    struct tm tm;
+
+    setenv("TZ", "UTC0", 1);
+    tzset();
+
+    NX_CHECK_INT(nx_calendar_parse("2024,2026-*-* 00:00:00 UTC", &cal, &diag), NX_OK);
+    next = nx_calendar_next(&cal, anchor);
+    gmtime_r(&next, &tm);
+    NX_CHECK_INT(tm.tm_year + 1900, 2026);
+    NX_CHECK_INT(tm.tm_mon + 1, 1);
+    NX_CHECK_INT(tm.tm_mday, 1);
+
+    NX_CHECK_INT(nx_calendar_parse("2024/2-*-* 00:00:00 UTC", &cal, &diag), NX_OK);
+    next = nx_calendar_next(&cal, anchor);
+    gmtime_r(&next, &tm);
+    NX_CHECK_INT(tm.tm_year + 1900, 2026);
+    NX_CHECK_INT(tm.tm_mon + 1, 1);
+    NX_CHECK_INT(tm.tm_mday, 1);
+
+    NX_CHECK_INT(nx_calendar_parse("2024..2026-*-* 00:00:00 UTC", &cal, &diag), NX_OK);
+    next = nx_calendar_next(&cal, anchor);
+    gmtime_r(&next, &tm);
+    NX_CHECK_INT(tm.tm_year + 1900, 2025);
+    NX_CHECK_INT(tm.tm_mon + 1, 1);
+    NX_CHECK_INT(tm.tm_mday, 2);
+}
+
 static void nx_test_calendar_midnight_anchor(void)
 {
     nx_calendar cal;
@@ -464,6 +497,7 @@ int main(void)
     NX_RUN(nx_test_full_calendar_and_options);
     NX_RUN(nx_test_calendar_parser);
     NX_RUN(nx_test_calendar_ranges_and_utc);
+    NX_RUN(nx_test_calendar_year_sets_are_not_ranges);
     NX_RUN(nx_test_load_dir);
     NX_RUN(nx_test_calendar_midnight_anchor);
     NX_RUN(nx_test_timezone_dst_and_identity);

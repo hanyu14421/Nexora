@@ -51,8 +51,10 @@ bool nx_mgr_set_state(nx_service *svc, nx_service_state to, const char *reason)
         }
         if (to == NX_SERVICE_RUNNING) {
             svc->last_active_ms = now;
+            svc->last_active_seq = svc->transition_seq;
         } else if (to == NX_SERVICE_STOPPED || to == NX_SERVICE_FAILED) {
             svc->last_inactive_ms = now;
+            svc->last_inactive_seq = svc->transition_seq;
         }
         if (to == NX_SERVICE_RUNNING && !svc->stop_queued) {
             nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
@@ -102,6 +104,9 @@ bool nx_manager_service_observation(const nx_manager *mgr, const char *name,
     out->transition_seq = svc->transition_seq;
     out->last_active_ms = svc->last_active_ms;
     out->last_inactive_ms = svc->last_inactive_ms;
+    out->last_active_seq = svc->last_active_seq;
+    out->last_inactive_seq = svc->last_inactive_seq;
+    out->incarnation = mgr->incarnation;
     return true;
 }
 

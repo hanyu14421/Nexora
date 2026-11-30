@@ -147,12 +147,16 @@ typedef struct {
     bool elapsed;
 
     bool have_service_state;
-    /* Cursor into the manager's bounded transition log. Each Timer unit
-     * consumes a transition at most once, even when several state changes
-     * happen between two polls. */
+    /* The manager can be reinitialized in-place. The incarnation prevents
+     * a cursor from an old manager lifetime being applied to a fresh log. */
+    uint64_t service_incarnation;
+    /* Cursor and per-kind sequence watermarks preserve ordering even when
+     * several transitions share the same millisecond timestamp. */
     uint64_t transition_cursor;
     uint64_t observed_active_ms;
     uint64_t observed_inactive_ms;
+    uint64_t observed_active_seq;
+    uint64_t observed_inactive_seq;
     bool active_observed;
     bool have_last_trigger;
     time_t last_trigger_wall;
