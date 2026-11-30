@@ -197,6 +197,34 @@ static size_t trigger_index(const nx_timers *timers, nx_timer_trigger_kind kind)
     return SIZE_MAX;
 }
 
+static void nx_test_fresh_snapshot_rearms_unit_active(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_timers timers;
+    nx_timer_runtime rt;
+    nx_service *svc;
+    size_t active;
+
+    if (!nx_tmp_make(root, sizeof(root), "timersnapshotfresh")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(setup_timer_snapshot(&mgr, &timers, root));
+    svc = nx_manager_find(&mgr, "one");
+    NX_CHECK(svc != NULL);
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STARTING, "already starting"));
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "already active"));
+    memset(&rt, 0, sizeof(rt));
+    active = trigger_index(&timers, NX_TIMER_TRIGGER_UNIT_ACTIVE);
+    NX_CHECK(active != SIZE_MAX);
+    nx_timer_observe_service(&mgr, &timers.units[0], &rt,
+                             1000000ULL, 1000000ULL, 2000000ULL);
+    NX_CHECK(rt.have_service_state);
+    NX_CHECK(rt.triggers[active].scheduled);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 static void nx_test_wall_stamp_never_goes_backwards(void)
 {
     char root[256];
@@ -435,6 +463,7 @@ int main(void)
     NX_RUN(nx_test_start_snapshot_arms_after_real_run_exit);
     NX_RUN(nx_test_failed_start_after_old_run_does_not_arm_inactive);
     NX_RUN(nx_test_missing_service_clears_old_unit_deadlines);
+    NX_RUN(nx_test_fresh_snapshot_rearms_unit_active);
     NX_RUN(nx_test_wall_stamp_never_goes_backwards);
     NX_RUN(nx_test_accepted_stamp_retry_never_resubmits);
     NX_RUN(nx_test_stamp_path_fifo_does_not_block);
