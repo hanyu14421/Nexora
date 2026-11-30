@@ -153,7 +153,17 @@ void nx_timer_schedule_calendar(const nx_timer_unit *unit, nx_timer_runtime *rt,
 {
     nx_timer_trigger_runtime *slot = &rt->triggers[idx];
     const nx_calendar *cal = &unit->triggers[idx].calendar;
-    time_t next = nx_calendar_next(cal, wall_now);
+    time_t ref = wall_now;
+    time_t next;
+
+    /* A persistent stamp slightly ahead of the wall clock (skew or a clock
+     * rollback) is still authoritative for this timer. Scheduling from
+     * wall_now alone could enqueue an occurrence that is earlier than the
+     * already-persisted trigger and fire the same slot twice. */
+    if (unit->persistent && rt->have_last_trigger && rt->last_trigger_wall > ref) {
+        ref = rt->last_trigger_wall;
+    }
+    next = nx_calendar_next(cal, ref);
 
     slot->scheduled = false;
     slot->calendar = true;

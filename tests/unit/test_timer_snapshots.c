@@ -225,6 +225,33 @@ static void nx_test_fresh_snapshot_rearms_unit_active(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+static void nx_test_persistent_future_stamp_does_not_rewind(void)
+{
+    nx_timer_unit unit;
+    nx_timer_runtime rt;
+    nx_unit_diag diag;
+    time_t wall_now = (time_t)1699959600; /* 2023-11-14 11:00:00 UTC */
+    time_t stamp = wall_now + 5400;       /* 12:30:00, ahead of the wall clock */
+    time_t next_day_noon = (time_t)1700049600;
+
+    memset(&unit, 0, sizeof(unit));
+    memset(&rt, 0, sizeof(rt));
+    unit.persistent = true;
+    unit.trigger_count = 1;
+    unit.triggers[0].kind = NX_TIMER_TRIGGER_CALENDAR;
+    NX_CHECK_INT(nx_calendar_parse("*-*-* 12:00:00 UTC", &unit.triggers[0].calendar,
+                                  &diag), NX_OK);
+    rt.have_last_trigger = true;
+    rt.last_trigger_wall = stamp;
+
+    nx_timer_schedule_calendar(&unit, &rt, 0, 1000000ULL, wall_now);
+    NX_CHECK(rt.triggers[0].scheduled);
+    /* The 12:00 occurrence is before the persisted 12:30 trigger, so it must
+     * not be armed again; the next valid occurrence is tomorrow at noon. */
+    NX_CHECK_INT(rt.triggers[0].calendar_wall, next_day_noon);
+    NX_CHECK(rt.triggers[0].calendar_wall > stamp);
+}
+
 static void nx_test_wall_stamp_never_goes_backwards(void)
 {
     char root[256];
@@ -464,6 +491,7 @@ int main(void)
     NX_RUN(nx_test_failed_start_after_old_run_does_not_arm_inactive);
     NX_RUN(nx_test_missing_service_clears_old_unit_deadlines);
     NX_RUN(nx_test_fresh_snapshot_rearms_unit_active);
+    NX_RUN(nx_test_persistent_future_stamp_does_not_rewind);
     NX_RUN(nx_test_wall_stamp_never_goes_backwards);
     NX_RUN(nx_test_accepted_stamp_retry_never_resubmits);
     NX_RUN(nx_test_stamp_path_fifo_does_not_block);
