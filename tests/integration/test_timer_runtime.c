@@ -34,6 +34,8 @@ static bool prepare(nx_manager *mgr, nx_timers *timers, const char *root)
 {
     nx_unit_diag diag;
 
+    nx_manager_init(mgr);
+
     if (nx_manager_load_dir(mgr, root, &diag) != NX_OK) {
         return false;
     }
