@@ -96,6 +96,9 @@ typedef struct {
     uint64_t transition_seq;
     uint64_t last_active_ms;   /* most recent entry into RUNNING */
     uint64_t last_inactive_ms; /* most recent entry into STOPPED/FAILED */
+    uint64_t last_active_seq;  /* transition sequence for last_active_ms */
+    uint64_t last_inactive_seq;/* transition sequence for last_inactive_ms */
+    uint64_t incarnation;      /* manager lifetime; changes on manager reinitialization */
 } nx_service_observation;
 
 typedef struct {
@@ -111,6 +114,8 @@ typedef struct {
     uint64_t transition_seq;
     uint64_t last_active_ms;
     uint64_t last_inactive_ms;
+    uint64_t last_active_seq;
+    uint64_t last_inactive_seq;
     nx_service_transition transitions[NX_SERVICE_TRANSITION_LOG];
     size_t transition_next;
 
@@ -229,6 +234,7 @@ typedef struct {
 struct nx_manager {
     nx_service services[NX_UNIT_MAX];
     size_t count;
+    uint64_t incarnation;
     nx_job jobs[NX_JOB_MAX];
     uint64_t job_seq;
     bool in_poll;
