@@ -65,7 +65,7 @@ static bool nx_manager_reinitialize_safe(const nx_manager *mgr)
     size_t i;
 
     if (mgr->in_poll || nx_mgr_jobs_active(mgr) != 0 ||
-        nx_manager_instance_count(mgr) != 0 ||
+        mgr->instance_count != 0 || nx_manager_instance_count(mgr) != 0 ||
         nx_proc_pending_cleanup_count() != 0) {
         return false;
     }
@@ -77,7 +77,9 @@ static bool nx_manager_reinitialize_safe(const nx_manager *mgr)
             svc->exec_stop_active || svc->exec_stop.active ||
             svc->exec_stop.containment != NULL || svc->reload_active ||
             svc->reload.active || svc->reload.containment != NULL ||
-            svc->restart_pending || svc->activation.fd_count != 0) {
+            svc->restart_pending || svc->start_queued || svc->stop_queued ||
+            svc->release_pending || svc->conflict_start_pending ||
+            svc->transient_leases != 0 || svc->activation.fd_count != 0) {
             return false;
         }
     }
