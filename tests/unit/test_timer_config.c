@@ -178,6 +178,13 @@ static void nx_test_calendar_parser(void)
     next = nx_calendar_next(&cal, anchor);
     NX_CHECK(next > anchor);
 
+    /* Public calendar structs can be corrupted by callers; impossible masks
+     * must fail fast rather than scan the full supported year range. */
+    cal.any_day = false;
+    cal.last_day = false;
+    cal.days = 0;
+    NX_CHECK_INT(nx_calendar_next(&cal, anchor), (time_t)-1);
+
     NX_CHECK_INT(nx_calendar_parse("weekly", &cal, &diag), NX_OK);
     next = nx_calendar_next(&cal, anchor);
     {
