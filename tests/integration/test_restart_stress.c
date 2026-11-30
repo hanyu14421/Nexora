@@ -43,6 +43,7 @@ static void nx_test_repeated_restart_no_fd_leak(void)
         NX_CHECK(false);
         return;
     }
+    nx_manager_init(&mgr);
     NX_CHECK(nx_tmp_write(root, "stress.service",
                           "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
                           "TimeoutStopSec=2\n"));
