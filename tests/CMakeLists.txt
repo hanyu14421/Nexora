@@ -69,6 +69,7 @@ endforeach()
 nx_add_test(test_core_environment unit/test_core_environment.c nexora_smcore)
 nx_add_test(test_core_policy unit/test_core_policy.c nexora_smcore)
 nx_add_test(test_manager_pid_ownership unit/test_manager_pid_ownership.c nexora_service)
+nx_add_test(test_manager_tokens unit/test_manager_tokens.c nexora_service)
 
 nx_add_test(test_real_environment integration/test_real_environment.c nexora_environment)
 nx_add_test(test_missing_evidence integration/test_missing_evidence.c nexora_environment)

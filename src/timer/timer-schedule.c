@@ -74,14 +74,31 @@ void nx_timer_apply_transitions(const nx_timer_unit *unit, nx_timer_runtime *rt,
             rt->active_observed = true;
             rt->observed_active_ms = tr->at_ms;
             rt->observed_active_seq = tr->seq;
-            schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE, tr->at_ms,
-                          mono_start, boot_now, mono_now);
+            for (size_t k = 0; k < unit->trigger_count; k++) {
+                if (unit->triggers[k].kind != NX_TIMER_TRIGGER_UNIT_ACTIVE ||
+                    tr->seq <= rt->triggers[k].consumed_source_seq) {
+                    continue;
+                }
+                schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE, tr->at_ms,
+                              mono_start, boot_now, mono_now);
+                rt->triggers[k].source_seq = tr->seq;
+                break;
+            }
         } else if (tr->to == NX_SERVICE_STOPPED || tr->to == NX_SERVICE_FAILED) {
+            bool real_run_exit = tr->from == NX_SERVICE_RUNNING;
             rt->observed_inactive_ms = tr->at_ms;
             rt->observed_inactive_seq = tr->seq;
-            if (rt->active_observed) {
-                schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE, tr->at_ms,
-                              mono_start, boot_now, mono_now);
+            if (real_run_exit && rt->active_observed) {
+                for (size_t k = 0; k < unit->trigger_count; k++) {
+                    if (unit->triggers[k].kind != NX_TIMER_TRIGGER_UNIT_INACTIVE ||
+                        tr->seq <= rt->triggers[k].consumed_source_seq) {
+                        continue;
+                    }
+                    schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE, tr->at_ms,
+                                  mono_start, boot_now, mono_now);
+                    rt->triggers[k].source_seq = tr->seq;
+                    break;
+                }
                 rt->active_observed = false;
             }
         }
@@ -112,8 +129,16 @@ static void reconcile_active(const nx_timer_unit *unit, nx_timer_runtime *rt,
     }
     rt->observed_active_seq = obs->last_active_seq;
     rt->observed_active_ms = obs->last_active_ms;
-    schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE,
-                           obs->last_active_ms, mono_start, boot_now, mono_now);
+    for (size_t k = 0; k < unit->trigger_count; k++) {
+        if (unit->triggers[k].kind != NX_TIMER_TRIGGER_UNIT_ACTIVE ||
+            obs->last_active_seq <= rt->triggers[k].consumed_source_seq) {
+            continue;
+        }
+        schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE,
+                               obs->last_active_ms, mono_start, boot_now, mono_now);
+        rt->triggers[k].source_seq = obs->last_active_seq;
+        break;
+    }
 }
 
 static void reconcile_inactive(const nx_timer_unit *unit, nx_timer_runtime *rt,
@@ -125,9 +150,22 @@ static void reconcile_inactive(const nx_timer_unit *unit, nx_timer_runtime *rt,
     }
     rt->observed_inactive_seq = obs->last_inactive_seq;
     rt->observed_inactive_ms = obs->last_inactive_ms;
-    if (obs->last_active_seq != 0) {
-        schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE,
-                               obs->last_inactive_ms, mono_start, boot_now, mono_now);
+    /* T2: only a recorded RUNNING->terminal edge may arm an inactive deadline.
+     * A later STARTING->FAILED has a newer last_inactive_seq but is not a run
+     * exit, and a snapshot with a newer last_active describes an active run
+     * even after transition-ring loss. */
+    if (obs->last_active_seq != 0 && obs->last_run_exit_seq != 0 &&
+        obs->last_run_exit_seq == obs->last_inactive_seq) {
+        for (size_t k = 0; k < unit->trigger_count; k++) {
+            if (unit->triggers[k].kind != NX_TIMER_TRIGGER_UNIT_INACTIVE ||
+                obs->last_inactive_seq <= rt->triggers[k].consumed_source_seq) {
+                continue;
+            }
+            schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE,
+                                   obs->last_inactive_ms, mono_start, boot_now, mono_now);
+            rt->triggers[k].source_seq = obs->last_inactive_seq;
+            break;
+        }
     }
 }
 
@@ -186,6 +224,10 @@ void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
         }
         rt->service_incarnation = obs.incarnation;
         rt->transition_cursor = 0;
+        for (i = 0; i < unit->trigger_count; i++) {
+            rt->triggers[i].source_seq = 0;
+            rt->triggers[i].consumed_source_seq = 0;
+        }
         rt->observed_active_ms = 0;
         rt->observed_inactive_ms = 0;
         rt->observed_active_seq = 0;
@@ -211,5 +253,21 @@ void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
          * event deadlines above must not change that final state. */
         rt->active_observed = obs.last_active_seq > obs.last_inactive_seq;
         rt->transition_cursor = obs.transition_seq;
+    }
+
+    /* T5: a Service stuck in STARTING is a Service-level stall. This is a
+     * diagnostic only; Timer ownership and the activation request stay
+     * untouched so the Manager remains the single authority for recovery. */
+    if (obs.state == NX_SERVICE_STARTING) {
+        if (rt->startup_stall_baseline_ms == 0) {
+            rt->startup_stall_baseline_ms = mono_now;
+        } else if (!rt->startup_stall_reported &&
+                   mono_now >= rt->startup_stall_baseline_ms &&
+                   mono_now - rt->startup_stall_baseline_ms >= NX_TIMER_STARTUP_STALL_MS) {
+            rt->startup_stall_reported = true;
+        }
+    } else {
+        rt->startup_stall_baseline_ms = 0;
+        rt->startup_stall_reported = false;
     }
 }

@@ -66,6 +66,17 @@ static bool state_is_inactive(nx_service_state state)
     return state == NX_SERVICE_STOPPED || state == NX_SERVICE_FAILED;
 }
 
+/* Wall-clock watermarks never move backwards. A backwards clock jump must not
+ * make an already-persisted occurrence look uncommitted. */
+static time_t wall_high_water(nx_timer_runtime *rt, time_t wall_now)
+{
+    if (!rt->have_last_trigger || wall_now > rt->last_trigger_wall) {
+        rt->last_trigger_wall = wall_now;
+        rt->have_last_trigger = true;
+    }
+    return rt->last_trigger_wall;
+}
+
 static uint64_t hash_name(const char *name)
 {
     uint64_t h = 1469598103934665603ULL;
@@ -314,6 +325,32 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
             }
         }
     }
+    for (i = 0; i < timers->unit_count; i++) {
+        nx_timer_unit *unit = &timers->units[i];
+        nx_timer_runtime *rt = &timers->runtimes[i];
+        nx_error reg_err = nx_manager_register_timer_producer(mgr, unit->name,
+                                                             &rt->producer);
+        if (reg_err == NX_OK) {
+            rt->producer_registered = true;
+            continue;
+        }
+        (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                       "cannot register Timer producer for '%s': %s", unit->name,
+                       nx_error_name(reg_err));
+        {
+            nx_timer_producer_ref refs[NX_TIMER_MAX];
+            size_t count = 0;
+            size_t k;
+            for (k = 0; k < i; k++) {
+                if (timers->runtimes[k].producer_registered) {
+                    refs[count++] = timers->runtimes[k].producer;
+                }
+            }
+            (void)nx_manager_timer_producers_close(mgr, refs, count);
+        }
+        memset(timers->runtimes, 0, sizeof(timers->runtimes));
+        return reg_err;
+    }
     timers->started = true;
     return NX_OK;
 }
@@ -349,16 +386,19 @@ static void consume_trigger(nx_timers *timers, nx_timer_unit *unit, nx_timer_run
 {
     nx_timer_trigger_runtime *slot = &rt->triggers[idx];
 
+    slot->consumed_source_seq = slot->source_seq;
+    slot->source_seq = 0;
     slot->scheduled = false;
     (void)timers;
+    rt->occurrence_token_valid = false;
+    memset(&rt->occurrence_token, 0, sizeof(rt->occurrence_token));
+    rt->commit_accepted = false;
     if (unit->persistent && unit->triggers[idx].kind == NX_TIMER_TRIGGER_CALENDAR) {
         /* Advance the in-memory cursor before scheduling the next occurrence.
          * Otherwise the just-consumed missed occurrence is still <= wall_now
          * and is immediately queued again. The on-disk cursor is committed
          * separately, only after the start request is accepted. */
-        rt->last_trigger_wall = wall_now;
-        rt->have_last_trigger = true;
-        rt->commit_wall = wall_now;
+        rt->commit_wall = wall_high_water(rt, wall_now);
         rt->commit_pending = true;
         rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
     }
@@ -385,9 +425,9 @@ static void consume_trigger(nx_timers *timers, nx_timer_unit *unit, nx_timer_run
 int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer_runtime *rt,
                                 nx_error start_err, uint64_t now, time_t wall_now)
 {
-    rt->last_trigger_wall = wall_now;
-    rt->have_last_trigger = true;
-    if (start_err == NX_OK && nx_timer_stamp_write(timers, unit, wall_now)) {
+    time_t stamp_wall = wall_high_water(rt, wall_now);
+    rt->commit_wall = stamp_wall;
+    if (start_err == NX_OK && nx_timer_stamp_write(timers, unit, stamp_wall)) {
         rt->commit_pending = false;
         rt->persistence_degraded = false;
         return 1;
@@ -395,7 +435,7 @@ int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer
     /* Keep the occurrence pending: the on-disk cursor stays behind so a
      * restart (or the retry loop) can recover it. */
     rt->commit_pending = true;
-    rt->commit_wall = wall_now;
+    rt->commit_wall = stamp_wall;
     rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
     if (start_err == NX_OK) {
         rt->persistence_degraded = true;
@@ -403,6 +443,66 @@ int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer
                        "cannot write persistent stamp for '%s'", unit->name);
     }
     return 0;
+}
+
+static void drive_manager_after_accept(nx_manager *mgr)
+{
+    uint64_t deadline = now_mono_us() + 1000000ULL;
+
+    /* Preserve the synchronous nx_timers_poll contract: the caller observes
+     * STARTING/RUNNING and transition-log effects before the poll returns.
+     * The async variant intentionally skips this. */
+    while (nx_manager_job_count(mgr) > 0 && now_mono_us() < deadline) {
+        (void)nx_manager_poll(mgr, 1);
+    }
+}
+
+static nx_error submit_occurrence(nx_timers *timers, nx_manager *mgr,
+                                  nx_timer_unit *unit, nx_timer_runtime *rt,
+                                  nx_start_disposition *disposition,
+                                  bool synchronous)
+{
+    nx_timer_producer_ref producer = rt->producer;
+    nx_start_request_token token = rt->occurrence_token;
+    nx_start_request_result result;
+    nx_error err;
+
+    *disposition = NX_START_REJECTED;
+    if (!rt->producer_registered) {
+        (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                       "timer '%s' has no Manager producer generation", unit->name);
+        return NX_ERR_CONFLICT;
+    }
+    if (!rt->occurrence_token_valid) {
+        memset(&token, 0, sizeof(token));
+    }
+    err = nx_manager_start_request(mgr, &producer, unit->service, NX_ACTIVATION_TIMER,
+                                   &token, &result);
+    if (err != NX_OK) {
+        return err;
+    }
+    rt->occurrence_token = result.token;
+    rt->occurrence_token_valid = true;
+    *disposition = result.disposition;
+    if (result.disposition == NX_START_CREATED ||
+        result.disposition == NX_START_ATTACHED_TO_JOB) {
+        if (result.token.request_seq > rt->accepted_high_water) {
+            rt->accepted_high_water = result.token.request_seq;
+        }
+        if (synchronous) {
+            drive_manager_after_accept(mgr);
+        }
+        return result.error == NX_OK ? NX_OK : result.error;
+    }
+    if (result.token.request_seq > rt->pending_high_water) {
+        rt->pending_high_water = result.token.request_seq;
+    }
+    if (result.disposition == NX_START_ALREADY_RUNNING_OTHER) {
+        /* The target is already running through another activation source.
+         * The occurrence is not accepted, but this is not a start failure. */
+        return NX_OK;
+    }
+    return result.error == NX_OK ? NX_ERR_CONFLICT : result.error;
 }
 
 /* Commit pending persistent triggers: re-submit the start and only then write
@@ -413,35 +513,53 @@ static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now,
 {
     size_t i;
 
+    (void)async_start;
     for (i = 0; i < timers->unit_count; i++) {
         nx_timer_unit *unit = &timers->units[i];
         nx_timer_runtime *rt = &timers->runtimes[i];
+        nx_start_disposition disposition = NX_START_REJECTED;
 
         if (!rt->commit_pending || now < rt->commit_retry_ms) {
             continue;
         }
-        {
-            nx_error err = async_start
-                               ? nx_manager_start_runtime_async(
-                                     mgr, unit->service, NX_ACTIVATION_TIMER)
-                               : nx_manager_start_from(
-                                     mgr, unit->service, NX_ACTIVATION_TIMER);
-            if (err == NX_OK && nx_timer_stamp_write(timers, unit, rt->commit_wall)) {
+        if (rt->commit_accepted) {
+            /* Stage C stamp-only retry: acceptance is already durable in the
+             * request ledger; never submit a second Manager request. */
+            if (nx_timer_stamp_write(timers, unit, rt->commit_wall)) {
                 rt->commit_pending = false;
+                rt->commit_accepted = false;
                 rt->persistence_degraded = false;
-                continue;
-            }
-            rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
-            if (err == NX_OK) {
+            } else {
+                rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
                 rt->persistence_degraded = true;
                 (void)snprintf(timers->last_error, sizeof(timers->last_error),
                                "cannot write persistent stamp for '%s' (retrying)",
                                unit->name);
-            } else {
-                (void)snprintf(timers->last_error, sizeof(timers->last_error),
-                               "persistent timer '%s' could not start '%s': %s (retrying)",
-                               unit->name, unit->service, nx_error_name(err));
             }
+            continue;
+        }
+        {
+            nx_error err = submit_occurrence(timers, mgr, unit, rt, &disposition, !async_start);
+            if ((disposition == NX_START_CREATED ||
+                 disposition == NX_START_ATTACHED_TO_JOB) && err == NX_OK) {
+                rt->commit_accepted = true;
+                if (nx_timer_stamp_write(timers, unit, rt->commit_wall)) {
+                    rt->commit_pending = false;
+                    rt->commit_accepted = false;
+                    rt->persistence_degraded = false;
+                    continue;
+                }
+                rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+                rt->persistence_degraded = true;
+                (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                               "cannot write persistent stamp for '%s' (retrying)",
+                               unit->name);
+                continue;
+            }
+            rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+            (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                           "persistent timer '%s' could not start '%s': %s (retrying)",
+                           unit->name, unit->service, nx_error_name(err));
         }
     }
 }
@@ -526,27 +644,38 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
             (void)snprintf(event->service, sizeof(event->service), "%s", unit->service);
             consume_trigger(timers, unit, rt, trigger, now, wall_now);
             event->due = true;
-            start_err = async_start
-                            ? nx_manager_start_runtime_async(
-                                  mgr, unit->service, NX_ACTIVATION_TIMER)
-                            : nx_manager_start_from(
-                                  mgr, unit->service, NX_ACTIVATION_TIMER);
-            event->error = start_err;
-            /* Do not arm anything from the mere acceptance of the start
-             * request. The manager's transition log is the source of truth:
-             * a real RUNNING entry arms OnUnitActiveSec, and only a RUNNING
-             * entry followed by STOPPED/FAILED arms OnUnitInactiveSec. A
-             * start that fails in STARTING therefore cannot look like a
-             * completed run. */
-            if (start_err != NX_OK) {
-                (void)snprintf(timers->last_error, sizeof(timers->last_error),
-                               "timer '%s' could not start '%s': %s", unit->name,
-                               unit->service, nx_error_name(start_err));
+            {
+                nx_start_disposition disposition = NX_START_REJECTED;
+                bool accepted;
+
+                start_err = submit_occurrence(timers, mgr, unit, rt, &disposition, !async_start);
+                (void)async_start;
+                accepted = disposition == NX_START_CREATED ||
+                           disposition == NX_START_ATTACHED_TO_JOB;
+                event->error = start_err;
+                if (accepted) {
+                    if (kind == NX_TIMER_TRIGGER_CALENDAR && unit->persistent) {
+                        rt->commit_accepted = true;
+                        if (nx_timer_commit_after_start(timers, unit, rt, NX_OK,
+                                                        now, wall_now) == 1) {
+                            rt->commit_accepted = false;
+                        }
+                    }
+                    return NX_OK;
+                }
+                if (kind == NX_TIMER_TRIGGER_CALENDAR && unit->persistent) {
+                    rt->commit_accepted = false;
+                    rt->commit_pending = true;
+                    rt->commit_wall = wall_now;
+                    rt->commit_retry_ms = now + NX_TIMER_COMMIT_RETRY_US;
+                }
+                if (start_err != NX_OK) {
+                    (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                                   "timer '%s' could not start '%s': %s", unit->name,
+                                   unit->service, nx_error_name(start_err));
+                }
+                return NX_OK;
             }
-            if (kind == NX_TIMER_TRIGGER_CALENDAR && unit->persistent) {
-                (void)nx_timer_commit_after_start(timers, unit, rt, start_err, now, wall_now);
-            }
-            return NX_OK;
         }
         if (timeout_ms == 0 || now >= deadline) {
             return NX_OK;

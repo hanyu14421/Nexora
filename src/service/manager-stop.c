@@ -495,6 +495,9 @@ nx_error nx_manager_shutdown(nx_manager *mgr)
     if (mgr == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    /* Once ordinary shutdown begins, Timer close requests are refused: only
+     * the final forced-close path may mutate producer/token state. */
+    mgr->timer_shutdown_active = true;
     nx_mgr_drain_outputs(mgr);
     if (nx_mgr_stop_instances(mgr) != NX_OK) {
         return NX_ERR_IO;
@@ -524,5 +527,8 @@ nx_error nx_manager_shutdown(nx_manager *mgr)
     }
     mgr->cleanup_error[0] = '\0';
     nx_mgr_drain_outputs(mgr);
+    /* Irreversible final teardown: no Timer may keep a producer generation or
+     * token alive across this manager incarnation. */
+    nx_mgr_close_all_timer_producers_for_shutdown(mgr);
     return NX_OK;
 }

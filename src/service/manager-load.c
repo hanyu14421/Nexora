@@ -23,6 +23,19 @@ static bool nx_manager_reinitialize_safe(const nx_manager *mgr)
         nx_proc_pending_cleanup_count() != 0) {
         return false;
     }
+    /* Timer producer generations and accepted tokens are manager-lifetime
+     * objects. Reinitializing while either is live would silently move old
+     * tokens onto a fresh incarnation. */
+    for (i = 0; i < NX_TIMER_PRODUCER_MAX; i++) {
+        if (mgr->timer_producers[i].active) {
+            return false;
+        }
+    }
+    for (i = 0; i < NX_START_REQUEST_MAX; i++) {
+        if (mgr->start_requests[i].active) {
+            return false;
+        }
+    }
     for (i = 0; i < mgr->count; i++) {
         const nx_service *svc = &mgr->services[i];
 

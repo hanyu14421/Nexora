@@ -161,6 +161,7 @@ static bool setup_timer(nx_manager *mgr, nx_timers *timers, const char *root)
     return true;
 }
 
+
 static void nx_test_transition_query_handles_max_after_sequence(void)
 {
     char root[256];
@@ -178,9 +179,11 @@ static void nx_test_transition_query_handles_max_after_sequence(void)
         nx_service *svc = nx_manager_find(&mgr, "one");
         NX_CHECK(svc != NULL);
         NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STARTING, "sequence test"));
+
         /* Leave the synthetic service in a terminal state so shutdown does
          * not wait for a start operation that this unit test never launched. */
         NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_FAILED, "sequence test complete"));
+
     }
     count = nx_manager_transitions_since(&mgr, "one", UINT64_MAX, out,
                                          NX_SERVICE_TRANSITION_LOG, &lost);
@@ -419,9 +422,11 @@ static void nx_test_lost_history_does_not_replay_old_inactive_after_running(void
     NX_CHECK(active != SIZE_MAX && inactive != SIZE_MAX);
     NX_CHECK(rt->active_observed);
     NX_CHECK(rt->triggers[active].scheduled);
-    /* The missed inactive event still gets its deadline, but it must not
-     * overwrite the newer RUNNING state reconstructed from sequence order. */
-    NX_CHECK(rt->triggers[inactive].scheduled);
+    /* The old inactive edge predates the newest traced RUNNING entry, so it is
+     * not a real run-exit for this snapshot and must not arm a deadline. It
+     * also must not overwrite the newer RUNNING state reconstructed from
+     * sequence order. */
+    NX_CHECK(!rt->triggers[inactive].scheduled);
     NX_CHECK_INT(rt->observed_active_seq, newest);
     NX_CHECK_INT(rt->observed_inactive_seq, 2);
     NX_CHECK_INT(rt->transition_cursor, newest);
@@ -448,6 +453,8 @@ static void nx_test_manager_reinitialization_resets_timer_cursor(void)
         if (timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE ||
             timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
             rt->triggers[i].scheduled = true;
+            rt->triggers[i].source_seq = 9;
+            rt->triggers[i].consumed_source_seq = 9;
         }
     }
 
@@ -464,6 +471,8 @@ static void nx_test_manager_reinitialization_resets_timer_cursor(void)
         if (timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE ||
             timers.units[0].triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
             NX_CHECK(!rt->triggers[i].scheduled);
+            NX_CHECK_INT(rt->triggers[i].source_seq, 0);
+            NX_CHECK_INT(rt->triggers[i].consumed_source_seq, 0);
         }
     }
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
@@ -481,6 +490,8 @@ int main(void)
     NX_RUN(nx_test_multiple_timers_consume_same_transitions);
     NX_RUN(nx_test_lost_history_does_not_replay_old_inactive_after_running);
     NX_RUN(nx_test_manager_reinitialization_resets_timer_cursor);
+
+
     NX_RUN(nx_test_transition_query_handles_max_after_sequence);
     NX_TEST_END();
 }

@@ -133,6 +133,11 @@ typedef struct {
     uint64_t due;       /* monotonic microseconds */
     bool calendar;
     time_t calendar_wall;
+    /* T1 slot identity: the transition (or occurrence cycle) that armed
+     * this slot, and the last source sequence consumed from it. Replayed
+     * transitions at or below this watermark must not re-arm the slot. */
+    uint64_t source_seq;
+    uint64_t consumed_source_seq;
 } nx_timer_trigger_runtime;
 
 typedef struct {
@@ -169,7 +174,23 @@ typedef struct {
     bool persistence_degraded; /* last stamp write failed; on-disk cursor is stale */
     uint64_t commit_retry_ms;  /* monotonic deadline for the next retry */
     time_t commit_wall;        /* wall time to persist once the start is accepted */
+
+    /* T3/T4 Manager association. Each running Timer generation owns one
+     * producer. An occurrence keeps its request token across retries; only
+     * Manager acceptance (CREATED/ATTACHED) may advance the Persistent stamp. */
+    nx_timer_producer_ref producer;
+    bool producer_registered;
+    nx_start_request_token occurrence_token;
+    bool occurrence_token_valid;
+    bool commit_accepted;      /* stamp-only retry after Manager acceptance */
+    uint64_t accepted_high_water;
+    uint64_t pending_high_water;
+    /* T5 Service-level STARTING diagnostic. This never releases the owner. */
+    uint64_t startup_stall_baseline_ms;
+    bool startup_stall_reported;
 } nx_timer_runtime;
+
+#define NX_TIMER_STARTUP_STALL_MS 30000ULL
 
 typedef struct {
     nx_timer_unit units[NX_TIMER_MAX];
@@ -210,6 +231,9 @@ nx_error nx_timers_poll_async(nx_timers *timers, nx_manager *mgr, unsigned timeo
 /* Drop calculated schedules and mark timers stopped. Parsed units and the
  * state directory are retained so a later nx_timers_start() can retry. */
 nx_error nx_timers_stop(nx_timers *timers);
+/* Close every producer generation through the Manager, then clear runtime.
+ * On close failure the Timer runtime is retained so the caller can retry. */
+nx_error nx_timers_stop_with_manager(nx_timers *timers, nx_manager *mgr);
 
 /* Milliseconds until the next due timer, capped by cap_ms. 0 means due now. */
 unsigned nx_timers_next_delay_ms(const nx_timers *timers, unsigned cap_ms);
