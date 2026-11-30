@@ -53,6 +53,7 @@ static int wait_file(const char *path, unsigned timeout_ms)
 static int load_one(nx_manager *mgr, const char *root, const char *name, const char *body,
                     nx_unit_diag *diag)
 {
+    nx_manager_init(mgr);
     char file[96];
     char text[1024];
 
@@ -135,6 +136,7 @@ static void nx_test_clean_exit_becomes_stopped(void)
 
 static void nx_test_parallel_start_and_ordering(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     char marker[320];
     char body[1024];
@@ -181,6 +183,7 @@ static void nx_test_parallel_start_and_ordering(void)
 
 static void nx_test_dependency_failure_propagates(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     char body[1024];
     nx_manager mgr;
@@ -212,6 +215,7 @@ static void nx_test_dependency_failure_propagates(void)
 
 static void nx_test_missing_required_dependency(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     char body[1024];
     nx_manager mgr;
@@ -516,6 +520,7 @@ static void nx_test_execution_context_reaches_child(void)
 
 static void nx_test_cycle_and_conflict_via_manager(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     char body[1024];
     nx_manager mgr;
@@ -542,6 +547,7 @@ static void nx_test_cycle_and_conflict_via_manager(void)
  * waiting for an unrelated later stop/poll cycle. */
 static void nx_test_failed_start_releases_dependencies(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     char body[1024];
     nx_manager mgr;
