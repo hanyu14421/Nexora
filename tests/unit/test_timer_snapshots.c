@@ -236,6 +236,50 @@ static void nx_test_wall_stamp_never_goes_backwards(void)
     }
 }
 
+static void nx_test_stamp_path_fifo_does_not_block(void)
+{
+    char root[256];
+    char state[256];
+    char stamp[320];
+    nx_timers timers;
+    nx_timer_unit unit;
+    time_t value = 0;
+
+    if (!nx_tmp_make(root, sizeof(root), "timerstampfifo") ||
+        !nx_tmp_make(state, sizeof(state), "timerstampfifostate")) {
+        NX_CHECK(false);
+        return;
+    }
+    nx_timers_init(&timers);
+    nx_timers_set_state_dir(&timers, state);
+    memset(&unit, 0, sizeof(unit));
+    (void)snprintf(unit.name, sizeof(unit.name), "fifo");
+    (void)snprintf(stamp, sizeof(stamp), "%s/fifo.stamp", state);
+    NX_CHECK(mkfifo(stamp, 0600) == 0);
+    /* O_NONBLOCK + S_ISREG check: a FIFO at the stamp path is malformed, not
+     * a reason to wedge the Timer poll waiting for a writer. */
+    NX_CHECK_INT(nx_timer_stamp_read(&timers, &unit, &value), NX_STAMP_INVALID);
+    NX_CHECK(unlink(stamp) == 0);
+}
+
+static void nx_test_timezone_identity_fifo_does_not_block(void)
+{
+    char root[256];
+    char localtime_path[320];
+    char timezone_path[320];
+    uint64_t identity = 0;
+
+    if (!nx_tmp_make(root, sizeof(root), "timertzfifo")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(localtime_path, sizeof(localtime_path), "%s/localtime", root);
+    (void)snprintf(timezone_path, sizeof(timezone_path), "%s/timezone", root);
+    NX_CHECK(mkfifo(localtime_path, 0600) == 0);
+    NX_CHECK(nx_timer_timezone_identity_at(localtime_path, timezone_path, &identity) == false);
+    NX_CHECK(unlink(localtime_path) == 0);
+}
+
 static void nx_test_starting_stall_is_diagnostic_only(void)
 {
     char root[256];
@@ -252,17 +296,49 @@ static void nx_test_starting_stall_is_diagnostic_only(void)
     svc = nx_manager_find(&mgr, "one");
     NX_CHECK(svc != NULL);
     NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STARTING, "stuck start"));
+    /* Bind the Manager's STARTING round to a deterministic monotonic
+     * baseline, then feed observations against that same baseline. */
+    svc->state_since_ms = 1000ULL;
     nx_timer_observe_service(&mgr, &timers.units[0], &timers.runtimes[0],
                              1000000ULL, 1000000ULL, 1000000ULL);
-    NX_CHECK_INT(timers.runtimes[0].startup_stall_baseline_ms, 1000000);
+    NX_CHECK(timers.runtimes[0].startup_stall_baseline_valid);
+    NX_CHECK_INT(timers.runtimes[0].startup_stall_baseline_ms, 1000);
     NX_CHECK(!timers.runtimes[0].startup_stall_reported);
     nx_timer_observe_service(&mgr, &timers.units[0], &timers.runtimes[0],
                              1000000ULL, 1000000ULL,
-                             1000000ULL + NX_TIMER_STARTUP_STALL_MS);
+                             (1000ULL + NX_TIMER_STARTUP_STALL_MS) * 1000ULL);
     NX_CHECK(timers.runtimes[0].startup_stall_reported);
     /* The state is still governed by the Manager; the Timer does not stop or
      * release the STARTING owner just because it reported the stall. */
     NX_CHECK_INT(nx_lifecycle_state(&svc->life), NX_SERVICE_STARTING);
+
+    /* Zero means the baseline is unavailable; a future timestamp can be a
+     * fresh transition observed against a stale mono_now. Neither may report
+     * or retain a previous stall clock. */
+    svc->state_since_ms = 0;
+    nx_timer_observe_service(&mgr, &timers.units[0], &timers.runtimes[0],
+                             1000000ULL, 1000000ULL, 2000000ULL);
+    NX_CHECK(!timers.runtimes[0].startup_stall_baseline_valid);
+    NX_CHECK(!timers.runtimes[0].startup_stall_reported);
+    svc->state_since_ms = 2001ULL;
+    nx_timer_observe_service(&mgr, &timers.units[0], &timers.runtimes[0],
+                             1000000ULL, 1000000ULL, 2000000ULL);
+    NX_CHECK(!timers.runtimes[0].startup_stall_baseline_valid);
+    NX_CHECK(!timers.runtimes[0].startup_stall_reported);
+
+    /* A new valid STARTING baseline starts a fresh watchdog, not the old one. */
+    svc->state_since_ms = 500ULL;
+    nx_timer_observe_service(&mgr, &timers.units[0], &timers.runtimes[0],
+                             1000000ULL, 1000000ULL, 2000000ULL);
+    NX_CHECK(timers.runtimes[0].startup_stall_baseline_valid);
+    NX_CHECK_INT(timers.runtimes[0].startup_stall_baseline_ms, 500);
+    NX_CHECK(!timers.runtimes[0].startup_stall_reported);
+
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_RUNNING, "started"));
+    nx_timer_observe_service(&mgr, &timers.units[0], &timers.runtimes[0],
+                             1000000ULL, 1000000ULL, 3000000ULL);
+    NX_CHECK(!timers.runtimes[0].startup_stall_baseline_valid);
+    NX_CHECK(!timers.runtimes[0].startup_stall_reported);
     NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STOPPED, "test cleanup"));
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
@@ -361,6 +437,8 @@ int main(void)
     NX_RUN(nx_test_missing_service_clears_old_unit_deadlines);
     NX_RUN(nx_test_wall_stamp_never_goes_backwards);
     NX_RUN(nx_test_accepted_stamp_retry_never_resubmits);
+    NX_RUN(nx_test_stamp_path_fifo_does_not_block);
+    NX_RUN(nx_test_timezone_identity_fifo_does_not_block);
     NX_RUN(nx_test_starting_stall_is_diagnostic_only);
     NX_RUN(nx_test_timers_stop_requires_manager_close);
     NX_TEST_END();

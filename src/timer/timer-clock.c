@@ -58,6 +58,14 @@ uint64_t nx_timer_now_wall_us(void)
 
     return now < 0 ? 0 : seconds_to_us_sat((int64_t)now);
 }
+uint64_t nx_timer_ms_to_us(uint64_t ms)
+{
+    if (ms > UINT64_MAX / 1000ULL) {
+        return UINT64_MAX;
+    }
+    return ms * 1000ULL;
+}
+
 uint64_t nx_timer_add_delay(uint64_t base, uint64_t delay)
 {
     if (delay > UINT64_MAX - base) {

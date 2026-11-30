@@ -359,8 +359,7 @@ nx_error nx_manager_start_request(nx_manager *mgr, const nx_timer_producer_ref *
     nx_service *requested;
     nx_service_state state;
     size_t idx;
-    uint64_t before_job_seq;
-    uint64_t job_id;
+    uint64_t job_id = 0;
     uint64_t base_seq;
     bool has_job;
     nx_error err;
@@ -506,9 +505,8 @@ nx_error nx_manager_start_request(nx_manager *mgr, const nx_timer_producer_ref *
                         NX_ERR_CONFLICT);
         return NX_OK;
     }
-    before_job_seq = mgr->job_seq;
-    err = nx_mgr_enqueue_start_plan(mgr, &plan, name, true);
-    if (err != NX_OK || mgr->job_seq == before_job_seq) {
+    err = nx_mgr_enqueue_start_plan(mgr, &plan, name, true, &job_id);
+    if (err != NX_OK || job_id == 0) {
         req->active = false;
         memset(req, 0, sizeof(*req));
         token->request_seq = base_seq;
@@ -517,7 +515,6 @@ nx_error nx_manager_start_request(nx_manager *mgr, const nx_timer_producer_ref *
                         err != NX_OK ? err : NX_ERR_CONFLICT);
         return NX_OK;
     }
-    job_id = mgr->job_seq;
     commit_token_sequence(prod, token);
     req->job_id = job_id;
     req->disposition = NX_START_CREATED;

@@ -300,10 +300,90 @@ static void nx_test_persistent_stamp_malformed(void)
         NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
         NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
         nx_timers_set_state_dir(&timers, root);
-        NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_ERR_IO);
+        NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
+        NX_CHECK(timers.runtimes[0].disabled);
+        NX_CHECK(timers.runtimes[0].persistence_degraded);
         NX_CHECK(strstr(nx_timers_error(&timers), "unreadable or malformed") != NULL);
         nx_manager_init(&mgr);
     }
+}
+
+static void nx_test_bad_stamp_isolated_from_other_timers(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_timers timers;
+    nx_unit_diag diag;
+    size_t i;
+    bool saw_bad = false;
+    bool saw_good = false;
+
+    if (!nx_tmp_make(root, sizeof(root), "timerisolate")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(setup_units(root, "bad", "/bin/true", "bad",
+                         "[Timer]\nOnCalendar=daily\nPersistent=yes\n"));
+    NX_CHECK(nx_tmp_write(root, "bad.stamp", "garbage\n"));
+    NX_CHECK(setup_units(root, "good", "/bin/true", "good",
+                         "[Timer]\nOnBootSec=0\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
+    nx_timers_set_state_dir(&timers, root);
+    NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
+    for (i = 0; i < timers.unit_count; i++) {
+        if (strcmp(timers.units[i].name, "bad") == 0) {
+            saw_bad = true;
+            NX_CHECK(timers.runtimes[i].disabled);
+        } else if (strcmp(timers.units[i].name, "good") == 0) {
+            saw_good = true;
+            NX_CHECK(!timers.runtimes[i].disabled);
+            NX_CHECK(timers.runtimes[i].producer_registered);
+        }
+    }
+    NX_CHECK(saw_bad);
+    NX_CHECK(saw_good);
+    /* The good timer still has an immediate boot deadline; isolation must
+     * not turn the collection's next delay into a busy 0/idle branch. */
+    NX_CHECK_INT(nx_timers_next_delay_ms(&timers, 1000), 1000);
+    NX_CHECK_INT(nx_timers_stop_with_manager(&timers, &mgr), NX_OK);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+static void nx_test_future_stamp_disables_only_that_timer(void)
+{
+    char root[256];
+    char text[64];
+    nx_manager mgr;
+    nx_timers timers;
+    nx_unit_diag diag;
+    time_t future;
+    size_t i;
+
+    if (!nx_tmp_make(root, sizeof(root), "timerfuture")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(setup_units(root, "future", "/bin/true", "future",
+                         "[Timer]\nOnCalendar=daily\nPersistent=yes\n"));
+    future = time(NULL) + 25 * 3600;
+    (void)snprintf(text, sizeof(text), "%lld\n", (long long)future);
+    NX_CHECK(nx_tmp_write(root, "future.stamp", text));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
+    nx_timers_set_state_dir(&timers, root);
+    NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
+    for (i = 0; i < timers.unit_count; i++) {
+        if (strcmp(timers.units[i].name, "future") == 0) {
+            NX_CHECK(timers.runtimes[i].disabled);
+            NX_CHECK(timers.runtimes[i].persistence_degraded);
+        }
+    }
+    NX_CHECK(strstr(nx_timers_error(&timers), "in the future") != NULL);
+    NX_CHECK_INT(nx_timers_stop_with_manager(&timers, &mgr), NX_OK);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
 static void nx_test_persistent_stamp_valid(void)
@@ -445,6 +525,8 @@ int main(void)
     NX_RUN(nx_test_unknown_service_rejected);
     NX_RUN(nx_test_persistent_requires_state_dir);
     NX_RUN(nx_test_persistent_stamp_malformed);
+    NX_RUN(nx_test_bad_stamp_isolated_from_other_timers);
+    NX_RUN(nx_test_future_stamp_disables_only_that_timer);
     NX_RUN(nx_test_persistent_stamp_valid);
     NX_RUN(nx_test_randomized_fixed_delay);
     NX_RUN(nx_test_timezone_change);

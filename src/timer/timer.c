@@ -22,6 +22,15 @@
 
 #define NX_CLOCK_JUMP_SEC 2
 
+static bool stamp_is_future_too_far(time_t stamp, time_t now)
+{
+    if (stamp <= now) {
+        return false;
+    }
+    return (long double)stamp - (long double)now >
+           (long double)NX_TIMER_STAMP_FUTURE_SEC;
+}
+
 nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
 {
     uint64_t mono_start;
@@ -101,11 +110,23 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
             int stamp_state = nx_timer_stamp_read(timers, unit, &rt->last_trigger_wall);
             if (stamp_state == NX_STAMP_INVALID) {
                 (void)snprintf(timers->last_error, sizeof(timers->last_error),
-                               "persistent stamp for '%s' is unreadable or malformed",
-                               unit->name);
-                return NX_ERR_IO;
+                               "persistent stamp for '%s' is unreadable or malformed; "
+                               "timer disabled", unit->name);
+                rt->disabled = true;
+                rt->persistence_degraded = true;
+                continue;
             }
             rt->have_last_trigger = stamp_state == NX_STAMP_OK;
+            if (rt->have_last_trigger &&
+                stamp_is_future_too_far(rt->last_trigger_wall, wall_now)) {
+                (void)snprintf(timers->last_error, sizeof(timers->last_error),
+                               "persistent stamp for '%s' is more than %llu seconds "
+                               "in the future; timer disabled", unit->name,
+                               (unsigned long long)NX_TIMER_STAMP_FUTURE_SEC);
+                rt->disabled = true;
+                rt->persistence_degraded = true;
+                continue;
+            }
         }
         if (unit->randomized_delay_us > 0 && unit->fixed_random_delay) {
             rt->random_offset_us =
@@ -127,7 +148,7 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
             } else if (kind == NX_TIMER_TRIGGER_UNIT_ACTIVE) {
                 if (state == NX_SERVICE_RUNNING) {
                     nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now,
-                                                   obs.state_since_ms * 1000ULL);
+                                                   nx_timer_ms_to_us(obs.state_since_ms));
                 }
             } else if (kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
                 /* Preserve the initial STOPPED snapshot: it is the
@@ -139,7 +160,7 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
                     (nx_timer_state_is_inactive(state) && obs.last_run_exit_seq != 0 &&
                      obs.last_run_exit_seq == obs.last_inactive_seq)) {
                     nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now,
-                                                   obs.last_run_exit_ms * 1000ULL);
+                                                   nx_timer_ms_to_us(obs.last_run_exit_ms));
                 }
             } else {
                 nx_timer_schedule_relative(unit, rt, j, mono_start, boot_now, mono_now, 0);
@@ -149,8 +170,12 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
     for (i = 0; i < timers->unit_count; i++) {
         nx_timer_unit *unit = &timers->units[i];
         nx_timer_runtime *rt = &timers->runtimes[i];
-        nx_error reg_err = nx_manager_register_timer_producer(mgr, unit->name,
-                                                             &rt->producer);
+        nx_error reg_err;
+        if (rt->disabled) {
+            continue;
+        }
+        reg_err = nx_manager_register_timer_producer(mgr, unit->name,
+                                                     &rt->producer);
         if (reg_err == NX_OK) {
             rt->producer_registered = true;
             continue;
@@ -186,6 +211,9 @@ static bool earliest_due(nx_timers *timers, uint64_t now, size_t *index, size_t 
     for (i = 0; i < timers->unit_count; i++) {
         nx_timer_runtime *rt = &timers->runtimes[i];
         size_t j;
+        if (rt->disabled) {
+            continue;
+        }
         for (j = 0; j < timers->units[i].trigger_count; j++) {
             if (rt->triggers[j].scheduled && rt->triggers[j].due <= now &&
                 rt->triggers[j].due < best) {
@@ -302,8 +330,15 @@ static nx_error submit_occurrence(nx_timers *timers, nx_manager *mgr,
     if (err != NX_OK) {
         return err;
     }
-    rt->occurrence_token = result.token;
-    rt->occurrence_token_valid = true;
+    if (result.token.request_seq == 0) {
+        /* Decline paths that never allocated a request must not leave a
+         * zero token looking like a live Manager identity. */
+        rt->occurrence_token_valid = false;
+        memset(&rt->occurrence_token, 0, sizeof(rt->occurrence_token));
+    } else {
+        rt->occurrence_token = result.token;
+        rt->occurrence_token_valid = true;
+    }
     *disposition = result.disposition;
     if (result.disposition == NX_START_CREATED ||
         result.disposition == NX_START_ATTACHED_TO_JOB) {
@@ -378,9 +413,17 @@ static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now,
                 continue;
             }
             rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
+            if (disposition == NX_START_ALREADY_RUNNING_OTHER) {
+                /* Not a failure: another activation source already owns the
+                 * run. Keep the occurrence pending and wait for that run to
+                 * end; do not overwrite last_error with "Success". */
+                continue;
+            }
             (void)snprintf(timers->last_error, sizeof(timers->last_error),
-                           "persistent timer '%s' could not start '%s': %s (retrying)",
-                           unit->name, unit->service, nx_error_name(err));
+                           "persistent timer '%s' start of '%s' was not accepted "
+                           "(disposition %d, error %s); retrying",
+                           unit->name, unit->service, (int)disposition,
+                           nx_error_name(err));
         }
     }
 }
@@ -399,6 +442,9 @@ unsigned nx_timers_next_delay_ms(const nx_timers *timers, unsigned cap_ms)
     for (i = 0; i < timers->unit_count; i++) {
         const nx_timer_runtime *rt = &timers->runtimes[i];
         size_t j;
+        if (rt->disabled) {
+            continue;
+        }
         for (j = 0; j < timers->units[i].trigger_count; j++) {
             if (rt->triggers[j].scheduled && rt->triggers[j].due < next) {
                 next = rt->triggers[j].due;
@@ -407,7 +453,7 @@ unsigned nx_timers_next_delay_ms(const nx_timers *timers, unsigned cap_ms)
     }
     for (i = 0; i < timers->unit_count; i++) {
         const nx_timer_runtime *rt = &timers->runtimes[i];
-        if (rt->commit_pending && rt->commit_retry_ms < next) {
+        if (!rt->disabled && rt->commit_pending && rt->commit_retry_ms < next) {
             next = rt->commit_retry_ms;
         }
     }
@@ -445,7 +491,7 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
         return NX_ERR_INVALID_ARGUMENT;
     }
     started_at = nx_timer_now_mono_us();
-    deadline = nx_timer_add_delay(started_at, (uint64_t)timeout_ms * 1000ULL);
+    deadline = nx_timer_add_delay(started_at, nx_timer_ms_to_us((uint64_t)timeout_ms));
     mono_start = started_at;
     boot_now = nx_timer_now_boot_us();
     for (;;) {
@@ -460,6 +506,9 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
         for (i = 0; i < timers->unit_count; i++) {
             nx_timer_unit *unit = &timers->units[i];
             nx_timer_runtime *rt = &timers->runtimes[i];
+            if (rt->disabled) {
+                continue;
+            }
             nx_timer_observe_service(mgr, unit, rt, mono_start, boot_now, now);
             nx_timer_detect_clock_changes(unit, rt, now, wall_now);
         }
@@ -492,7 +541,9 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
                 if (kind == NX_TIMER_TRIGGER_CALENDAR && unit->persistent) {
                     rt->commit_accepted = false;
                     rt->commit_pending = true;
-                    rt->commit_wall = wall_now;
+                    /* Never let a retry move the durable stamp backwards after
+                     * a wall-clock rollback. */
+                    rt->commit_wall = nx_timer_wall_high_water(rt, wall_now);
                     rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
                 }
                 if (start_err != NX_OK) {

@@ -33,7 +33,8 @@ unsigned nx_mgr_pending_starts_step(nx_manager *mgr);
 void nx_mgr_close_instance(nx_manager *mgr, nx_instance *inst);
 
 nx_error nx_mgr_enqueue_start_plan(nx_manager *mgr, const nx_start_plan *plan,
-                                   const char *target, bool require_target);
+                                   const char *target, bool require_target,
+                                   uint64_t *job_id_out);
 /* Job terminal callback for the Timer request ledger. Called before a done
  * job slot is released so accepted tokens keep a durable result copy. */
 nx_timer_producer_record *nx_mgr_token_find_producer(nx_manager *mgr, uint64_t id);

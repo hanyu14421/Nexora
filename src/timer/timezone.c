@@ -12,18 +12,17 @@
 
 /* 1 = hashed, 0 = absent, -1 = present but unreadable. One fd supplies both
  * metadata and content, so a concurrent replacement cannot split the two. */
-static int hash_localtime(const char *path, uint64_t *h)
+static int hash_file_contents(const char *path, uint64_t *h, bool absent_ok)
 {
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
     struct stat st;
     char buf[4096];
     ssize_t n;
-    int rc = 1;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
 
     if (fd < 0) {
-        return errno == ENOENT ? 0 : -1;
+        return absent_ok && errno == ENOENT ? 0 : -1;
     }
-    if (fstat(fd, &st) != 0) {
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
         (void)close(fd);
         return -1;
     }
@@ -31,17 +30,34 @@ static int hash_localtime(const char *path, uint64_t *h)
     *h = (*h ^ (uint64_t)st.st_ino) * 1099511628211ULL;
     *h = (*h ^ (uint64_t)st.st_mtime) * 1099511628211ULL;
     *h = (*h ^ (uint64_t)st.st_size) * 1099511628211ULL;
-    while ((n = read(fd, buf, sizeof(buf))) > 0) {
+    for (;;) {
         ssize_t i;
-        for (i = 0; i < n; i++) {
-            *h = (*h ^ (unsigned char)buf[i]) * 1099511628211ULL;
+        n = read(fd, buf, sizeof(buf));
+        if (n > 0) {
+            for (i = 0; i < n; i++) {
+                *h = (*h ^ (unsigned char)buf[i]) * 1099511628211ULL;
+            }
+            continue;
         }
-    }
-    if (n < 0) {
-        rc = -1;
+        if (n == 0) {
+            break;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        (void)close(fd);
+        return -1;
     }
     (void)close(fd);
-    return rc;
+    return 1;
+}
+
+/* `localtime` is usually a symlink; follow it to the tzdata file and hash
+ * both the link target and the file. O_NONBLOCK plus S_ISREG prevents a
+ * planted FIFO from wedging timezone detection. */
+static int hash_localtime(const char *path, uint64_t *h)
+{
+    return hash_file_contents(path, h, true);
 }
 
 bool nx_timer_timezone_identity_at(const char *localtime_path, const char *timezone_path,
@@ -50,7 +66,6 @@ bool nx_timer_timezone_identity_at(const char *localtime_path, const char *timez
     uint64_t h = 1469598103934665603ULL;
     char buf[512];
     ssize_t n;
-    FILE *f;
     int local;
 
     if (out == NULL) {
@@ -70,20 +85,7 @@ bool nx_timer_timezone_identity_at(const char *localtime_path, const char *timez
     if (local < 0) {
         return false;
     }
-    f = fopen(timezone_path, "r");
-    if (f != NULL) {
-        while ((n = (ssize_t)fread(buf, 1, sizeof(buf), f)) > 0) {
-            ssize_t i;
-            for (i = 0; i < n; i++) {
-                h = (h ^ (unsigned char)buf[i]) * 1099511628211ULL;
-            }
-        }
-        if (ferror(f)) {
-            (void)fclose(f);
-            return false;
-        }
-        (void)fclose(f);
-    } else if (errno != ENOENT) {
+    if (hash_file_contents(timezone_path, &h, true) < 0) {
         return false;
     }
     *out = h;

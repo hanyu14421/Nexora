@@ -66,7 +66,9 @@ int nx_timer_stamp_read(const nx_timers *timers, const nx_timer_unit *unit, time
     if (dfd < 0) {
         return NX_STAMP_INVALID;
     }
-    fd = openat(dfd, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    /* O_NONBLOCK keeps a FIFO/device planted at the stamp path from blocking
+     * the whole Timer poll before fstat can reject it. */
+    fd = openat(dfd, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) {
         int missing = errno == ENOENT;
         (void)close(dfd);
@@ -94,13 +96,12 @@ int nx_timer_stamp_read(const nx_timers *timers, const nx_timer_unit *unit, time
     }
     if (used == sizeof(text) - 1) {
         char extra;
-        n = read(fd, &extra, 1);
-        if (n > 0) {
-            (void)close(fd);
-            (void)close(dfd);
-            return NX_STAMP_INVALID;
-        }
-        if (n < 0 && errno != EINTR) {
+        do {
+            n = read(fd, &extra, 1);
+        } while (n < 0 && errno == EINTR);
+        if (n != 0) {
+            /* Extra byte or read error: either way the file is not the exact
+             * bounded decimal stamp this reader accepts. */
             (void)close(fd);
             (void)close(dfd);
             return NX_STAMP_INVALID;
@@ -159,6 +160,9 @@ bool nx_timer_stamp_write(const nx_timers *timers, const nx_timer_unit *unit, ti
         size_t written = 0;
         while (written < len) {
             ssize_t n = write(fd, text + written, len - written);
+            if (n == 0) {
+                break;
+            }
             if (n < 0) {
                 if (errno == EINTR) {
                     continue;

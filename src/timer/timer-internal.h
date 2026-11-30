@@ -11,6 +11,7 @@ uint64_t nx_timer_clock_us(clockid_t id);
 uint64_t nx_timer_now_mono_us(void);
 uint64_t nx_timer_now_boot_us(void);
 uint64_t nx_timer_now_wall_us(void);
+uint64_t nx_timer_ms_to_us(uint64_t ms);
 uint64_t nx_timer_add_delay(uint64_t base, uint64_t delay);
 uint64_t nx_timer_round_accuracy(uint64_t due, uint64_t accuracy);
 bool nx_timer_state_is_inactive(nx_service_state state);
@@ -51,6 +52,7 @@ void nx_timer_set_tz_offset_hook(long (*hook)(time_t now));
 #define NX_STAMP_OK 0
 #define NX_STAMP_MISSING 1
 #define NX_STAMP_INVALID (-1)
+#define NX_TIMER_STAMP_FUTURE_SEC 86400ULL
 
 /* Stamp file helpers implemented in timer-stamp.c. The state directory is
  * validated for symlink/owner/mode trust before any stamp operation. */
