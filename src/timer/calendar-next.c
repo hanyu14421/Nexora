@@ -45,7 +45,7 @@ static int weekday_of(int y, int m, int d)
     return (int)((days >= 0 ? days : days + 7) % 7 + 4) % 7;
 }
 
-static void civil_from_days(int64_t z, int *y, int *m, int *d)
+static bool civil_from_days(int64_t z, int *y, int *m, int *d)
 {
     int64_t era;
     unsigned doe;
@@ -63,7 +63,14 @@ static void civil_from_days(int64_t z, int *y, int *m, int *d)
     month = mp + (mp < 10 ? 3 : -9);
     *d = (int)(doy - (153 * mp + 2) / 5 + 1);
     *m = (int)month;
-    *y = (int)((int64_t)yoe + era * 400 + (month <= 2));
+    {
+        int64_t year = (int64_t)yoe + era * 400 + (month <= 2);
+        if (year < CAL_YEAR_MIN || year > CAL_YEAR_MAX) {
+            return false;
+        }
+        *y = (int)year;
+    }
+    return true;
 }
 
 static bool year_matches(const nx_calendar *cal, int y)
@@ -104,15 +111,32 @@ static time_t local_next(const nx_calendar *cal, time_t after)
     int m;
     int d;
 
+    int64_t start_year64;
+    int start_year;
+
     if (localtime_r(&after, &start) == NULL) {
         return (time_t)-1;
     }
-    y = start.tm_year + 1900;
-    m = start.tm_mon + 1;
-    d = start.tm_mday;
+    start_year64 = (int64_t)start.tm_year + 1900;
+    if (start_year64 > CAL_YEAR_MAX) {
+        return (time_t)-1;
+    }
+    if (start_year64 < CAL_YEAR_MIN) {
+        /* Calendar support starts at 1970. Clamp instead of walking
+         * day-by-day through a possibly enormous pre-1970 range. */
+        y = CAL_YEAR_MIN;
+        m = 1;
+        d = 1;
+        start_year = -1;
+    } else {
+        y = (int)start_year64;
+        m = start.tm_mon + 1;
+        d = start.tm_mday;
+        start_year = y;
+    }
     while (y <= (cal->any_year ? CAL_YEAR_MAX : cal->year_end)) {
         if (date_matches(cal, y, m, d, weekday_of(y, m, d))) {
-            bool anchor_day = y == start.tm_year + 1900 && m == start.tm_mon + 1 &&
+            bool anchor_day = y == start_year && m == start.tm_mon + 1 &&
                               d == start.tm_mday;
             int h0 = anchor_day ? start.tm_hour : 0;
             int mi0 = (anchor_day && h0 == start.tm_hour) ? start.tm_min : 0;
@@ -197,7 +221,16 @@ static time_t utc_next(const nx_calendar *cal, time_t after)
         day_index--;
         secs += 86400;
     }
-    civil_from_days(day_index, &y, &m, &d);
+    if (day_index < 0) {
+        /* Calendar support starts at the epoch. Avoid scanning backwards
+         * through an arbitrarily large pre-1970 day range. */
+        day_index = 0;
+        start_day = 0;
+        secs = 0;
+    }
+    if (!civil_from_days(day_index, &y, &m, &d)) {
+        return (time_t)-1;
+    }
     hour = secs / 3600;
     minute = (secs % 3600) / 60;
     second = secs % 60;
@@ -232,7 +265,7 @@ static time_t utc_next(const nx_calendar *cal, time_t after)
                              * value would make the Timer schedule an
                              * occurrence immediately. Treat it as outside the
                              * platform's representable calendar horizon. */
-                            if (candidate > 0 && (int64_t)result == candidate) {
+                            if (candidate >= 0 && (int64_t)result == candidate) {
                                 return result;
                             }
                         }
@@ -259,6 +292,28 @@ static time_t utc_next(const nx_calendar *cal, time_t after)
 bool nx_calendar_selection_possible(const nx_calendar *cal)
 {
     int y;
+
+    /* Every bit mask must contain at least one value the loops can actually
+     * visit. Non-zero junk above the valid range would otherwise pass the
+     * caller's simple != 0 checks and scan a huge empty space. */
+    if ((cal->months & 0x1FFEu) == 0) {
+        return false;
+    }
+    if (!cal->any_day && !cal->last_day && (cal->days & 0xFFFFFFFEu) == 0) {
+        return false;
+    }
+    if ((cal->hours & 0x00FFFFFFu) == 0) {
+        return false;
+    }
+    if ((cal->minutes & ((1ULL << 60) - 1)) == 0) {
+        return false;
+    }
+    if ((cal->seconds & ((1ULL << 60) - 1)) == 0) {
+        return false;
+    }
+    if (!cal->any_weekday && (cal->weekdays & 0x7Fu) == 0) {
+        return false;
+    }
 
     if (cal->any_year) {
         int month;
@@ -318,6 +373,10 @@ time_t nx_calendar_next(const nx_calendar *calendar, time_t after)
         (!calendar->any_day && !calendar->last_day && calendar->days == 0) ||
         calendar->hours == 0 || calendar->minutes == 0 || calendar->seconds == 0 ||
         (!calendar->any_weekday && calendar->weekdays == 0)) {
+        return (time_t)-1;
+    }
+    if (!calendar->any_year && (calendar->year_end < CAL_YEAR_MIN ||
+                                calendar->year_end > CAL_YEAR_MAX)) {
         return (time_t)-1;
     }
     if (!calendar->any_year) {
