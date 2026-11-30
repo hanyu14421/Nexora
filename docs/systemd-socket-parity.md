@@ -42,7 +42,7 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 | Accept=yes | 每事件 accept 一个，交 Manager 起 handler | 补齐 per-connection 生命周期、连接对象和上限 |
 | 背压 | Manager handler 计数驱动端点 `PAUSED` | 保留权威计数，增加连接对象级可观测性 |
 | Socket 选项 | Backlog、SocketMode、ReusePort、KeepAlive、NoDelay、FreeBind、Broadcast、BindIPv6Only | 全量 `.socket` 指令 |
-| Exec 钩子 | 不支持 | `ExecStartPre/Post`、`ExecStopPre/Post` |
+| Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-` 前缀 | 补 `@:+!` 等 systemd 前缀与超时控制 |
 | 凭据与安全 | SO_PEERCRED（FDHolder） | `PassCredentials`、`PassSecurity`、SELinux/审计相关面 |
 | 控制面 | 文件配置 + CLI | D-Bus 接口、属性读写、`systemctl` 等价命令 |
 | 依赖图 | socket 绑定 service | `.socket`/`.service` 依赖、target、重启传播 |
@@ -79,7 +79,18 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 
 测试：`test_socket_config` 覆盖新指令与非法路径；`test_socket_lifecycle` 覆盖 FIFO 实际可读交付、close 删除自建节点、Unix sequential packet 的 bind/listen/connect/request、netlink bind 和 special 文件请求。
 
-尚未完成：netlink 的完整 family/协议名称表、special 的更多设备类型、Exec 钩子、PassCredentials/PassSecurity、完整 socket 选项。继续按下面原清单推进。
+### Phase E2c：socket Exec 钩子（已完成）
+
+- `.socket` 支持 `ExecStartPre/ExecStartPost/ExecStopPre/ExecStopPost`，每阶段最多 4 条，单条上限 512 字节；
+- `-` 前缀表示忽略非零退出；其余失败向上返回 `NX_ERR_IO`；
+- 阶段顺序：`StartPre` 在 activation prepare 之前；`StartPost` 在 IPC/manager 启动后、runtime 标记 started 前；`StopPre` 在 manager shutdown 后、activation close 前；`StopPost` 在 activation close 后；
+- 所有命令先 `sh -c` 执行，单项等待 5 秒后 SIGKILL，再等 2 秒；运行时同步等待，不阻塞事件线程以外的新增并发面；
+- runtime 启动失败会将 `ExecStartPre/Post` 的错误写入 rollback summary；停止阶段的错误写入 cleanup summary；
+- 为实现 600 行约束，parser 的 endpoint/exec helper 拆到 `socket-config-endpoint.c`、`socket-config-exec.c`、`socket-config-internal.h`；runtime 的事件发射/hook 拆到 `runtime-event.c`。
+
+测试：`test_socket_config` 覆盖四阶段解析、重复上限、`-` 前缀保留；`test_socket_exec` 覆盖执行顺序、四个 marker 落盘、失败时 `StartPost` 不执行并返回 `NX_ERR_IO`。全量 95/95、ASan 95/95 通过。
+
+尚未完成：netlink 的完整 family/协议名称表、special 的更多设备类型、Exec 的 systemd 前缀（`@:+!` 等）与 `TimeoutStartSec` 控制、PassCredentials/PassSecurity、完整 socket 选项。继续按下面原清单推进。
 
 - 扩展 `.socket` parser：listen 类型、地址、选项、Exec 钩子、凭据、权限、资源字段；
 - 每个指令必须有范围校验、重复检测、冲突检测和错误行号；

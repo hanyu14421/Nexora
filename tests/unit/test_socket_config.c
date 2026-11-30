@@ -62,6 +62,35 @@ static void nx_test_good_socket_unit(void)
     NX_CHECK_INT(unit.ipv6_only, 0);
 }
 
+
+static void nx_test_exec_hooks(void)
+{
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_socket_text("hooks",
+                               "[Socket]\nListenStream=127.0.0.1:0\n"
+                               "ExecStartPre=/bin/true\n"
+                               "ExecStartPre=-/bin/false\n"
+                               "ExecStartPost=/bin/echo start\n"
+                               "ExecStopPre=/bin/echo pre-stop\n"
+                               "ExecStopPost=/bin/echo post-stop\n", &unit, &diag));
+    NX_CHECK_INT(unit.exec_command_count[NX_SOCKET_EXEC_START_PRE], 2);
+    NX_CHECK_STR(unit.exec_commands[NX_SOCKET_EXEC_START_PRE][0], "/bin/true");
+    NX_CHECK_STR(unit.exec_commands[NX_SOCKET_EXEC_START_PRE][1], "-/bin/false");
+    NX_CHECK_INT(unit.exec_command_count[NX_SOCKET_EXEC_START_POST], 1);
+    NX_CHECK_INT(unit.exec_command_count[NX_SOCKET_EXEC_STOP_PRE], 1);
+    NX_CHECK_INT(unit.exec_command_count[NX_SOCKET_EXEC_STOP_POST], 1);
+    NX_CHECK_STR(unit.exec_commands[NX_SOCKET_EXEC_START_POST][0], "/bin/echo start");
+    NX_CHECK_STR(unit.exec_commands[NX_SOCKET_EXEC_STOP_POST][0], "/bin/echo post-stop");
+
+    NX_CHECK(!parse_socket_text("too-many",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "ExecStartPre=/bin/true\nExecStartPre=/bin/true\n"
+                                "ExecStartPre=/bin/true\nExecStartPre=/bin/true\n"
+                                "ExecStartPre=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "too many Exec commands") != NULL);
+}
 static void nx_test_accept_and_socket_options(void)
 {
     static const char *text =
@@ -259,6 +288,7 @@ int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_good_socket_unit);
+    NX_RUN(nx_test_exec_hooks);
     NX_RUN(nx_test_defaults_and_name);
     NX_RUN(nx_test_accept_and_socket_options);
     NX_RUN(nx_test_fdholder_and_log_options);

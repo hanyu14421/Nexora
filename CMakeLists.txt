@@ -251,6 +251,8 @@ nx_apply_warnings(nexora_service)
 # ------------------------------------------------------- socket activation
 set(NEXORA_ACTIVATION_SOURCES
     src/activation/socket-config.c
+    src/activation/socket-config-endpoint.c
+    src/activation/socket-config-exec.c
     src/activation/socket.c
     src/activation/socket-poll.c
     src/activation/socket-event.c
@@ -298,6 +300,8 @@ set(NEXORA_RUNTIME_SOURCES
     src/runtime/ipc-command.c
     src/runtime/runtime.c
     src/runtime/runtime-activation.c
+    src/runtime/runtime-event.c
+    src/runtime/runtime-socket-exec.c
     src/runtime/runtime-init.c
     src/runtime/recovery.c
     src/runtime/shutdown.c)

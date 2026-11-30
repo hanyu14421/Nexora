@@ -32,6 +32,8 @@ extern "C" {
 #define NX_SOCKET_UNIT_MAX 8
 #define NX_SOCKET_LISTEN_MAX 4
 #define NX_SOCKET_ENDPOINT_MAX 8
+#define NX_SOCKET_EXEC_MAX 4
+#define NX_SOCKET_EXEC_CMD_MAX 512
 #define NX_SOCKET_MAX 16
 #define NX_SOCKET_NAME_MAX 48
 #define NX_SOCKET_CONNECTION_MAX 8
@@ -85,6 +87,13 @@ typedef struct {
     int netlink_groups; /* NETLINK: group mask passed to bind */
 } nx_socket_endpoint;
 
+typedef enum {
+    NX_SOCKET_EXEC_START_PRE = 0,
+    NX_SOCKET_EXEC_START_POST,
+    NX_SOCKET_EXEC_STOP_PRE,
+    NX_SOCKET_EXEC_STOP_POST
+} nx_socket_exec_phase;
+
 typedef struct {
     char name[NX_SOCKET_NAME_MAX];
     char description[128];
@@ -110,6 +119,8 @@ typedef struct {
     bool free_bind;
     bool broadcast;
     int ipv6_only; /* 0 = dual stack, 1 = IPv6 only */
+    char exec_commands[4][NX_SOCKET_EXEC_MAX][NX_SOCKET_EXEC_CMD_MAX];
+    unsigned exec_command_count[4];
 } nx_socket_unit;
 
 typedef nx_activation_packet nx_activation_request;

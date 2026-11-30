@@ -2,6 +2,7 @@
 
 #include "nexora/activation/socket.h"
 #include "nexora/config/unit_syntax.h"
+#include "socket-config-internal.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -118,98 +119,6 @@ static bool parse_mode(const char *s, unsigned *out)
     return true;
 }
 
-static bool parse_netlink_family(const char *s, int *out)
-{
-    static const struct {
-        const char *name;
-        int value;
-    } families[] = {
-        {"route", NETLINK_ROUTE},
-        {"usersock", NETLINK_USERSOCK},
-        {"firewall", NETLINK_FIREWALL},
-        {"inet-diag", NETLINK_INET_DIAG},
-        {"netfilter", NETLINK_NETFILTER},
-        {"kobject-uevent", NETLINK_KOBJECT_UEVENT},
-        {"generic", NETLINK_GENERIC},
-        {"audit", NETLINK_AUDIT},
-    };
-    size_t i;
-
-    for (i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
-        if (strcmp(s, families[i].name) == 0) {
-            *out = families[i].value;
-            return true;
-        }
-    }
-    return false;
-}
-
-static nx_error add_endpoint(nx_socket_unit *unit, nx_socket_source source, nx_socket_kind kind,
-                             const char *address, const char *provider, const char *provider_id,
-                             int line, nx_unit_diag *diag)
-{
-    size_t i;
-    size_t same_kind = 0;
-    const char *address_text = address == NULL ? "" : address;
-    const char *provider_text = provider == NULL ? "" : provider;
-    const char *provider_id_text = provider_id == NULL ? "" : provider_id;
-
-    if (unit->endpoint_count >= NX_SOCKET_ENDPOINT_MAX) {
-        diag_set(diag, line, "too many socket endpoints (limit 8 per unit)");
-        return NX_ERR_PARSE;
-    }
-    for (i = 0; i < unit->endpoint_count; i++) {
-        nx_socket_endpoint *e = &unit->endpoints[i];
-        if (e->kind == kind) {
-            same_kind++;
-        }
-        if (e->source == source && e->kind == kind && e->kind != NX_SOCKET_KIND_ANY &&
-            strcmp(e->address, address_text) == 0 && strcmp(e->provider, provider_text) == 0 &&
-            strcmp(e->provider_id, provider_id_text) == 0) {
-            diag_set(diag, line, "duplicate socket endpoint");
-            return NX_ERR_PARSE;
-        }
-    }
-    if (kind != NX_SOCKET_KIND_ANY && same_kind >= NX_SOCKET_LISTEN_MAX) {
-        diag_set(diag, line, "too many listen addresses of one kind (limit 4)");
-        return NX_ERR_PARSE;
-    }
-    unit->endpoints[unit->endpoint_count].source = source;
-    unit->endpoints[unit->endpoint_count].kind = kind;
-    (void)snprintf(unit->endpoints[unit->endpoint_count].address, NX_SOCKET_ADDR_MAX, "%s",
-                   address_text);
-    (void)snprintf(unit->endpoints[unit->endpoint_count].provider, NX_SOCKET_ADDR_MAX, "%s",
-                   provider_text);
-    (void)snprintf(unit->endpoints[unit->endpoint_count].provider_id, NX_SOCKET_NAME_MAX, "%s",
-                   provider_id_text);
-    unit->endpoint_count++;
-    return NX_OK;
-}
-
-static nx_error add_netlink_endpoint(nx_socket_unit *unit, const char *value, int line,
-                                    nx_unit_diag *diag)
-{
-    char family_text[32];
-    unsigned protocol = 0;
-    char extra = '\0';
-    int family = 0;
-    nx_error err;
-
-    if (sscanf(value, "%31s %u %c", family_text, &protocol, &extra) != 2 ||
-        !parse_netlink_family(family_text, &family) || protocol > 255u) {
-        diag_set(diag, line, "invalid ListenNetlink (family protocol)");
-        return NX_ERR_PARSE;
-    }
-    err = add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_NETLINK, value, NULL, NULL,
-                       line, diag);
-    if (err != NX_OK) {
-        return err;
-    }
-    unit->endpoints[unit->endpoint_count - 1].netlink_family = family;
-    unit->endpoints[unit->endpoint_count - 1].netlink_groups = (int)protocol;
-    return NX_OK;
-}
-
 static size_t count_kind(const nx_socket_unit *unit, nx_socket_kind kind)
 {
     size_t i;
@@ -275,12 +184,12 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             return NX_ERR_PARSE;
         }
         if (strcmp(key, "ListenStream") == 0) {
-            if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_STREAM, value, NULL, NULL,
+            if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_STREAM, value, NULL, NULL,
                              lineno, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
         } else if (strcmp(key, "ListenDatagram") == 0) {
-            if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_DATAGRAM, value, NULL,
+            if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_DATAGRAM, value, NULL,
                              NULL, lineno, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
@@ -289,7 +198,7 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
                 diag_set(diag, lineno, "ListenSequentialPacket requires a Unix path");
                 return NX_ERR_PARSE;
             }
-            if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_SEQPACKET, value, NULL,
+            if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_SEQPACKET, value, NULL,
                              NULL, lineno, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
@@ -298,12 +207,12 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
                 diag_set(diag, lineno, "ListenFIFO requires an absolute path");
                 return NX_ERR_PARSE;
             }
-            if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_FIFO, value, NULL,
+            if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_FIFO, value, NULL,
                              NULL, lineno, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
         } else if (strcmp(key, "ListenNetlink") == 0) {
-            if (add_netlink_endpoint(unit, value, lineno, diag) != NX_OK) {
+            if (nx_socket_config_add_netlink(unit, value, lineno, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
         } else if (strcmp(key, "ListenSpecial") == 0) {
@@ -311,8 +220,22 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
                 diag_set(diag, lineno, "ListenSpecial requires an absolute path");
                 return NX_ERR_PARSE;
             }
-            if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_SPECIAL, value, NULL,
+            if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_SPECIAL, value, NULL,
                              NULL, lineno, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
+        } else if (strcmp(key, "ExecStartPre") == 0 || strcmp(key, "ExecStartPost") == 0 ||
+                   strcmp(key, "ExecStopPre") == 0 || strcmp(key, "ExecStopPost") == 0) {
+            nx_socket_exec_phase phase = NX_SOCKET_EXEC_START_PRE;
+
+            if (strcmp(key, "ExecStartPost") == 0) {
+                phase = NX_SOCKET_EXEC_START_POST;
+            } else if (strcmp(key, "ExecStopPre") == 0) {
+                phase = NX_SOCKET_EXEC_STOP_PRE;
+            } else if (strcmp(key, "ExecStopPost") == 0) {
+                phase = NX_SOCKET_EXEC_STOP_POST;
+            }
+            if (nx_socket_config_add_exec(unit, phase, value, lineno, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
         } else if (strcmp(key, "Backlog") == 0) {
@@ -454,7 +377,7 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
         return NX_ERR_PARSE;
     }
     if (fdholder_provider[0] != '\0') {
-        if (add_endpoint(unit, NX_SOCKET_SOURCE_FDHOLDER, NX_SOCKET_KIND_ANY, "", fdholder_provider,
+        if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_FDHOLDER, NX_SOCKET_KIND_ANY, "", fdholder_provider,
                          fdholder_id, 0, diag) != NX_OK) {
             return NX_ERR_PARSE;
         }

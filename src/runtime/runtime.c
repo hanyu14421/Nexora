@@ -108,34 +108,6 @@ static nx_error validate_links(nx_runtime *runtime)
     }
     return NX_OK;
 }
-static void runtime_event_hook(void *ctx, const nx_event *event)
-{
-    nx_runtime *runtime = ctx;
-
-    if (runtime == NULL || event == NULL) {
-        return;
-    }
-    (void)nx_event_bus_publish(&runtime->events, *event);
-    (void)nx_event_bus_publish(&runtime->log_events, *event);
-}
-void nx_runtime_emit(nx_runtime *runtime, nx_event_type type, const char *module,
-                     const char *unit, nx_error result, const char *message)
-{
-    nx_event event;
-
-    memset(&event, 0, sizeof(event));
-    event.type = type;
-    (void)snprintf(event.module, sizeof(event.module), "%s", module);
-    (void)snprintf(event.unit, sizeof(event.unit), "%s", unit == NULL ? "" : unit);
-    event.result = result;
-    event.request_id = nx_manager_request_id(&runtime->manager);
-    if (message != NULL) {
-        (void)snprintf(event.message, sizeof(event.message), "%s", message);
-    }
-    (void)nx_event_bus_publish(&runtime->events, event);
-    (void)nx_event_bus_publish(&runtime->log_events, event);
-}
-
 nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *state_dir,
                          const char *log_path, const char *control_path)
 {
@@ -214,7 +186,7 @@ nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *
             return err;
         }
     }
-    nx_manager_set_event_hook(&runtime->manager, runtime_event_hook, runtime);
+    nx_manager_set_event_hook(&runtime->manager, nx_runtime_event_hook, runtime);
     if (runtime->state_dir[0] != '\0') {
         nx_timers_set_state_dir(&runtime->timers, runtime->state_dir);
     }
@@ -305,6 +277,11 @@ nx_error nx_runtime_start(nx_runtime *runtime)
             return NX_ERR_IO;
         }
     }
+    err = nx_runtime_run_socket_exec(runtime, NX_SOCKET_EXEC_START_PRE);
+
+    if (err != NX_OK) {
+        return rollback_start(runtime, "socket ExecStartPre", err, runtime->last_error);
+    }
     err = nx_activation_prepare(&runtime->activation);
 
     if (err != NX_OK) {
@@ -344,6 +321,11 @@ nx_error nx_runtime_start(nx_runtime *runtime)
         runtime->ipc.shutdown_ctx = runtime;
         runtime->ipc.recovery_request = nx_runtime_ipc_recovery_request;
         runtime->ipc.recovery_ctx = runtime;
+    }
+    err = nx_runtime_run_socket_exec(runtime, NX_SOCKET_EXEC_START_POST);
+
+    if (err != NX_OK) {
+        return rollback_start(runtime, "socket ExecStartPost", err, runtime->last_error);
     }
     runtime->started = true;
     nx_runtime_emit(runtime, NX_EVENT_OPERATION, "runtime", NULL, NX_OK,
@@ -494,6 +476,17 @@ nx_error nx_runtime_stop(nx_runtime *runtime)
                              nx_manager_error_message(&runtime->manager));
     }
     {
+        nx_error pre_err = nx_runtime_run_socket_exec(runtime, NX_SOCKET_EXEC_STOP_PRE);
+
+        if (pre_err != NX_OK) {
+            if (err == NX_OK) {
+                err = pre_err;
+            }
+            append_cleanup_error(summary, sizeof(summary), "socket ExecStopPre",
+                                 runtime->last_error);
+        }
+    }
+    {
         nx_error stop_err = nx_activation_close(&runtime->activation);
         if (stop_err != NX_OK) {
             if (err == NX_OK) {
@@ -501,6 +494,17 @@ nx_error nx_runtime_stop(nx_runtime *runtime)
             }
             append_cleanup_error(summary, sizeof(summary), "activation",
                                  nx_activation_error(&runtime->activation));
+        }
+    }
+    {
+        nx_error post_err = nx_runtime_run_socket_exec(runtime, NX_SOCKET_EXEC_STOP_POST);
+
+        if (post_err != NX_OK) {
+            if (err == NX_OK) {
+                err = post_err;
+            }
+            append_cleanup_error(summary, sizeof(summary), "socket ExecStopPost",
+                                 runtime->last_error);
         }
     }
     if (runtime->event_loop != NULL) {
