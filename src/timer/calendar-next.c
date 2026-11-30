@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/timer/timer.h"
+#include "calendar-internal.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -251,6 +252,63 @@ static time_t utc_next(const nx_calendar *cal, time_t after)
     return (time_t)-1;
 }
 
+/* A corrupted public nx_calendar can carry non-empty but mutually
+ * impossible masks (for example February with day 31). Without this check
+ * local_next()/utc_next() would scan every second until year 2200. Fail fast
+ * instead of turning a bad calendar into a CPU denial of service. */
+bool nx_calendar_selection_possible(const nx_calendar *cal)
+{
+    int y;
+
+    if (cal->any_year) {
+        int month;
+        for (month = 1; month <= 12; month++) {
+            int max_day;
+            int day;
+
+            if ((cal->months & (1u << month)) == 0) {
+                continue;
+            }
+            if (cal->any_day || cal->last_day) {
+                return true;
+            }
+            max_day = days_in_month(2000, month);
+            for (day = 1; day <= 31; day++) {
+                if ((cal->days & (1u << day)) != 0 && day <= max_day) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    for (y = CAL_YEAR_MIN; y <= cal->year_end && y <= CAL_YEAR_MAX; y++) {
+        int idx = y - CAL_YEAR_MIN;
+        int month;
+
+        if ((cal->years[idx / 64] & (1ULL << (idx % 64))) == 0) {
+            continue;
+        }
+        for (month = 1; month <= 12; month++) {
+            int max_day;
+            int day;
+
+            if ((cal->months & (1u << month)) == 0) {
+                continue;
+            }
+            if (cal->any_day || cal->last_day) {
+                return true;
+            }
+            max_day = days_in_month(y, month);
+            for (day = 1; day <= 31; day++) {
+                if ((cal->days & (1u << day)) != 0 && day <= max_day) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 time_t nx_calendar_next(const nx_calendar *calendar, time_t after)
 {
     size_t i;
@@ -272,6 +330,9 @@ time_t nx_calendar_next(const nx_calendar *calendar, time_t after)
         if (!have_year || calendar->year_end < CAL_YEAR_MIN) {
             return (time_t)-1;
         }
+    }
+    if (!nx_calendar_selection_possible(calendar)) {
+        return (time_t)-1;
     }
     return calendar->utc ? utc_next(calendar, after) : local_next(calendar, after);
 }

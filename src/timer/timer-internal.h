@@ -15,6 +15,7 @@ uint64_t nx_timer_ms_to_us(uint64_t ms);
 uint64_t nx_timer_add_delay(uint64_t base, uint64_t delay);
 uint64_t nx_timer_round_accuracy(uint64_t due, uint64_t accuracy);
 bool nx_timer_state_is_inactive(nx_service_state state);
+bool nx_timer_stamp_is_future_too_far(time_t stamp, time_t now);
 time_t nx_timer_wall_high_water(nx_timer_runtime *rt, time_t wall_now);
 uint64_t nx_timer_next_random(void);
 uint64_t nx_timer_random_span(uint64_t max);
@@ -29,6 +30,7 @@ void nx_timer_recalculate_calendar_deadlines(const nx_timer_unit *unit,
                                              time_t wall_now);
 void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *rt,
                                    uint64_t mono_now, time_t wall_now);
+void nx_timer_drive_manager_after_accept(nx_manager *mgr);
 
 bool nx_timer_timezone_identity(uint64_t *out);
 uint64_t nx_timer_trigger_due(uint64_t base, const nx_timer_unit *unit, nx_timer_runtime *rt);

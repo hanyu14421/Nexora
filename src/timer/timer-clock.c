@@ -96,6 +96,15 @@ bool nx_timer_state_is_inactive(nx_service_state state)
     return state == NX_SERVICE_STOPPED || state == NX_SERVICE_FAILED;
 }
 
+bool nx_timer_stamp_is_future_too_far(time_t stamp, time_t now)
+{
+    if (stamp <= now) {
+        return false;
+    }
+    return (long double)stamp - (long double)now >
+           (long double)NX_TIMER_STAMP_FUTURE_SEC;
+}
+
 /* Wall-clock watermarks never move backwards. A backwards clock jump must not
  * make an already-persisted occurrence look uncommitted. */
 time_t nx_timer_wall_high_water(nx_timer_runtime *rt, time_t wall_now)
@@ -281,10 +290,21 @@ void nx_timer_recalculate_calendar_deadlines(const nx_timer_unit *unit,
 void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *rt,
                                  uint64_t mono_now, time_t wall_now)
 {
-    long off = nx_timer_local_tz_offset(wall_now);
     uint64_t tz_id = 0;
     bool tz_ok = nx_timer_timezone_identity(&tz_id);
+    bool tz_identity_changed = tz_ok && rt->last_tz_identity_valid &&
+                               tz_id != rt->last_tz_identity;
+    long off;
     size_t i;
+
+    /* Hashing /etc/localtime detects the change, but libc may still hold the
+     * previous zone cached. Reload it before localtime_r() is asked for the
+     * new next occurrence, otherwise OnTimezoneChange would fire while the
+     * Calendar deadline silently retained the old zone. */
+    if (tz_identity_changed) {
+        tzset();
+    }
+    off = nx_timer_local_tz_offset(wall_now);
 
     if (!rt->have_clock_baseline) {
         rt->have_clock_baseline = true;
@@ -313,9 +333,7 @@ void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *
             }
         }
     }
-    if (tz_ok &&
-        (off != rt->last_tz_offset ||
-         (rt->last_tz_identity_valid && tz_id != rt->last_tz_identity))) {
+    if (tz_ok && (off != rt->last_tz_offset || tz_identity_changed)) {
         nx_timer_recalculate_calendar_deadlines(unit, rt, mono_now, wall_now);
         for (i = 0; i < unit->trigger_count; i++) {
             if (unit->triggers[i].kind == NX_TIMER_TRIGGER_TIMEZONE_CHANGE) {

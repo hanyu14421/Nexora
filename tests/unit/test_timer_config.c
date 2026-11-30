@@ -90,6 +90,8 @@ static void nx_test_rejections(void)
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "missing On") != NULL);
     NX_CHECK(!parse_timer_text("bad2", "[Timer]\nOnActiveSec=-5s\n", &unit, &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "duration") != NULL);
+    NX_CHECK(!parse_timer_text("bad2space", "[Timer]\nOnActiveSec= -1us\n", &unit,
+                               &diag));
     NX_CHECK(!parse_timer_text("bad3", "[Timer]\nOnActiveSec=5x\n", &unit, &diag));
     NX_CHECK(parse_timer_text("multi", "[Timer]\nOnActiveSec=1s\nOnActiveSec=2s\n", &unit,
                               &diag));
