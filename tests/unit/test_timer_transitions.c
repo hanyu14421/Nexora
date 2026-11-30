@@ -343,7 +343,6 @@ static void nx_test_lost_history_does_not_replay_old_inactive_after_running(void
     char root[256];
     nx_manager mgr;
     nx_timers timers;
-    nx_unit_diag diag;
     nx_service *svc;
     nx_timer_runtime *rt;
     size_t active;
