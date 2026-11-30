@@ -379,11 +379,15 @@ static bool active_start_covers(const nx_manager *mgr, size_t service_index)
 }
 
 nx_error nx_mgr_enqueue_start_plan(nx_manager *mgr, const nx_start_plan *plan,
-                                   const char *target, bool require_target)
+                                   const char *target, bool require_target,
+                                   uint64_t *job_id_out)
 {
     nx_job *job;
     nx_service *requested = target != NULL ? nx_mgr_find_service(mgr, target) : NULL;
 
+    if (job_id_out != NULL) {
+        *job_id_out = 0;
+    }
     /* A start request for a unit already covered by an in-flight start job is
      * merged, not queued twice. This mirrors the target-state model: the
      * second request only adds an activation source / explicit owner. */
@@ -435,6 +439,9 @@ nx_error nx_mgr_enqueue_start_plan(nx_manager *mgr, const nx_start_plan *plan,
      * bounds its step, and a job may legitimately take longer than a fixed
      * 5-minute wall clock when configured timeouts are larger. */
     job->deadline_ms = 0;
+    if (job_id_out != NULL) {
+        *job_id_out = job->id;
+    }
     if (target != NULL) {
         (void)snprintf(job->target, sizeof(job->target), "%s", target);
     }

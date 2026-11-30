@@ -97,7 +97,7 @@ static nx_error start_async_internal(nx_manager *mgr, const char *name,
             nx_lifecycle_set_target(&target->life, NX_TARGET_STARTED);
         }
     }
-    err = nx_mgr_enqueue_start_plan(mgr, &plan, name, true);
+    err = nx_mgr_enqueue_start_plan(mgr, &plan, name, true, NULL);
     if (err != NX_OK) {
         start_failed_target(mgr, name);
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, mgr->last_error);
@@ -139,7 +139,7 @@ unsigned nx_mgr_pending_starts_step(nx_manager *mgr)
         svc->explicit_active = true;
         svc->release_pending = false;
         nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
-        err = nx_mgr_enqueue_start_plan(mgr, &plan, svc->unit.name, true);
+        err = nx_mgr_enqueue_start_plan(mgr, &plan, svc->unit.name, true, NULL);
         if (err != NX_OK) {
             nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, svc->unit.name, err,
                                   mgr->last_error);
@@ -232,7 +232,7 @@ nx_error nx_manager_start_all(nx_manager *mgr)
         mgr->services[i].activation_sources |= NX_ACTIVATION_EXPLICIT;
         nx_lifecycle_set_target(&mgr->services[i].life, NX_TARGET_STARTED);
     }
-    err = nx_mgr_enqueue_start_plan(mgr, &plan, NULL, false);
+    err = nx_mgr_enqueue_start_plan(mgr, &plan, NULL, false, NULL);
     if (err != NX_OK) {
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err, mgr->last_error);
         return err;

@@ -165,6 +165,9 @@ typedef struct {
     bool active_observed;
     bool have_last_trigger;
     time_t last_trigger_wall;
+    /* A unit whose durable cursor is unusable is isolated, not fatal to the
+     * whole Timer collection. Re-reading on stop/start re-evaluates it. */
+    bool disabled;
 
     /* Two-phase persistent commit: a calendar trigger is only written to the
      * stamp file once the Manager accepted the start request. Until then the
@@ -185,8 +188,11 @@ typedef struct {
     bool commit_accepted;      /* stamp-only retry after Manager acceptance */
     uint64_t accepted_high_water;
     uint64_t pending_high_water;
-    /* T5 Service-level STARTING diagnostic. This never releases the owner. */
+    /* T5 Service-level STARTING diagnostic. Bound to one Manager/service
+     * STARTING round; invalid or future baselines never start the clock. */
     uint64_t startup_stall_baseline_ms;
+    uint64_t startup_stall_incarnation;
+    bool startup_stall_baseline_valid;
     bool startup_stall_reported;
 } nx_timer_runtime;
 

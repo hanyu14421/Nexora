@@ -42,19 +42,29 @@ void nx_timer_schedule_relative(const nx_timer_unit *unit, nx_timer_runtime *rt,
     slot->due = nx_timer_trigger_due(base, unit, rt);
 }
 
-static void schedule_kind(const nx_timer_unit *unit, nx_timer_runtime *rt,
-                          nx_timer_trigger_kind kind, uint64_t base_ms,
-                          uint64_t mono_start, uint64_t boot_now, uint64_t mono_now)
+/* Arm every still-unconsumed trigger of the given kind and stamp its source
+ * sequence. Multiple OnUnitActiveSec/OnUnitInactiveSec entries share one
+ * transition but each has its own consumed watermark; a slot already consumed
+ * for this sequence must not be re-armed by a replayed transition. */
+static size_t schedule_kind(const nx_timer_unit *unit, nx_timer_runtime *rt,
+                            nx_timer_trigger_kind kind, uint64_t source_seq,
+                            uint64_t base_ms, uint64_t mono_start,
+                            uint64_t boot_now, uint64_t mono_now)
 {
     size_t i;
+    size_t count = 0;
 
     for (i = 0; i < unit->trigger_count; i++) {
-        if (unit->triggers[i].kind != kind) {
+        if (unit->triggers[i].kind != kind ||
+            source_seq <= rt->triggers[i].consumed_source_seq) {
             continue;
         }
         nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now,
-                                   base_ms * 1000ULL);
+                                   nx_timer_ms_to_us(base_ms));
+        rt->triggers[i].source_seq = source_seq;
+        count++;
     }
+    return count;
 }
 
 /* Consume manager transitions in sequence order. A RUNNING entry is real
@@ -74,50 +84,40 @@ void nx_timer_apply_transitions(const nx_timer_unit *unit, nx_timer_runtime *rt,
             rt->active_observed = true;
             rt->observed_active_ms = tr->at_ms;
             rt->observed_active_seq = tr->seq;
-            for (size_t k = 0; k < unit->trigger_count; k++) {
-                if (unit->triggers[k].kind != NX_TIMER_TRIGGER_UNIT_ACTIVE ||
-                    tr->seq <= rt->triggers[k].consumed_source_seq) {
-                    continue;
-                }
-                schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE, tr->at_ms,
-                              mono_start, boot_now, mono_now);
-                rt->triggers[k].source_seq = tr->seq;
-                break;
-            }
+            (void)schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE, tr->seq,
+                                tr->at_ms, mono_start, boot_now, mono_now);
         } else if (tr->to == NX_SERVICE_STOPPED || tr->to == NX_SERVICE_FAILED) {
             bool real_run_exit = tr->from == NX_SERVICE_RUNNING;
             rt->observed_inactive_ms = tr->at_ms;
             rt->observed_inactive_seq = tr->seq;
             if (real_run_exit && rt->active_observed) {
-                for (size_t k = 0; k < unit->trigger_count; k++) {
-                    if (unit->triggers[k].kind != NX_TIMER_TRIGGER_UNIT_INACTIVE ||
-                        tr->seq <= rt->triggers[k].consumed_source_seq) {
-                        continue;
-                    }
-                    schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE, tr->at_ms,
-                                  mono_start, boot_now, mono_now);
-                    rt->triggers[k].source_seq = tr->seq;
-                    break;
-                }
+                (void)schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE, tr->seq,
+                                    tr->at_ms, mono_start, boot_now, mono_now);
                 rt->active_observed = false;
             }
         }
     }
 }
 
-static void schedule_observed_kind(const nx_timer_unit *unit, nx_timer_runtime *rt,
-                                   nx_timer_trigger_kind kind, uint64_t at_ms,
-                                   uint64_t mono_start, uint64_t boot_now,
-                                   uint64_t mono_now)
+static size_t schedule_observed_kind(const nx_timer_unit *unit, nx_timer_runtime *rt,
+                                     nx_timer_trigger_kind kind, uint64_t source_seq,
+                                     uint64_t at_ms, uint64_t mono_start,
+                                     uint64_t boot_now, uint64_t mono_now)
 {
     size_t i;
+    size_t count = 0;
 
     for (i = 0; i < unit->trigger_count; i++) {
-        if (unit->triggers[i].kind == kind) {
-            nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now,
-                                       at_ms * 1000ULL);
+        if (unit->triggers[i].kind != kind ||
+            source_seq <= rt->triggers[i].consumed_source_seq) {
+            continue;
         }
+        nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now,
+                                   nx_timer_ms_to_us(at_ms));
+        rt->triggers[i].source_seq = source_seq;
+        count++;
     }
+    return count;
 }
 
 static void reconcile_active(const nx_timer_unit *unit, nx_timer_runtime *rt,
@@ -129,16 +129,9 @@ static void reconcile_active(const nx_timer_unit *unit, nx_timer_runtime *rt,
     }
     rt->observed_active_seq = obs->last_active_seq;
     rt->observed_active_ms = obs->last_active_ms;
-    for (size_t k = 0; k < unit->trigger_count; k++) {
-        if (unit->triggers[k].kind != NX_TIMER_TRIGGER_UNIT_ACTIVE ||
-            obs->last_active_seq <= rt->triggers[k].consumed_source_seq) {
-            continue;
-        }
-        schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE,
-                               obs->last_active_ms, mono_start, boot_now, mono_now);
-        rt->triggers[k].source_seq = obs->last_active_seq;
-        break;
-    }
+    (void)schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE,
+                                 obs->last_active_seq, obs->last_active_ms,
+                                 mono_start, boot_now, mono_now);
 }
 
 static void reconcile_inactive(const nx_timer_unit *unit, nx_timer_runtime *rt,
@@ -156,16 +149,9 @@ static void reconcile_inactive(const nx_timer_unit *unit, nx_timer_runtime *rt,
      * even after transition-ring loss. */
     if (obs->last_active_seq != 0 && obs->last_run_exit_seq != 0 &&
         obs->last_run_exit_seq == obs->last_inactive_seq) {
-        for (size_t k = 0; k < unit->trigger_count; k++) {
-            if (unit->triggers[k].kind != NX_TIMER_TRIGGER_UNIT_INACTIVE ||
-                obs->last_inactive_seq <= rt->triggers[k].consumed_source_seq) {
-                continue;
-            }
-            schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE,
-                                   obs->last_inactive_ms, mono_start, boot_now, mono_now);
-            rt->triggers[k].source_seq = obs->last_inactive_seq;
-            break;
-        }
+        (void)schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE,
+                                     obs->last_inactive_seq, obs->last_inactive_ms,
+                                     mono_start, boot_now, mono_now);
     }
 }
 
@@ -191,6 +177,10 @@ void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
         }
         rt->have_service_state = false;
         rt->service_incarnation = 0;
+        rt->startup_stall_baseline_ms = 0;
+        rt->startup_stall_incarnation = 0;
+        rt->startup_stall_baseline_valid = false;
+        rt->startup_stall_reported = false;
         rt->transition_cursor = 0;
         rt->observed_active_ms = 0;
         rt->observed_inactive_ms = 0;
@@ -233,6 +223,10 @@ void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
         rt->observed_active_seq = 0;
         rt->observed_inactive_seq = 0;
         rt->active_observed = false;
+        rt->startup_stall_baseline_ms = 0;
+        rt->startup_stall_incarnation = 0;
+        rt->startup_stall_baseline_valid = false;
+        rt->startup_stall_reported = false;
     }
 
     count = nx_manager_transitions_since(mgr, unit->service, rt->transition_cursor,
@@ -257,17 +251,35 @@ void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
 
     /* T5: a Service stuck in STARTING is a Service-level stall. This is a
      * diagnostic only; Timer ownership and the activation request stay
-     * untouched so the Manager remains the single authority for recovery. */
-    if (obs.state == NX_SERVICE_STARTING) {
-        if (rt->startup_stall_baseline_ms == 0) {
-            rt->startup_stall_baseline_ms = mono_now;
-        } else if (!rt->startup_stall_reported &&
-                   mono_now >= rt->startup_stall_baseline_ms &&
-                   mono_now - rt->startup_stall_baseline_ms >= NX_TIMER_STARTUP_STALL_MS) {
-            rt->startup_stall_reported = true;
+     * untouched so the Manager remains the single authority for recovery.
+     *
+     * state_since_ms is the Manager's monotonic baseline for this STARTING
+     * round. Zero or a future value means the baseline is unusable; it must
+     * not start or preserve a stall clock. A changed baseline or Manager
+     * incarnation starts a new round, so an old watchdog cannot leak into a
+     * later start. */
+    {
+        uint64_t now_ms = mono_now / 1000ULL;
+
+        if (obs.state == NX_SERVICE_STARTING &&
+            obs.state_since_ms != 0 && obs.state_since_ms <= now_ms) {
+            if (!rt->startup_stall_baseline_valid ||
+                rt->startup_stall_baseline_ms != obs.state_since_ms ||
+                rt->startup_stall_incarnation != rt->service_incarnation) {
+                rt->startup_stall_baseline_ms = obs.state_since_ms;
+                rt->startup_stall_incarnation = rt->service_incarnation;
+                rt->startup_stall_baseline_valid = true;
+                rt->startup_stall_reported = false;
+            }
+            if (!rt->startup_stall_reported &&
+                now_ms - rt->startup_stall_baseline_ms >= NX_TIMER_STARTUP_STALL_MS) {
+                rt->startup_stall_reported = true;
+            }
+        } else {
+            rt->startup_stall_baseline_ms = 0;
+            rt->startup_stall_incarnation = 0;
+            rt->startup_stall_baseline_valid = false;
+            rt->startup_stall_reported = false;
         }
-    } else {
-        rt->startup_stall_baseline_ms = 0;
-        rt->startup_stall_reported = false;
     }
 }

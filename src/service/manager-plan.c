@@ -182,7 +182,7 @@ nx_error nx_mgr_run_plan(nx_manager *mgr, const nx_start_plan *plan, size_t serv
     if (plan_err != NX_OK) {
         return plan_err;
     }
-    err = nx_mgr_enqueue_start_plan(mgr, plan, target, require_target);
+    err = nx_mgr_enqueue_start_plan(mgr, plan, target, require_target, NULL);
     if (err != NX_OK) {
         return err;
     }

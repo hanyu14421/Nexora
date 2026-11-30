@@ -71,6 +71,42 @@ static void nx_test_fast_run_arms_both_triggers(void)
     NX_CHECK(!rt.active_observed);
 }
 
+static void nx_test_multiple_unit_active_slots_share_transition(void)
+{
+    nx_timer_unit unit;
+    nx_timer_runtime rt;
+    nx_service_transition tr;
+
+    memset(&unit, 0, sizeof(unit));
+    unit.trigger_count = 2;
+    unit.triggers[0].kind = NX_TIMER_TRIGGER_UNIT_ACTIVE;
+    unit.triggers[0].offset_us = 2000000ULL;
+    unit.triggers[1].kind = NX_TIMER_TRIGGER_UNIT_ACTIVE;
+    unit.triggers[1].offset_us = 3000000ULL;
+    memset(&rt, 0, sizeof(rt));
+    tr.seq = 1;
+    tr.at_ms = 100;
+    tr.from = NX_SERVICE_STARTING;
+    tr.to = NX_SERVICE_RUNNING;
+
+    nx_timer_apply_transitions(&unit, &rt, &tr, 1, 1000000ULL, 1000000ULL, 1000000ULL);
+    NX_CHECK(rt.triggers[0].scheduled);
+    NX_CHECK(rt.triggers[1].scheduled);
+    NX_CHECK_INT(rt.triggers[0].due, 2100000ULL);
+    NX_CHECK_INT(rt.triggers[1].due, 3100000ULL);
+    NX_CHECK_INT(rt.triggers[0].source_seq, 1);
+    NX_CHECK_INT(rt.triggers[1].source_seq, 1);
+
+    /* Slot 0 already consumed this transition; replaying it must re-arm only
+     * the still-unconsumed slot, never resurrect the consumed deadline. */
+    rt.triggers[0].scheduled = false;
+    rt.triggers[0].consumed_source_seq = 1;
+    nx_timer_apply_transitions(&unit, &rt, &tr, 1, 1000000ULL, 1000000ULL, 1000000ULL);
+    NX_CHECK(!rt.triggers[0].scheduled);
+    NX_CHECK(rt.triggers[1].scheduled);
+    NX_CHECK_INT(rt.triggers[1].source_seq, 1);
+}
+
 static bool load_one(nx_manager *mgr, const char *root)
 {
     nx_manager_init(mgr);
@@ -483,6 +519,7 @@ int main(void)
     NX_TEST_BEGIN();
     NX_RUN(nx_test_start_failure_does_not_arm_inactive);
     NX_RUN(nx_test_fast_run_arms_both_triggers);
+    NX_RUN(nx_test_multiple_unit_active_slots_share_transition);
     NX_RUN(nx_test_manager_transition_log_bounded);
     NX_RUN(nx_test_timer_ignores_start_failure_transition);
     NX_RUN(nx_test_timer_consumes_fast_run_transitions);

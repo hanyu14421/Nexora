@@ -154,6 +154,7 @@ static void nx_test_stop_restart_uses_new_generation(void)
      * request sequence, so a later retry cannot leave a permanent gap. */
     NX_CHECK_INT(timers.runtimes[0].pending_high_water, 0);
     NX_CHECK_INT(timers.runtimes[0].occurrence_token.request_seq, 0);
+    NX_CHECK(!timers.runtimes[0].occurrence_token_valid);
     NX_CHECK_INT(nx_manager_stop(&mgr, "sleeper"), NX_OK);
     NX_CHECK_INT(nx_timers_stop_with_manager(&timers, &mgr), NX_OK);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
@@ -274,6 +275,10 @@ static void nx_test_timer_arithmetic_saturates(void)
     NX_CHECK_INT(nx_timer_add_delay(UINT64_MAX - 5, 10), UINT64_MAX);
     NX_CHECK_INT(nx_timer_round_accuracy(UINT64_MAX - 10, 1000000),
                  UINT64_MAX - 10);
+    NX_CHECK_INT(nx_timer_ms_to_us(UINT64_MAX / 1000ULL),
+                 (UINT64_MAX / 1000ULL) * 1000ULL);
+    NX_CHECK_INT(nx_timer_ms_to_us(UINT64_MAX / 1000ULL + 1), UINT64_MAX);
+    NX_CHECK_INT(nx_timer_ms_to_us(UINT64_MAX), UINT64_MAX);
 }
 
 static void nx_test_idle_timer_uses_full_cap(void)
