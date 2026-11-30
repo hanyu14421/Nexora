@@ -73,10 +73,12 @@ void nx_timer_apply_transitions(const nx_timer_unit *unit, nx_timer_runtime *rt,
         if (tr->to == NX_SERVICE_RUNNING) {
             rt->active_observed = true;
             rt->observed_active_ms = tr->at_ms;
+            rt->observed_active_seq = tr->seq;
             schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE, tr->at_ms,
                           mono_start, boot_now, mono_now);
         } else if (tr->to == NX_SERVICE_STOPPED || tr->to == NX_SERVICE_FAILED) {
             rt->observed_inactive_ms = tr->at_ms;
+            rt->observed_inactive_seq = tr->seq;
             if (rt->active_observed) {
                 schedule_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE, tr->at_ms,
                               mono_start, boot_now, mono_now);
@@ -86,58 +88,123 @@ void nx_timer_apply_transitions(const nx_timer_unit *unit, nx_timer_runtime *rt,
     }
 }
 
+static void schedule_observed_kind(const nx_timer_unit *unit, nx_timer_runtime *rt,
+                                   nx_timer_trigger_kind kind, uint64_t at_ms,
+                                   uint64_t mono_start, uint64_t boot_now,
+                                   uint64_t mono_now)
+{
+    size_t i;
+
+    for (i = 0; i < unit->trigger_count; i++) {
+        if (unit->triggers[i].kind == kind) {
+            nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now,
+                                       at_ms * 1000ULL);
+        }
+    }
+}
+
+static void reconcile_active(const nx_timer_unit *unit, nx_timer_runtime *rt,
+                             const nx_service_observation *obs, uint64_t cursor,
+                             uint64_t mono_start, uint64_t boot_now, uint64_t mono_now)
+{
+    if (obs->last_active_seq <= rt->observed_active_seq) {
+        return;
+    }
+    rt->observed_active_seq = obs->last_active_seq;
+    rt->observed_active_ms = obs->last_active_ms;
+    /* If the event predates the newest transition already consumed from the
+     * ring, it is historical context, not a new event to replay out of order. */
+    if (obs->last_active_seq > cursor) {
+        rt->active_observed = true;
+        schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_ACTIVE,
+                               obs->last_active_ms, mono_start, boot_now, mono_now);
+    }
+}
+
+static void reconcile_inactive(const nx_timer_unit *unit, nx_timer_runtime *rt,
+                               const nx_service_observation *obs, uint64_t cursor,
+                               uint64_t mono_start, uint64_t boot_now, uint64_t mono_now)
+{
+    if (obs->last_inactive_seq <= rt->observed_inactive_seq) {
+        return;
+    }
+    rt->observed_inactive_seq = obs->last_inactive_seq;
+    rt->observed_inactive_ms = obs->last_inactive_ms;
+    if (obs->last_inactive_seq > cursor && rt->active_observed) {
+        schedule_observed_kind(unit, rt, NX_TIMER_TRIGGER_UNIT_INACTIVE,
+                               obs->last_inactive_ms, mono_start, boot_now, mono_now);
+        rt->active_observed = false;
+    }
+}
+
 void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
-                            nx_timer_runtime *rt, uint64_t mono_start,
-                            uint64_t boot_now, uint64_t mono_now)
+                              nx_timer_runtime *rt, uint64_t mono_start,
+                              uint64_t boot_now, uint64_t mono_now)
 {
     nx_service_observation obs;
     nx_service_transition transitions[NX_SERVICE_TRANSITION_LOG];
     size_t count = 0;
     size_t i;
     bool lost = false;
+    bool new_incarnation;
 
     if (!nx_manager_service_observation(mgr, unit->service, &obs)) {
         return;
     }
     if (!rt->have_service_state) {
         rt->have_service_state = true;
+        rt->service_incarnation = obs.incarnation;
         rt->transition_cursor = obs.transition_seq;
         rt->observed_active_ms = obs.last_active_ms;
         rt->observed_inactive_ms = obs.last_inactive_ms;
+        rt->observed_active_seq = obs.last_active_seq;
+        rt->observed_inactive_seq = obs.last_inactive_seq;
         rt->active_observed = obs.state == NX_SERVICE_RUNNING;
         return;
     }
+
+    new_incarnation = rt->service_incarnation != obs.incarnation;
+    if (new_incarnation) {
+        /* A manager reload starts a new transition sequence space. Drop
+         * schedules tied to the old service lifetime and replay the new
+         * manager's retained history from sequence zero. */
+        for (i = 0; i < unit->trigger_count; i++) {
+            if (unit->triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE ||
+                unit->triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
+                rt->triggers[i].scheduled = false;
+            }
+        }
+        rt->service_incarnation = obs.incarnation;
+        rt->transition_cursor = 0;
+        rt->observed_active_ms = 0;
+        rt->observed_inactive_ms = 0;
+        rt->observed_active_seq = 0;
+        rt->observed_inactive_seq = 0;
+        rt->active_observed = false;
+    }
+
     count = nx_manager_transitions_since(mgr, unit->service, rt->transition_cursor,
                                          transitions, NX_SERVICE_TRANSITION_LOG, &lost);
     nx_timer_apply_transitions(unit, rt, transitions, count, mono_start, boot_now, mono_now);
     if (count > 0) {
         rt->transition_cursor = transitions[count - 1].seq;
     }
-    if (lost) {
-        /* The ring dropped at least one transition the poll did not consume.
-         * Reconcile from the latest full timestamps instead of silently
-         * assuming nothing happened. */
-        if (obs.last_active_ms != rt->observed_active_ms) {
-            rt->observed_active_ms = obs.last_active_ms;
-            rt->active_observed = true;
-            for (i = 0; i < unit->trigger_count; i++) {
-                if (unit->triggers[i].kind == NX_TIMER_TRIGGER_UNIT_ACTIVE) {
-                    nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now,
-                                               obs.last_active_ms * 1000ULL);
-                }
-            }
+
+    if (lost || new_incarnation) {
+        /* Sequence numbers, not millisecond timestamps, define event order.
+         * A latest event older than the newest consumed ring entry is only
+         * historical context and must not be replayed after a newer event. */
+        if (obs.last_active_seq < obs.last_inactive_seq) {
+            reconcile_active(unit, rt, &obs, rt->transition_cursor,
+                             mono_start, boot_now, mono_now);
+            reconcile_inactive(unit, rt, &obs, rt->transition_cursor,
+                               mono_start, boot_now, mono_now);
+        } else {
+            reconcile_inactive(unit, rt, &obs, rt->transition_cursor,
+                               mono_start, boot_now, mono_now);
+            reconcile_active(unit, rt, &obs, rt->transition_cursor,
+                             mono_start, boot_now, mono_now);
         }
-        if (obs.last_inactive_ms != rt->observed_inactive_ms) {
-            rt->observed_inactive_ms = obs.last_inactive_ms;
-            if (rt->active_observed) {
-                for (i = 0; i < unit->trigger_count; i++) {
-                    if (unit->triggers[i].kind == NX_TIMER_TRIGGER_UNIT_INACTIVE) {
-                        nx_timer_schedule_relative(unit, rt, i, mono_start, boot_now, mono_now,
-                                                   obs.last_inactive_ms * 1000ULL);
-                    }
-                }
-                rt->active_observed = false;
-            }
-        }
+        rt->transition_cursor = obs.transition_seq;
     }
 }
