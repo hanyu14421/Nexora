@@ -140,6 +140,18 @@ target_link_libraries(nexora_log PUBLIC nexora_common)
 target_compile_definitions(nexora_log PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_log)
 
+# --------------------------------------------------------------- event loop
+# sd-event-shaped epoll loop with fixed source capacity. Independent of
+# libsystemd so PID 1 keeps its minimal runtime dependency set.
+set(NEXORA_EVENT_SOURCES
+    src/event/event.c)
+
+add_library(nexora_event STATIC ${NEXORA_EVENT_SOURCES})
+add_library(Nexora::event ALIAS nexora_event)
+target_link_libraries(nexora_event PUBLIC nexora_common)
+target_compile_definitions(nexora_event PRIVATE _POSIX_C_SOURCE=200809L)
+nx_apply_warnings(nexora_event)
+
 # ----------------------------------------------------------- detection module
 set(NEXORA_ENVIRONMENT_SOURCES
     src/environment/types.c

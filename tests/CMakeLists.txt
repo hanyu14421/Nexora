@@ -66,6 +66,7 @@ endforeach()
 
 # Core tests link only the core facade: they prove the interface works without
 # any detection implementation behind it.
+nx_add_test(test_nx_event unit/test_nx_event.c nexora_event)
 nx_add_test(test_core_environment unit/test_core_environment.c nexora_smcore)
 nx_add_test(test_core_policy unit/test_core_policy.c nexora_smcore)
 nx_add_test(test_manager_pid_ownership unit/test_manager_pid_ownership.c nexora_service)

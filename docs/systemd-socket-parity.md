@@ -1,0 +1,96 @@
+# systemd Socket 能力对齐路线
+
+Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket activation 的运行时语义、配置面和可观测性对齐到可逐项测试的程度。本文记录已确认的架构选择、现有差距和实施顺序。
+
+## 已确认决策（2026-12-01）
+
+1. **不链接 libsystemd**。`sd-event` 以自建 `nx-event` 形式实现：Linux epoll + timerfd，固定 source 容量，source/priority/timer/defer/enable/disable 语义对齐 sd-event 的常用模型。
+2. **目标是对齐全量 systemd socket 能力**，包括：
+   - `.socket` 指令与属性；
+   - 完整运行时生命周期；
+   - Accept=yes 的 per-connection 语义与连接上限；
+   - D-Bus 控制面与属性变更；
+   - socket/service 依赖关系；
+   - 停止、重载、重启、失败回滚与可观测性。
+3. **不把旧 poll 路径和新事件循环并排保留成两套产品逻辑**。`nx-event` 接入 socket 后，旧 `nx_activation_wait()` 只作为独立 CLI/诊断入口保留，不能成为 runtime 的第二条主路径。
+4. **固定容量仍是基线**：`NX_SOCKET_MAX`、`NX_EVENT_MAX_SOURCES` 等上限先作为安全边界；如果全量配置需要超过固定容量，再单独评估动态扩容，不为“像 systemd”而无条件堆容器。
+
+## 事件引擎（已落地）
+
+`include/nexora/event/event.h` + `src/event/event.c`：
+
+- epoll IO source，支持 READ/WRITE/EDGE、错误和 HUP；
+- timerfd timer source，支持单次和周期，可重新 arm；
+- defer source：只由 `nx_event_trigger()` 置 pending，在 IO/timer 回调之后按 priority 执行；
+- priority 范围 `-64..63`，数值小的先执行；
+- source 有 generation 和固定数组索引，epoll token 同时校验 generation，回调内释放 source 不会误触新对象；
+- `nx_event_enable/disable/set_timer/set_priority`；
+- `nx_event_run()` / `nx_event_loop_run()` / `nx_event_quit()`。
+
+测试 `test_nx_event` 覆盖 IO readiness、timer 重启、defer priority、disable/enable、回调内释放 source。
+
+## 当前 socket 能力矩阵
+
+| 能力 | 当前 | 目标 |
+|---|---|---|
+| 生命周期状态 | `CONFIGURED/BOUND/LISTENING/PAUSED/STOPPING/STOPPED/FAILED` | 保留，补齐 start-pre/stop-pre 等管理阶段 |
+| 事件引擎 | 同步 `poll()` | 每个 endpoint 注册为 `nx-event` IO source |
+| listen 类型 | TCP/Unix stream、TCP/Unix datagram | 增加 sequential packet、FIFO、netlink、special |
+| 多地址 | 每 unit 最多 4 个 endpoint，全局 16 | 对齐 systemd 的多 listen 地址与动态容量 |
+| Accept=no | 同 service 的 listener `dup()` 后交付 | 保留；补齐 fd 名称、顺序和激活协议 |
+| Accept=yes | 每事件 accept 一个，交 Manager 起 handler | 补齐 per-connection 生命周期、连接对象和上限 |
+| 背压 | Manager handler 计数驱动端点 `PAUSED` | 保留权威计数，增加连接对象级可观测性 |
+| Socket 选项 | Backlog、SocketMode、ReusePort、KeepAlive、NoDelay、FreeBind、Broadcast、BindIPv6Only | 全量 `.socket` 指令 |
+| Exec 钩子 | 不支持 | `ExecStartPre/Post`、`ExecStopPre/Post` |
+| 凭据与安全 | SO_PEERCRED（FDHolder） | `PassCredentials`、`PassSecurity`、SELinux/审计相关面 |
+| 控制面 | 文件配置 + CLI | D-Bus 接口、属性读写、`systemctl` 等价命令 |
+| 依赖图 | socket 绑定 service | `.socket`/`.service` 依赖、target、重启传播 |
+| 优雅退出 | `nx_fdholder_drain()`；socket close | socket 的 stop-pre、lameduck、在途连接排空 |
+| 故障注入 | poll/accept/flag/unlink 已有 seam | 覆盖 bind/listen/dup/事件注册/关闭等全部阶段 |
+
+## 实施阶段
+
+### Phase E1：事件引擎并入 socket 运行时
+
+- `nx_activation` 增加 `nx_event_loop *` 绑定与 endpoint source 表；
+- 每个 LISTENING endpoint 注册一个 IO source；
+- 回调走同一套 accept/dup/request 构造逻辑，不复制 poll 实现；
+- close/prepare 时严格 enable/disable/free，source generation 与 endpoint generation 对齐；
+- `nx-runtime` 主循环改为 `nx_event_run()` 驱动，旧 `nx_activation_wait()` 仅保留给 `nx-activate` 诊断。
+
+验收：同一组 socket 测试在 poll 路径和 event 路径产生完全一致的请求；event source 注册/注销无泄漏；FD 复用后旧事件不触发。
+
+### Phase E2：配置面全量对齐
+
+- 扩展 `.socket` parser：listen 类型、地址、选项、Exec 钩子、凭据、权限、资源字段；
+- 每个指令必须有范围校验、重复检测、冲突检测和错误行号；
+- 配置值进入 runtime/endpoint，不允许 parser 认识但运行时不生效的“装饰性指令”；
+- 增加指令矩阵测试：合法/非法/边界/组合冲突。
+
+### Phase E3：Accept=yes 连接对象
+
+- Manager 与 socket 共享连接 identity（connection id、generation、service instance）；
+- 连接计数、max connections、handler 退出、accept 失败回滚统一；
+- 连接级可观测性：当前连接数、拒绝数、暂停原因、最后错误；
+- 停止时停止 accept、排空或终止在途 handler 的语义明确。
+
+### Phase E4：D-Bus 控制面
+
+- 暴露 socket 对象、属性、状态、错误；
+- 支持属性重载、启停、reset-failed 等控制操作；
+- 控制面与文件配置的优先级、原子性和失败回滚明确；
+- 无 D-Bus 时不影响运行时，控制面是可选层。
+
+### Phase E5：依赖图、重载与故障矩阵
+
+- `.socket` 与 `.service` 的依赖、target、重启传播；
+- reload 时 listener 保留/替换/失败回滚；
+- 全阶段故障注入：socket/bind/listen/dup/accept/event add/close；
+- ASan/UBSan/TSan 与 deep fuzz 验证。
+
+## 验收原则
+
+- 不以“代码里有 systemd 同名选项”作为完成标准；每个选项必须有运行时效果和测试。
+- 不保留两套主循环；poll 只作为独立诊断路径。
+- 不用动态容器掩盖固定容量的安全边界；扩容必须先有压力数据。
+- 每个阶段独立可构建、可测试、可回滚，避免把全量能力压成一个不可审查的大补丁。
