@@ -11,7 +11,8 @@ static bool has_live_manager_identity(const nx_timers *timers)
 
     for (i = 0; i < timers->unit_count; i++) {
         if (timers->runtimes[i].producer_registered ||
-            timers->runtimes[i].occurrence_token_valid) {
+            timers->runtimes[i].occurrence_token_valid ||
+            timers->runtimes[i].commit_token_valid) {
             return true;
         }
     }

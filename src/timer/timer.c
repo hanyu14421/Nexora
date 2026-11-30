@@ -215,6 +215,13 @@ static bool earliest_due(nx_timers *timers, uint64_t now, size_t *index, size_t 
             continue;
         }
         for (j = 0; j < timers->units[i].trigger_count; j++) {
+            nx_timer_trigger_kind kind = timers->units[i].triggers[j].kind;
+            /* A pending persistent stamp owns the calendar cursor. Let other
+             * trigger kinds run, but defer the next calendar occurrence until
+             * that occurrence is durable instead of overwriting its commit. */
+            if (kind == NX_TIMER_TRIGGER_CALENDAR && rt->commit_pending) {
+                continue;
+            }
             if (rt->triggers[j].scheduled && rt->triggers[j].due <= now &&
                 rt->triggers[j].due < best) {
                 best = rt->triggers[j].due;
@@ -239,17 +246,33 @@ static void consume_trigger(nx_timers *timers, nx_timer_unit *unit, nx_timer_run
     slot->source_seq = 0;
     slot->scheduled = false;
     (void)timers;
-    rt->occurrence_token_valid = false;
-    memset(&rt->occurrence_token, 0, sizeof(rt->occurrence_token));
-    rt->commit_accepted = false;
-    if (unit->persistent && unit->triggers[idx].kind == NX_TIMER_TRIGGER_CALENDAR) {
-        /* Advance the in-memory cursor before scheduling the next occurrence.
-         * Otherwise the just-consumed missed occurrence is still <= wall_now
-         * and is immediately queued again. The on-disk cursor is committed
-         * separately, only after the start request is accepted. */
-        rt->commit_wall = nx_timer_wall_high_water(rt, wall_now);
-        rt->commit_pending = true;
-        rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
+    {
+        /* Move this occurrence's request identity out of the shared
+         * occurrence slot before clearing it. A second trigger may fire while
+         * a persistent commit is still awaiting acceptance/stamp; that second
+         * trigger must not overwrite the pending request. */
+        nx_start_request_token fired_token = rt->occurrence_token;
+        bool fired_token_valid = rt->occurrence_token_valid;
+
+        rt->occurrence_token_valid = false;
+        memset(&rt->occurrence_token, 0, sizeof(rt->occurrence_token));
+        if (unit->persistent && unit->triggers[idx].kind == NX_TIMER_TRIGGER_CALENDAR &&
+            !rt->commit_pending) {
+            rt->commit_token = fired_token;
+            rt->commit_token_valid = fired_token_valid;
+            rt->commit_accepted = false;
+            /* Advance the in-memory cursor before scheduling the next
+             * occurrence. Otherwise the just-consumed missed occurrence is
+             * still <= wall_now and is immediately queued again. The on-disk
+             * cursor is committed separately, only after acceptance. */
+            rt->commit_wall = nx_timer_wall_high_water(rt, wall_now);
+            rt->commit_pending = true;
+            rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
+        } else if (!rt->commit_pending) {
+            /* A non-persistent trigger must not leave an old acceptance flag
+             * behind, but it must also not clear a pending persistent retry. */
+            rt->commit_accepted = false;
+        }
     }
     if (unit->triggers[idx].kind == NX_TIMER_TRIGGER_CALENDAR) {
         if (unit->persistent) {
@@ -279,6 +302,8 @@ int nx_timer_commit_after_start(nx_timers *timers, nx_timer_unit *unit, nx_timer
     if (start_err == NX_OK && nx_timer_stamp_write(timers, unit, stamp_wall)) {
         rt->commit_pending = false;
         rt->persistence_degraded = false;
+        rt->commit_token_valid = false;
+        memset(&rt->commit_token, 0, sizeof(rt->commit_token));
         return 1;
     }
     /* Keep the occurrence pending: the on-disk cursor stays behind so a
@@ -306,13 +331,18 @@ static void drive_manager_after_accept(nx_manager *mgr)
     }
 }
 
+/* Submit one occurrence against an explicit token slot. The poll path uses the
+ * runtime token; the persistent retry path uses commit_token so a second
+ * trigger firing in between cannot overwrite the pending occurrence identity. */
 static nx_error submit_occurrence(nx_timers *timers, nx_manager *mgr,
                                   nx_timer_unit *unit, nx_timer_runtime *rt,
+                                  nx_start_request_token *token_slot,
+                                  bool *token_valid,
                                   nx_start_disposition *disposition,
                                   bool synchronous)
 {
     nx_timer_producer_ref producer = rt->producer;
-    nx_start_request_token token = rt->occurrence_token;
+    nx_start_request_token token = *token_slot;
     nx_start_request_result result;
     nx_error err;
 
@@ -322,7 +352,7 @@ static nx_error submit_occurrence(nx_timers *timers, nx_manager *mgr,
                        "timer '%s' has no Manager producer generation", unit->name);
         return NX_ERR_CONFLICT;
     }
-    if (!rt->occurrence_token_valid) {
+    if (!*token_valid) {
         memset(&token, 0, sizeof(token));
     }
     err = nx_manager_start_request(mgr, &producer, unit->service, NX_ACTIVATION_TIMER,
@@ -333,11 +363,11 @@ static nx_error submit_occurrence(nx_timers *timers, nx_manager *mgr,
     if (result.token.request_seq == 0) {
         /* Decline paths that never allocated a request must not leave a
          * zero token looking like a live Manager identity. */
-        rt->occurrence_token_valid = false;
-        memset(&rt->occurrence_token, 0, sizeof(rt->occurrence_token));
+        *token_valid = false;
+        memset(token_slot, 0, sizeof(*token_slot));
     } else {
-        rt->occurrence_token = result.token;
-        rt->occurrence_token_valid = true;
+        *token_slot = result.token;
+        *token_valid = true;
     }
     *disposition = result.disposition;
     if (result.disposition == NX_START_CREATED ||
@@ -385,6 +415,8 @@ static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now,
                 rt->commit_pending = false;
                 rt->commit_accepted = false;
                 rt->persistence_degraded = false;
+                rt->commit_token_valid = false;
+                memset(&rt->commit_token, 0, sizeof(rt->commit_token));
             } else {
                 rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
                 rt->persistence_degraded = true;
@@ -395,7 +427,9 @@ static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now,
             continue;
         }
         {
-            nx_error err = submit_occurrence(timers, mgr, unit, rt, &disposition, !async_start);
+            nx_error err = submit_occurrence(timers, mgr, unit, rt,
+                                             &rt->commit_token, &rt->commit_token_valid,
+                                             &disposition, !async_start);
             if ((disposition == NX_START_CREATED ||
                  disposition == NX_START_ATTACHED_TO_JOB) && err == NX_OK) {
                 rt->commit_accepted = true;
@@ -403,6 +437,8 @@ static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now,
                     rt->commit_pending = false;
                     rt->commit_accepted = false;
                     rt->persistence_degraded = false;
+                    rt->commit_token_valid = false;
+                    memset(&rt->commit_token, 0, sizeof(rt->commit_token));
                     continue;
                 }
                 rt->commit_retry_ms = nx_timer_add_delay(now, NX_TIMER_COMMIT_RETRY_US);
@@ -426,50 +462,6 @@ static void retry_commit(nx_timers *timers, nx_manager *mgr, uint64_t now,
                            nx_error_name(err));
         }
     }
-}
-
-unsigned nx_timers_next_delay_ms(const nx_timers *timers, unsigned cap_ms)
-{
-    uint64_t now;
-    uint64_t next = UINT64_MAX;
-    uint64_t delay;
-    size_t i;
-
-    if (timers == NULL || !timers->started) {
-        return cap_ms;
-    }
-    now = nx_timer_now_mono_us();
-    for (i = 0; i < timers->unit_count; i++) {
-        const nx_timer_runtime *rt = &timers->runtimes[i];
-        size_t j;
-        if (rt->disabled) {
-            continue;
-        }
-        for (j = 0; j < timers->units[i].trigger_count; j++) {
-            if (rt->triggers[j].scheduled && rt->triggers[j].due < next) {
-                next = rt->triggers[j].due;
-            }
-        }
-    }
-    for (i = 0; i < timers->unit_count; i++) {
-        const nx_timer_runtime *rt = &timers->runtimes[i];
-        if (!rt->disabled && rt->commit_pending && rt->commit_retry_ms < next) {
-            next = rt->commit_retry_ms;
-        }
-    }
-    if (next == UINT64_MAX) {
-        /* No scheduled trigger or pending commit: sleep for the caller's
-         * full cap instead of waking immediately. */
-        return cap_ms;
-    }
-    if (next <= now) {
-        return 0;
-    }
-    delay = (next - now) / 1000ULL;
-    if (delay > cap_ms) {
-        return cap_ms;
-    }
-    return (unsigned)delay;
 }
 
 static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned timeout_ms,
@@ -523,7 +515,19 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
                 nx_start_disposition disposition = NX_START_REJECTED;
                 bool accepted;
 
-                start_err = submit_occurrence(timers, mgr, unit, rt, &disposition, !async_start);
+                start_err = submit_occurrence(timers, mgr, unit, rt,
+                                              &rt->occurrence_token,
+                                              &rt->occurrence_token_valid,
+                                              &disposition, !async_start);
+                if (kind == NX_TIMER_TRIGGER_CALENDAR && unit->persistent) {
+                    /* The persistent commit ledger owns this occurrence until
+                     * the stamp is durable. Move the freshly returned token
+                     * there before another trigger can reuse the shared slot. */
+                    rt->commit_token = rt->occurrence_token;
+                    rt->commit_token_valid = rt->occurrence_token_valid;
+                    rt->occurrence_token_valid = false;
+                    memset(&rt->occurrence_token, 0, sizeof(rt->occurrence_token));
+                }
                 (void)async_start;
                 accepted = disposition == NX_START_CREATED ||
                            disposition == NX_START_ATTACHED_TO_JOB;

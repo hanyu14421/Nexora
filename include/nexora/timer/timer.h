@@ -177,6 +177,10 @@ typedef struct {
     bool persistence_degraded; /* last stamp write failed; on-disk cursor is stale */
     uint64_t commit_retry_ms;  /* monotonic deadline for the next retry */
     time_t commit_wall;        /* wall time to persist once the start is accepted */
+    /* A pending persistent occurrence has its own request identity. Other
+     * triggers may fire while it waits; they must not overwrite this token. */
+    nx_start_request_token commit_token;
+    bool commit_token_valid;
 
     /* T3/T4 Manager association. Each running Timer generation owns one
      * producer. An occurrence keeps its request token across retries; only
