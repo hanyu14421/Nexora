@@ -100,6 +100,7 @@ static void nx_test_cli_reload_has_no_false_control_path(void)
 
 static void nx_test_reload_is_outside_the_state_machine(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     char unit[1024];
     char marker[300];
@@ -157,6 +158,7 @@ static void nx_test_reload_is_outside_the_state_machine(void)
 
 static void nx_test_parallel_reload_cycles(void)
 {
+    nx_manager_init(&mgr);
     static const char *names[] = {"alpha", "beta", "gamma"};
     char root[256];
     char unit[1024];
@@ -220,6 +222,7 @@ static void nx_test_parallel_reload_cycles(void)
 
 static void nx_test_reload_does_not_starve_peer(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     char unit[1024];
     nx_manager mgr;
@@ -254,6 +257,7 @@ static void nx_test_reload_does_not_starve_peer(void)
 
 static void nx_test_reload_failure_keeps_service_running(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     char unit[1024];
     nx_manager mgr;
@@ -280,6 +284,7 @@ static void nx_test_reload_failure_keeps_service_running(void)
 
 static void nx_test_reload_timeout_is_bounded(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     char unit[1024];
     nx_manager mgr;
@@ -309,6 +314,7 @@ static void nx_test_reload_timeout_is_bounded(void)
 
 static void nx_test_reload_requires_exec_reload(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     nx_manager mgr;
     nx_unit_diag diag;
@@ -367,6 +373,7 @@ static bool fail_reload_reap(void)
 
 static void nx_test_reload_reap_failure_retains_stop(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     nx_manager mgr;
     nx_unit_diag diag;
@@ -395,6 +402,7 @@ static void nx_test_reload_reap_failure_retains_stop(void)
 
 static void nx_test_main_failure_overrides_reloading(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     nx_manager mgr;
     nx_unit_diag diag;
@@ -428,6 +436,7 @@ static void nx_test_main_failure_overrides_reloading(void)
 
 static void nx_test_control_commands_inherit_exec_context(void)
 {
+    nx_manager_init(&mgr);
     char root[256];
     char cwd[320];
     char path[384];
