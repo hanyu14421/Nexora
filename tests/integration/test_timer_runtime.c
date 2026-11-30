@@ -1,6 +1,60 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "timer_runtime_test_util.h"
+#include "../../src/service/manager_internal.h"
+
+static void nx_test_pending_commit_survives_other_trigger(void)
+{
+    char root[256];
+    nx_manager mgr;
+    nx_timers timers;
+    nx_timer_event event;
+    nx_service *svc;
+    nx_unit_diag diag;
+
+    if (!nx_tmp_make(root, sizeof(root), "timermixedpending")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(setup_units(root, "mixed", "/bin/sleep 5", "mixed",
+                         "[Timer]\nOnCalendar=daily\nPersistent=yes\n"
+                         "OnBootSec=0\nAccuracySec=0\nUnit=mixed\n"));
+    NX_CHECK(nx_tmp_write(root, "mixed.stamp", "1577750400\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
+    nx_timers_set_state_dir(&timers, root);
+    svc = nx_manager_find(&mgr, "mixed");
+    NX_CHECK(svc != NULL);
+    /* STARTING without an owning Job makes the Calendar start request
+     * ALREADY_RUNNING_OTHER, leaving a persistent commit pending. */
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STARTING, "external start"));
+    NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
+
+    NX_CHECK(poll_due(&timers, &mgr, 0, &event));
+    NX_CHECK_STR(event.service, "mixed");
+    NX_CHECK(timers.runtimes[0].commit_pending);
+    NX_CHECK_INT(timers.runtimes[0].occurrence_token.request_seq, 0);
+
+    /* Model an accepted occurrence whose stamp write failed. A second
+     * trigger may still fire, but it must not clear the commit token or the
+     * stamp-only retry flag belonging to the pending occurrence. */
+    timers.runtimes[0].commit_accepted = true;
+    timers.runtimes[0].commit_token_valid = true;
+    timers.runtimes[0].commit_token.request_seq = 42;
+    NX_CHECK_INT(nx_timers_poll(&timers, &mgr, 300, &event), NX_OK);
+    NX_CHECK(event.due);
+    NX_CHECK_STR(event.service, "mixed");
+    NX_CHECK(timers.runtimes[0].commit_pending);
+    NX_CHECK(timers.runtimes[0].commit_accepted);
+    NX_CHECK(timers.runtimes[0].commit_token_valid);
+    NX_CHECK_INT(timers.runtimes[0].commit_token.request_seq, 42);
+    NX_CHECK(nx_timers_next_delay_ms(&timers, 10000) > 0);
+
+    NX_CHECK(nx_mgr_set_state(svc, NX_SERVICE_STOPPED, "test cleanup"));
+    NX_CHECK_INT(nx_timers_stop_with_manager(&timers, &mgr), NX_OK);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
 
 static void nx_test_on_active(void)
 {
@@ -516,6 +570,7 @@ static void nx_test_accuracy_rounds(void)
 int main(void)
 {
     NX_TEST_BEGIN();
+    NX_RUN(nx_test_pending_commit_survives_other_trigger);
     NX_RUN(nx_test_on_active);
     NX_RUN(nx_test_startup_and_boot);
     NX_RUN(nx_test_unit_active_repeat);

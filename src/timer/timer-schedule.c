@@ -283,3 +283,51 @@ void nx_timer_observe_service(const nx_manager *mgr, const nx_timer_unit *unit,
         }
     }
 }
+
+unsigned nx_timers_next_delay_ms(const nx_timers *timers, unsigned cap_ms)
+{
+    uint64_t now;
+    uint64_t next = UINT64_MAX;
+    uint64_t delay;
+    size_t i;
+
+    if (timers == NULL || !timers->started) {
+        return cap_ms;
+    }
+    now = nx_timer_now_mono_us();
+    for (i = 0; i < timers->unit_count; i++) {
+        const nx_timer_runtime *rt = &timers->runtimes[i];
+        size_t j;
+        if (rt->disabled) {
+            continue;
+        }
+        for (j = 0; j < timers->units[i].trigger_count; j++) {
+            if (timers->units[i].triggers[j].kind == NX_TIMER_TRIGGER_CALENDAR &&
+                rt->commit_pending) {
+                continue;
+            }
+            if (rt->triggers[j].scheduled && rt->triggers[j].due < next) {
+                next = rt->triggers[j].due;
+            }
+        }
+    }
+    for (i = 0; i < timers->unit_count; i++) {
+        const nx_timer_runtime *rt = &timers->runtimes[i];
+        if (!rt->disabled && rt->commit_pending && rt->commit_retry_ms < next) {
+            next = rt->commit_retry_ms;
+        }
+    }
+    if (next == UINT64_MAX) {
+        /* No scheduled trigger or pending commit: sleep for the caller's
+         * full cap instead of waking immediately. */
+        return cap_ms;
+    }
+    if (next <= now) {
+        return 0;
+    }
+    delay = (next - now) / 1000ULL;
+    if (delay > cap_ms) {
+        return cap_ms;
+    }
+    return (unsigned)delay;
+}

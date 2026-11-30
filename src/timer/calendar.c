@@ -483,7 +483,11 @@ nx_error nx_calendar_parse(const char *text, nx_calendar *calendar, nx_unit_diag
         return NX_OK;
     }
     for (tok = strtok_r(buf, " \t", &save); tok != NULL; tok = strtok_r(NULL, " \t", &save)) {
-        if (have_time && strcmp(tok, "UTC") == 0) {
+        if (strcmp(tok, "UTC") == 0) {
+            if (tz != NULL) {
+                diag_set(diag, "duplicate OnCalendar timezone");
+                return NX_ERR_PARSE;
+            }
             tz = tok;
         } else if (weekday == NULL && looks_like_weekday(tok)) {
             weekday = tok;
@@ -492,8 +496,6 @@ nx_error nx_calendar_parse(const char *text, nx_calendar *calendar, nx_unit_diag
         } else if (!have_time && strchr(tok, ':') != NULL) {
             time = tok;
             have_time = true;
-        } else if (time != NULL && strcmp(tok, "UTC") == 0) {
-            tz = tok;
         } else if (time != NULL) {
             diag_set(diag, "unsupported OnCalendar timezone (only UTC is supported)");
             return NX_ERR_PARSE;
