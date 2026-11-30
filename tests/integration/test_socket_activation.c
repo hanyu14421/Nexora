@@ -528,9 +528,9 @@ static void nx_test_fd_budget_per_service(void)
 
 static void nx_test_bind_failure_is_reported(void)
 {
-    nx_manager_init(&mgr);
     char root[256];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_activation act;
     nx_unit_diag diag;
 
