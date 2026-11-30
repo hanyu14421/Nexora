@@ -136,11 +136,11 @@ static void nx_test_clean_exit_becomes_stopped(void)
 
 static void nx_test_parallel_start_and_ordering(void)
 {
-    nx_manager_init(&mgr);
     char root[256];
     char marker[320];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     pid_t p1;
     pid_t p2;
@@ -183,10 +183,10 @@ static void nx_test_parallel_start_and_ordering(void)
 
 static void nx_test_dependency_failure_propagates(void)
 {
-    nx_manager_init(&mgr);
     char root[256];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     const nx_service *app;
 
@@ -215,10 +215,10 @@ static void nx_test_dependency_failure_propagates(void)
 
 static void nx_test_missing_required_dependency(void)
 {
-    nx_manager_init(&mgr);
     char root[256];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
 
     if (!nx_tmp_make(root, sizeof(root), "missingdep")) {
@@ -520,10 +520,10 @@ static void nx_test_execution_context_reaches_child(void)
 
 static void nx_test_cycle_and_conflict_via_manager(void)
 {
-    nx_manager_init(&mgr);
     char root[256];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
 
     if (!nx_tmp_make(root, sizeof(root), "cycle")) {
@@ -547,10 +547,10 @@ static void nx_test_cycle_and_conflict_via_manager(void)
  * waiting for an unrelated later stop/poll cycle. */
 static void nx_test_failed_start_releases_dependencies(void)
 {
-    nx_manager_init(&mgr);
     char root[256];
     char body[1024];
     nx_manager mgr;
+    nx_manager_init(&mgr);
     nx_unit_diag diag;
     nx_service *app;
 
