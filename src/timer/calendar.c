@@ -397,6 +397,7 @@ static bool parse_date(const char *text, nx_calendar *cal, nx_unit_diag *diag)
                 }
                 for (day = 1; day <= 31; day++) {
                     if ((cal->days & (1u << day)) != 0 && day > max_day) {
+                        diag_set(diag, "calendar day does not exist in the selected month/year");
                         return false;
                     }
                 }
