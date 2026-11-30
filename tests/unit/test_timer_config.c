@@ -219,13 +219,13 @@ static void nx_test_calendar_parser(void)
 
     /* A date-only expression means midnight on that date; do not let the
      * daily shorthand overwrite the parsed year/month/day masks. */
-    NX_CHECK_INT(nx_calendar_parse("2027-01-02 UTC", &cal, &diag), NX_OK);
+    NX_CHECK_INT(nx_calendar_parse("2027-01-02", &cal, &diag), NX_OK);
     NX_CHECK(!cal.any_year);
     NX_CHECK_INT(cal.year, 2027);
     next = nx_calendar_next(&cal, anchor);
     {
         struct tm tm;
-        gmtime_r(&next, &tm);
+        localtime_r(&next, &tm);
         NX_CHECK_INT(tm.tm_year + 1900, 2027);
         NX_CHECK_INT(tm.tm_mon + 1, 1);
         NX_CHECK_INT(tm.tm_mday, 2);
