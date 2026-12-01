@@ -23,6 +23,9 @@ fuzz_specs = [
   ['nx-fuzz-dependency-graph', '../../fuzz/dependency_graph.c', dep_service, []],
   ['nx-fuzz-socket-config', '../../fuzz/socket_config.c', dep_activation, []],
   ['nx-fuzz-timer-config', '../../fuzz/timer_config.c', dep_timer, []],
+  ['nx-fuzz-manager-lifecycle', '../../fuzz/manager_lifecycle.c', dep_service, []],
+  ['nx-fuzz-manager-jobs', '../../fuzz/manager_jobs.c', dep_service, []],
+  ['nx-fuzz-manager-dependencies', '../../fuzz/manager_dependencies.c', dep_service, []],
 ]
 
 foreach spec : fuzz_specs
