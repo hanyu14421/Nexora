@@ -490,9 +490,12 @@ static nx_error apply_backpressure(nx_socket_runtime *rt, bool full)
         if (rt->state != NX_SOCKET_STATE_LISTENING) {
             return NX_ERR_CONFLICT;
         }
+        char reason[sizeof(rt->pause_reason)];
+
         rt->state = NX_SOCKET_STATE_PAUSED;
-        (void)snprintf(rt->pause_reason, sizeof(rt->pause_reason),
+        (void)snprintf(reason, sizeof(reason),
                        "connection limit reached for '%s'", rt->service);
+        memcpy(rt->pause_reason, reason, sizeof(reason));
         nx_socket_event_disable(rt);
         return NX_OK;
     }
