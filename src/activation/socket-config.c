@@ -519,7 +519,10 @@ nx_error nx_socket_unit_parse_file(const char *path, nx_socket_unit *unit, nx_un
     (void)snprintf(unit->service, sizeof(unit->service), "%s", name);
     unit->backlog = 128;
     unit->mode = 0660;
+    unit->directory_mode = 0755;
     unit->max_connections = NX_SOCKET_CONNECTION_MAX;
+    unit->trigger_limit_interval_sec = NX_SOCKET_TRIGGER_DEFAULT_INTERVAL_SEC;
+    unit->trigger_limit_burst = NX_SOCKET_TRIGGER_DEFAULT_BURST;
     unit->ipv6_only = 0;
     (void)snprintf(unit->fd_name, sizeof(unit->fd_name), "%s", name);
     return parse_text(text, len, path, unit, diag);

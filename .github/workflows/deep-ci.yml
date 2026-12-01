@@ -58,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build make ${{ matrix.cc }}
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libdbus-1-dev dbus make ${{ matrix.cc }}
           ${{ matrix.cc }} --version | tee -a evidence/environment.txt
           if [[ "${{ matrix.os }}" == *-arm ]]; then
             target="$(${{ matrix.cc }} -dumpmachine)"
@@ -76,6 +76,7 @@ jobs:
             -DNEXORA_WERROR=ON \
             -DNEXORA_LTO=OFF \
             -DNEXORA_BUILD_TESTS=ON \
+            -DNEXORA_BUILD_DBUS=ON \
             2>&1 | tee evidence/configure.log
       - name: Build
         shell: bash
@@ -137,7 +138,7 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build ${{ matrix.cc }}
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libdbus-1-dev dbus ${{ matrix.cc }}
       - name: Configure sanitizer build
         shell: bash
         run: |
@@ -148,6 +149,7 @@ jobs:
             -DNEXORA_WERROR=ON \
             -DNEXORA_LTO=OFF \
             -DNEXORA_BUILD_TESTS=ON \
+            -DNEXORA_BUILD_DBUS=ON \
             -DNEXORA_SANITIZE=${{ matrix.sanitize }}
       - name: Build
         run: cmake --build build --parallel "$(nproc)"
@@ -181,7 +183,7 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build gcc
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libdbus-1-dev dbus gcc
       - name: Configure ASan + UBSan
         shell: bash
         run: |
@@ -192,6 +194,7 @@ jobs:
             -DNEXORA_WERROR=ON \
             -DNEXORA_LTO=OFF \
             -DNEXORA_BUILD_TESTS=ON \
+            -DNEXORA_BUILD_DBUS=ON \
             -DNEXORA_SANITIZE=address,undefined
       - name: Build
         run: cmake --build build --parallel "$(nproc)"
@@ -219,7 +222,7 @@ jobs:
       - name: Install analysis tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build clang clang-tools clang-tidy
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libdbus-1-dev dbus clang clang-tools clang-tidy
       - name: Configure compilation database
         run: |
           cmake -S . -B build -G Ninja \
@@ -227,7 +230,8 @@ jobs:
             -DCMAKE_C_COMPILER=clang \
             -DNEXORA_WERROR=ON \
             -DNEXORA_LTO=OFF \
-            -DNEXORA_BUILD_TESTS=ON
+            -DNEXORA_BUILD_TESTS=ON \
+            -DNEXORA_BUILD_DBUS=ON
       - name: Clang Static Analyzer
         shell: bash
         run: |
@@ -251,7 +255,7 @@ jobs:
       - name: Install GCC analysis toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build gcc
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libdbus-1-dev dbus gcc
       - name: Configure with GCC analyzer
         run: |
           cmake -S . -B build -G Ninja \
@@ -260,7 +264,8 @@ jobs:
             -DCMAKE_C_FLAGS="-fanalyzer" \
             -DNEXORA_WERROR=ON \
             -DNEXORA_LTO=OFF \
-            -DNEXORA_BUILD_TESTS=ON
+            -DNEXORA_BUILD_TESTS=ON \
+            -DNEXORA_BUILD_DBUS=ON
       - name: Build
         run: cmake --build build --parallel 2
 

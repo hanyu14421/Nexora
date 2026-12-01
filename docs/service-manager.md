@@ -1063,6 +1063,25 @@ Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有
 `--once` 只输出下一条事件后退出，适合脚本。`since=N` 可重放事件环内的记录，`since=0` 从环中
 最旧一条开始。客户端只消费欢迎帧和事件行，不把事件写回 Manager。
 
+### 11.7 `nx-dbus` 控制桥
+
+`nx-dbus` 是 NXIPC/1 的可选 D-Bus 前端，构建时需 `-DNEXORA_BUILD_DBUS=ON` 和 `libdbus-1`。
+它默认连接 system bus，以 `org.nexora.Manager1` 占用 `/org/nexora/Manager1`，提供
+`Ping`、`ListUnits`、`GetUnitStatus`、`StartUnit`、`StopUnit`、`RestartUnit`、`ReloadUnit`。
+每个方法都只把请求转成 NXIPC/1 文本并转发给 `nx-runtime`；桥接进程不加载 Unit、不打开
+listener、不向服务进程发信号，生命周期仍由 runtime 的 Manager 唯一持有。测试可用
+`--bus=session` 接入 `dbus-run-session`。
+
+```bash
+./build/nx-dbus --control=./units/.nexora-state/control.sock --bus=system
+dbus-send --system --print-reply --dest=org.nexora.Manager1 \
+  /org/nexora/Manager1 org.nexora.Manager1.ListUnits
+```
+
+`ListUnits` 返回 NXIPC `list` 的原始行数组，`GetUnitStatus`/`StartUnit` 等返回对应响应字符串。
+当前不实现 systemd 的 `a(ssssssouso)` 结构、属性读写、连接对象和 `ResetFailedUnit`；需要
+这些 schema 的客户端应继续使用 NXIPC/1 或等待后续阶段。
+
 未支持：日志查询（用 `nx logs`）、从客户端启动 runtime 本身、认证代理（仍由 runtime 的
 `SO_PEERCRED` 与 `0600` socket 负责）。`nx ctl` 不格式化或重写 Unit 状态，只透传控制面响应，
 避免在客户端引入第二套状态解释。

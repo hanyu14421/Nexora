@@ -95,6 +95,13 @@ nx_error nx_socket_endpoint_request(nx_activation *act, size_t i, nx_activation_
         return NX_ERR_INVALID_ARGUMENT;
     }
     rt = &act->sockets[i];
+    if (nx_socket_trigger_limit_hit(rt)) {
+        (void)snprintf(message, sizeof(message),
+                       "trigger limit exceeded for '%s' (%u events in %us)", rt->name,
+                       rt->trigger_limit_burst, rt->trigger_limit_interval_sec);
+        nx_socket_fail(act, rt, message);
+        return NX_ERR_IO;
+    }
     req->peer[0] = '\0';
     (void)snprintf(req->service, sizeof(req->service), "%s", rt->service);
     if (rt->accept) {

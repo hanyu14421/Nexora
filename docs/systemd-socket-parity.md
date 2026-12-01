@@ -41,10 +41,10 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 | Accept=no | 同 service 的 listener `dup()` 后交付 | 保留；补齐 fd 名称、顺序和激活协议 |
 | Accept=yes | 每事件 accept 一个，交 Manager 起 handler；总连接数与 per-source 上限已生效，连接带 peer identity | 补齐连接对象、重载与连接级可观测性 |
 | 背压 | Manager handler 计数驱动端点 `PAUSED` | 保留权威计数，增加连接对象级可观测性 |
-| Socket 选项 | Backlog、SocketMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup、Symlinks | 继续补 SELinux、TriggerLimit、完整 `.socket` 指令 |
+| Socket 选项 | Backlog、SocketMode、DirectoryMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup、Symlinks、TriggerLimitIntervalSec/Burst | 继续补 SELinux、完整 `.socket` 指令 |
 | Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-` 前缀 | 补 `@:+!` 等 systemd 前缀与超时控制 |
 | 凭据与安全 | SO_PEERCRED（FDHolder）、Unix `PassCredentials`/`PassSecurity`（SO_PASSCRED/SO_PASSSEC） | 完整 SELinux 上下文与审计传播 |
-| 控制面 | 文件配置 + CLI | D-Bus 接口、属性读写、`systemctl` 等价命令 |
+| 控制面 | 文件配置 + CLI + `nx-dbus`（`org.nexora.Manager1`，Ping/ListUnits/GetUnitStatus/Start/Stop/Restart/Reload） | 属性读写、完整 systemd 对象模型、`systemctl` 等价命令 |
 | 依赖图 | socket 绑定 service | `.socket`/`.service` 依赖、target、重启传播 |
 | 优雅退出 | `nx_fdholder_drain()`；socket close | socket 的 stop-pre、lameduck、在途连接排空 |
 | 故障注入 | poll/accept/flag/unlink 已有 seam | 覆盖 bind/listen/dup/事件注册/关闭等全部阶段 |
@@ -109,7 +109,15 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 
 测试：`test_socket_config` 覆盖 PassCredentials/PassSecurity 的 Unix 约束、Symlinks 多路径/重复/相对路径；`test_socket_options` 在 Unix socket 上读取 `SO_PASSCRED`，校验两个 symlink 创建并在 close 后消失。全量 96/96、ASan 96/96 通过。
 
-尚未完成：netlink 的完整 family/协议名称表、special 的更多设备类型、Exec 的 systemd 前缀（`@:+!` 等）与 `TimeoutStartSec` 控制、SELinux 上下文、TriggerLimit、完整 socket 选项。继续按下面原清单推进。
+补充完成：
+
+- `DirectoryMode=`：Unix stream/datagram/FIFO 的父目录按给定八进制模式递归创建；只对新建目录执行 `chmod`，已存在目录不改权限；FIFO 与 Unix 路径共用同一校验；
+- netlink family 表扩展到 `sock-diag/nf-log/xfrm/selnl/ip6-fw/dnrtmsg/scsi-transport/ecmd/rdma/crypto/smc/nft`，均按内核头文件条件编译；
+- `TriggerLimitIntervalSec=/TriggerLimitBurst=`：默认 10 秒 / 200 次；runtime 用单调时钟滑动窗口计数，请求入口超限即把 socket 置 `FAILED` 并返回 `NX_ERR_IO`，错误文本带 unit、burst 和 interval。
+
+测试：`test_socket_config` 覆盖 DirectoryMode/TriggerLimit 解析与非法值；`test_socket_lifecycle` 覆盖嵌套父目录创建和权限；`test_socket_accept_source` 覆盖 burst=2 时第三个连接被 trigger limit 拒绝。
+
+尚未完成：special 的更多设备类型、Exec 的 systemd 前缀（`@:+!` 等）与 `TimeoutStartSec` 控制、SELinux 上下文、完整 socket 选项。继续按下面原清单推进。
 
 - 扩展 `.socket` parser：listen 类型、地址、选项、Exec 钩子、凭据、权限、资源字段；
 - 每个指令必须有范围校验、重复检测、冲突检测和错误行号；
@@ -133,12 +141,15 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 - 连接级可观测性：当前连接数、拒绝数、暂停原因、最后错误；
 - 停止时停止 accept、排空或终止在途 handler 的语义明确。
 
-### Phase E4：D-Bus 控制面
+### Phase E4：D-Bus 控制面（已完成桥接层）
 
-- 暴露 socket 对象、属性、状态、错误；
-- 支持属性重载、启停、reset-failed 等控制操作；
-- 控制面与文件配置的优先级、原子性和失败回滚明确；
-- 无 D-Bus 时不影响运行时，控制面是可选层。
+- 新增 `nx-dbus`（`NEXORA_BUILD_DBUS=ON` 时构建，依赖 `libdbus-1`）；默认连接 system bus，`--bus=session` 用于测试；
+- 占用 `org.nexora.Manager1`，对象 `/org/nexora/Manager1`；方法 `Ping`、`ListUnits`（`as`，NXIPC 原始行）、`GetUnitStatus`、`StartUnit`、`StopUnit`、`RestartUnit`、`ReloadUnit`，全部转发到 NXIPC/1；
+- bridge 不加载 Unit、不打开 listener、不向进程发信号，生命周期仍由 `nx-runtime` 唯一持有；D-Bus 不可用时 CLI/NXIPC 路径完全不受影响；
+- 修正 NXIPC `status` 的跨类型解析：`app.socket`/`app.timer` 先查对应对象，`.service/.socket/.timer` 后缀会归一化为 manager 单元名，`start app.service` 不再报 not-found；
+- 测试 `test_dbus_control` 在 `dbus-run-session` 中启动真实 `nx-runtime` 和 `nx-dbus`，用 `dbus-send` 验证 Ping、ListUnits、socket 状态和 StartUnit。
+
+仍未完成：systemd 兼容的 `org.freedesktop.systemd1` 对象 schema、`a(ssssssouso)` 结构化 `ListUnits`、属性读写、连接对象、`ResetFailedUnit` 与策略/认证。
 
 ### Phase E5：依赖图、重载与故障矩阵
 

@@ -21,6 +21,7 @@ endif()
 option(NEXORA_WERROR "Treat compiler warnings as errors" ON)
 option(NEXORA_BUILD_TESTS "Build the unit and behaviour tests" OFF)
 option(NEXORA_BUILD_DEV_TOOLS "Build module-specific diagnostic front ends" OFF)
+option(NEXORA_BUILD_DBUS "Build the nx-dbus NXIPC/1 to D-Bus bridge" OFF)
 option(NEXORA_LTO "Use link-time optimisation for optimised builds" ON)
 option(NEXORA_INSTALL_SHUTDOWN_ALIASES
        "Install poweroff/reboot/halt/shutdown symlinks to nx (opt-in)" OFF)
@@ -256,6 +257,7 @@ set(NEXORA_ACTIVATION_SOURCES
     src/activation/socket-config-options.c
     src/activation/socket-options.c
     src/activation/socket-symlinks.c
+    src/activation/socket-trigger.c
     src/activation/socket-config-exec.c
     src/activation/socket.c
     src/activation/socket-poll.c
@@ -377,6 +379,22 @@ if(UNIX)
         COMMAND ${CMAKE_COMMAND} -E create_symlink nx
             "$<TARGET_FILE_DIR:nx>/shutdown"
         COMMENT "Creating dinit-style shutdown command aliases")
+endif()
+
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(DBUS QUIET dbus-1)
+endif()
+if(DBUS_FOUND AND NEXORA_BUILD_DBUS)
+  add_executable(nx-dbus src/dbus/nx-dbus.c src/dbus/dbus-control.c)
+  target_include_directories(nx-dbus PRIVATE ${DBUS_INCLUDE_DIRS})
+  target_link_libraries(nx-dbus PRIVATE ${DBUS_LIBRARIES})
+  target_compile_options(nx-dbus PRIVATE ${DBUS_CFLAGS_OTHER})
+  install(TARGETS nx-dbus RUNTIME DESTINATION bin)
+elseif(NOT NEXORA_BUILD_DBUS)
+  message(STATUS "NEXORA_BUILD_DBUS=OFF: nx-dbus control bridge is not built")
+else()
+  message(STATUS "dbus-1 not found: nx-dbus control bridge is not built")
 endif()
 
 add_executable(nx-check src/cli/nx-check.c)

@@ -25,6 +25,9 @@
 #define OPT_GROUP (1u << 12)
 #define OPT_PASS_CREDENTIALS (1u << 13)
 #define OPT_PASS_SECURITY (1u << 14)
+#define OPT_TRIGGER_INTERVAL (1u << 15)
+#define OPT_TRIGGER_BURST (1u << 16)
+#define OPT_DIRECTORY_MODE (1u << 17)
 
 static void diag_set(nx_unit_diag *diag, int line, const char *message)
 {
@@ -48,6 +51,22 @@ static bool parse_uint(const char *s, unsigned long max, unsigned long *out)
         return false;
     }
     *out = v;
+    return true;
+}
+
+static bool parse_mode(const char *s, unsigned *out)
+{
+    char *end = NULL;
+    unsigned long v;
+
+    if (s == NULL || s[0] == '\0' || s[0] == '-') {
+        return false;
+    }
+    v = strtoul(s, &end, 8);
+    if (end == NULL || *end != '\0' || v > 0777ul) {
+        return false;
+    }
+    *out = (unsigned)v;
     return true;
 }
 
@@ -179,6 +198,33 @@ int nx_socket_config_parse_option(nx_socket_unit *unit, const char *key, const c
         }
         unit->option_mask |= OPT_USER;
         (void)snprintf(unit->socket_user, sizeof(unit->socket_user), "%s", value);
+    } else if (strcmp(key, "DirectoryMode") == 0) {
+        unsigned mode = 0;
+
+        if (duplicate(unit, OPT_DIRECTORY_MODE, line, diag) ||
+            !parse_mode(value, &mode)) {
+            diag_set(diag, line, "invalid or duplicate DirectoryMode");
+            return -1;
+        }
+        unit->option_mask |= OPT_DIRECTORY_MODE;
+        unit->directory_mode = mode;
+        unit->directory_mode_set = true;
+    } else if (strcmp(key, "TriggerLimitIntervalSec") == 0) {
+        if (duplicate(unit, OPT_TRIGGER_INTERVAL, line, diag) ||
+            !parse_uint(value, (unsigned long)INT_MAX, &v) || v == 0) {
+            diag_set(diag, line, "invalid or duplicate TriggerLimitIntervalSec");
+            return -1;
+        }
+        unit->option_mask |= OPT_TRIGGER_INTERVAL;
+        unit->trigger_limit_interval_sec = (unsigned)v;
+    } else if (strcmp(key, "TriggerLimitBurst") == 0) {
+        if (duplicate(unit, OPT_TRIGGER_BURST, line, diag) ||
+            !parse_uint(value, (unsigned long)INT_MAX, &v) || v == 0) {
+            diag_set(diag, line, "invalid or duplicate TriggerLimitBurst");
+            return -1;
+        }
+        unit->option_mask |= OPT_TRIGGER_BURST;
+        unit->trigger_limit_burst = (unsigned)v;
     } else if (strcmp(key, "PassCredentials") == 0) {
         if (duplicate(unit, OPT_PASS_CREDENTIALS, line, diag) ||
             !parse_bool(value, &unit->pass_credentials)) {

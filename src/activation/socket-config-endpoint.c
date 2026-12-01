@@ -31,6 +31,42 @@ static bool parse_netlink_family(const char *s, int *out)
         {"kobject-uevent", NETLINK_KOBJECT_UEVENT},
         {"generic", NETLINK_GENERIC},
         {"audit", NETLINK_AUDIT},
+#ifdef NETLINK_SOCK_DIAG
+        {"sock-diag", NETLINK_SOCK_DIAG},
+#endif
+#ifdef NETLINK_NFLOG
+        {"nf-log", NETLINK_NFLOG},
+#endif
+#ifdef NETLINK_XFRM
+        {"xfrm", NETLINK_XFRM},
+#endif
+#ifdef NETLINK_SELNL
+        {"selnl", NETLINK_SELNL},
+#endif
+#ifdef NETLINK_IP6_FW
+        {"ip6-fw", NETLINK_IP6_FW},
+#endif
+#ifdef NETLINK_DNRTMSG
+        {"dnrtmsg", NETLINK_DNRTMSG},
+#endif
+#ifdef NETLINK_SCSITRANSPORT
+        {"scsi-transport", NETLINK_SCSITRANSPORT},
+#endif
+#ifdef NETLINK_ECMD
+        {"ecmd", NETLINK_ECMD},
+#endif
+#ifdef NETLINK_RDMA
+        {"rdma", NETLINK_RDMA},
+#endif
+#ifdef NETLINK_CRYPTO
+        {"crypto", NETLINK_CRYPTO},
+#endif
+#ifdef NETLINK_SMC
+        {"smc", NETLINK_SMC},
+#endif
+#ifdef NETLINK_NETFILTER
+        {"nft", NETLINK_NETFILTER},
+#endif
     };
     size_t i;
 

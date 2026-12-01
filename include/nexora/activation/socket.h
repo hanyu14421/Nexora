@@ -38,6 +38,8 @@ extern "C" {
 #define NX_SOCKET_NAME_MAX 48
 #define NX_SOCKET_CONNECTION_MAX 8
 #define NX_SOCKET_PER_SOURCE_MAX 1024
+#define NX_SOCKET_TRIGGER_DEFAULT_INTERVAL_SEC 10
+#define NX_SOCKET_TRIGGER_DEFAULT_BURST 200
 #define NX_SOCKET_ADDR_MAX 256
 #define NX_SOCKET_INDEX_NONE ((size_t)-1)
 
@@ -107,6 +109,8 @@ typedef struct {
     unsigned backlog;
     unsigned mode; /* Unix socket mode, octal value */
     bool mode_set;
+    unsigned directory_mode; /* parent directory mode, octal value */
+    bool directory_mode_set;
     char socket_user[32];  /* Unix socket file owner name; empty inherits */
     char socket_group[32]; /* Unix socket file group name; empty inherits */
     char bind_to_device[32]; /* SO_BINDTODEVICE interface name */
@@ -137,6 +141,8 @@ typedef struct {
     nx_fd_layout layout; /* descriptor layout for Accept=yes */
     unsigned max_connections;
     unsigned max_connections_per_source; /* 0 = unlimited */
+    unsigned trigger_limit_interval_sec;
+    unsigned trigger_limit_burst;
     char fd_name[NX_SOCKET_NAME_MAX];
     bool reuse_port;
     bool keep_alive;
@@ -172,6 +178,10 @@ typedef struct {
     nx_fd_layout layout;
     unsigned max_connections;
     unsigned max_connections_per_source; /* 0 = unlimited */
+    unsigned trigger_limit_interval_sec;
+    unsigned trigger_limit_burst;
+    unsigned trigger_window_start_ms;
+    unsigned trigger_count;
     char fd_name[NX_SOCKET_NAME_MAX];
     char log_dir[NX_SOCKET_ADDR_MAX];
     bool owns_path; /* BIND created the Unix path; unlink it on close */

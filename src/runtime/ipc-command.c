@@ -9,6 +9,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void service_key(const char *name, char *buf, size_t cap)
+{
+    size_t len;
+
+    (void)snprintf(buf, cap, "%s", name);
+    len = strlen(buf);
+    if (len > 8u && strcmp(buf + len - 8u, ".service") == 0) {
+        buf[len - 8u] = '\0';
+    } else if (len > 7u &&
+               (strcmp(buf + len - 7u, ".socket") == 0 ||
+                strcmp(buf + len - 7u, ".timer") == 0)) {
+        buf[len - 7u] = '\0';
+    }
+}
+
+static bool suffix_is(const char *name, const char *suffix)
+{
+    size_t len = strlen(name);
+    size_t slen = strlen(suffix);
+
+    return len > slen && strcmp(name + len - slen, suffix) == 0;
+}
+
 static nx_socket_runtime *find_socket(nx_ipc_server *ipc, const char *name)
 {
     size_t i;
@@ -91,8 +114,22 @@ static void cmd_status(nx_ipc_server *ipc, nx_ipc_client *client, const char *na
     const nx_service *svc;
     nx_socket_runtime *sock;
     nx_timer_unit *timer;
+    char key[128];
 
-    svc = nx_manager_find_const(ipc->manager, name);
+    service_key(name, key, sizeof(key));
+    if (suffix_is(name, ".socket")) {
+        sock = find_socket(ipc, key);
+        if (sock != NULL) {
+            goto socket_status;
+        }
+    }
+    if (suffix_is(name, ".timer")) {
+        timer = find_timer(ipc, key);
+        if (timer != NULL) {
+            goto timer_status;
+        }
+    }
+    svc = nx_manager_find_const(ipc->manager, key);
     if (svc != NULL) {
         char reason[NX_LIFECYCLE_REASON_MAX] = "";
         (void)nx_lifecycle_reason(&svc->life, reason, sizeof(reason));
@@ -110,8 +147,9 @@ static void cmd_status(nx_ipc_server *ipc, nx_ipc_client *client, const char *na
                       clean);
         return;
     }
-    sock = find_socket(ipc, name);
+    sock = find_socket(ipc, key);
     if (sock != NULL) {
+socket_status:
         (void)nx_ipc_appendf(client,
                       "OK status req=%" PRIu64 " kind=socket unit=%s service=%s armed=%d fd=%d "
                       "unix=\"%s\" port=%u\n",
@@ -119,8 +157,9 @@ static void cmd_status(nx_ipc_server *ipc, nx_ipc_client *client, const char *na
                       sock->fd, sock->unix_path, sock->port);
         return;
     }
-    timer = find_timer(ipc, name);
+    timer = find_timer(ipc, key);
     if (timer != NULL) {
+timer_status:
         (void)nx_ipc_appendf(client,
                       "OK status req=%" PRIu64 " kind=timer unit=%s service=%s persistent=%d "
                       "triggers=%zu\n",
@@ -137,24 +176,26 @@ static void cmd_control(nx_ipc_server *ipc, nx_ipc_client *client, const char *c
     nx_error err;
     const char *verb = "unknown";
     bool async = true;
+    char key[128];
 
+    service_key(name, key, sizeof(key));
     if (ipc->manager == NULL) {
         (void)nx_ipc_appendf(client, "ERR unavailable req=%" PRIu64 "\n", req);
         return;
     }
     if (strcmp(cmd, "start") == 0) {
         verb = "start";
-        err = nx_manager_start_async(ipc->manager, name, NX_ACTIVATION_EXPLICIT);
+        err = nx_manager_start_async(ipc->manager, key, NX_ACTIVATION_EXPLICIT);
     } else if (strcmp(cmd, "stop") == 0) {
         verb = "stop";
-        err = nx_manager_stop_async(ipc->manager, name);
+        err = nx_manager_stop_async(ipc->manager, key);
     } else if (strcmp(cmd, "restart") == 0) {
         verb = "restart";
-        err = nx_manager_restart_async(ipc->manager, name);
+        err = nx_manager_restart_async(ipc->manager, key);
     } else if (strcmp(cmd, "reload") == 0) {
         verb = "reload";
         async = false;
-        err = nx_manager_reload(ipc->manager, name);
+        err = nx_manager_reload(ipc->manager, key);
     } else {
         (void)nx_ipc_appendf(client, "ERR bad-command req=%" PRIu64 "\n", req);
         return;
@@ -169,10 +210,10 @@ static void cmd_control(nx_ipc_server *ipc, nx_ipc_client *client, const char *c
                       "OK %s req=%" PRIu64 " unit=%s state=%s phase=%s async=%d busy=%d "
                       "wait_ms=%" PRIu64 "\n",
                       verb, req, name,
-                      nx_service_state_name(nx_manager_state(ipc->manager, name)),
-                      nx_service_phase_name(nx_manager_phase(ipc->manager, name)),
+                      nx_service_state_name(nx_manager_state(ipc->manager, key)),
+                      nx_service_phase_name(nx_manager_phase(ipc->manager, key)),
                       async ? 1 : 0,
-                      nx_manager_service_busy(ipc->manager, name) ? 1 : 0,
+                      nx_manager_service_busy(ipc->manager, key) ? 1 : 0,
                       nx_manager_job_wait_ms(ipc->manager));
     } else {
         char clean[NX_EVENT_MESSAGE_MAX];

@@ -85,6 +85,50 @@ static int wait_instances_zero(nx_manager *mgr)
     return nx_manager_instance_count(mgr) == 0;
 }
 
+
+static void nx_test_trigger_limit(void)
+{
+    char root[256];
+    nx_activation act;
+    nx_unit_diag diag;
+    nx_activation_request req;
+    bool ready = false;
+    unsigned port;
+    unsigned i;
+    int clients[3];
+
+    if (!nx_tmp_make(root, sizeof(root), "triglimit")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "trig.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 0.6\n"));
+    NX_CHECK(nx_tmp_write(root, "trig.socket",
+                          "[Socket]\nListenStream=127.0.0.1:0\nAccept=yes\n"
+                          "MaxConnections=8\nTriggerLimitBurst=2\n"
+                          "TriggerLimitIntervalSec=1\nService=trig\n"));
+    nx_activation_init(&act);
+    NX_REQUIRE_INT(nx_activation_load_dir(&act, root, &diag), NX_OK);
+    NX_REQUIRE_INT(nx_activation_prepare(&act), NX_OK);
+    port = nx_activation_bound_port(&act, "trig");
+    for (i = 0; i < 3; i++) {
+        clients[i] = tcp_connect(port);
+        NX_REQUIRE(clients[i] >= 0);
+    }
+    for (i = 0; i < 2; i++) {
+        NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
+        NX_CHECK(ready);
+        close(req.fds[0]);
+        req.fds[0] = -1;
+    }
+    NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_ERR_IO);
+    NX_CHECK_INT(act.sockets[0].state, NX_SOCKET_STATE_FAILED);
+    NX_CHECK(strstr(act.sockets[0].last_error, "trigger limit exceeded") != NULL);
+    for (i = 0; i < 3; i++) {
+        close(clients[i]);
+    }
+    nx_activation_close(&act);
+}
 static void nx_test_per_source_connection_limit(void)
 {
     char root[256];
@@ -131,5 +175,6 @@ int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_per_source_connection_limit);
+    NX_RUN(nx_test_trigger_limit);
     NX_TEST_END();
 }

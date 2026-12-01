@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -315,6 +316,45 @@ static void nx_test_fifo_and_seqpacket(void)
     NX_CHECK_INT(nx_activation_close(&act), NX_OK);
 }
 
+
+static void nx_test_directory_mode(void)
+{
+    char root[128];
+    char path[256];
+    char parent[256];
+    nx_activation act;
+    nx_socket_unit unit;
+    struct stat st;
+
+    if (!nx_tmp_make(root, sizeof(root), "dirmode")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(path, sizeof(path), "%s/deep/a/app.sock", root);
+    memset(&unit, 0, sizeof(unit));
+    (void)snprintf(unit.name, sizeof(unit.name), "dir");
+    (void)snprintf(unit.service, sizeof(unit.service), "app");
+    unit.endpoints[0].source = NX_SOCKET_SOURCE_BIND;
+    unit.endpoints[0].kind = NX_SOCKET_KIND_STREAM;
+    (void)snprintf(unit.endpoints[0].address, sizeof(unit.endpoints[0].address), "%s", path);
+    unit.endpoint_count = 1;
+    unit.mode = 0600;
+    unit.mode_set = true;
+    unit.directory_mode = 0700;
+    unit.directory_mode_set = true;
+    nx_activation_init(&act);
+    act.units[0] = unit;
+    act.unit_count = 1;
+    NX_CHECK_INT(nx_activation_prepare(&act), NX_OK);
+    NX_CHECK(access(path, F_OK) == 0);
+    (void)snprintf(parent, sizeof(parent), "%s/deep/a", root);
+    NX_CHECK(stat(parent, &st) == 0);
+    NX_CHECK(S_ISDIR(st.st_mode));
+    NX_CHECK_INT(st.st_mode & 0777, 0700);
+    nx_activation_close(&act);
+    NX_CHECK(access(path, F_OK) != 0);
+}
+
 static void nx_test_netlink_and_special(void)
 {
     nx_activation act;
@@ -368,5 +408,6 @@ int main(void)
     NX_RUN(nx_test_poll_eintr_is_not_timeout);
     NX_RUN(nx_test_fifo_and_seqpacket);
     NX_RUN(nx_test_netlink_and_special);
+    NX_RUN(nx_test_directory_mode);
     NX_TEST_END();
 }

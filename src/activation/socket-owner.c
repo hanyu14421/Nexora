@@ -81,6 +81,53 @@ static int resolve_owner(const char *name, bool user, uid_t *uid, gid_t *gid,
     return 0;
 }
 
+int nx_socket_ensure_parent_dirs(const char *path, unsigned mode, char *err, size_t cap)
+{
+    char copy[NX_SOCKET_ADDR_MAX];
+    char *slash;
+    size_t len;
+
+    if (path == NULL || path[0] != '/') {
+        return 0;
+    }
+    if (mode == 0) {
+        mode = 0755;
+    }
+    len = strlen(path);
+    if (len >= sizeof(copy)) {
+        (void)snprintf(err, cap, "socket path too long: %s", path);
+        return -1;
+    }
+    (void)snprintf(copy, sizeof(copy), "%s", path);
+    slash = strrchr(copy, '/');
+    if (slash == NULL || slash == copy) {
+        return 0;
+    }
+    *slash = '\0';
+    for (char *p = copy + 1; ; p++) {
+        if (*p == '/' || *p == '\0') {
+            char saved = *p;
+            int rc;
+
+            *p = '\0';
+            rc = mkdir(copy, (mode_t)mode);
+            if (rc != 0 && errno != EEXIST) {
+                (void)snprintf(err, cap, "cannot create socket directory %s: %s", copy,
+                               strerror(errno));
+                return -1;
+            }
+            if (rc == 0) {
+                (void)chmod(copy, (mode_t)mode);
+            }
+            *p = saved;
+            if (saved == '\0') {
+                break;
+            }
+        }
+    }
+    return 0;
+}
+
 int nx_socket_chown_owned(const char *path, const nx_socket_unit *unit,
                           nx_socket_runtime *rt, char *err, size_t cap)
 {

@@ -82,6 +82,8 @@ nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *u
     rt->layout = unit->layout;
     rt->max_connections = unit->max_connections;
     rt->max_connections_per_source = unit->max_connections_per_source;
+    rt->trigger_limit_interval_sec = unit->trigger_limit_interval_sec;
+    rt->trigger_limit_burst = unit->trigger_limit_burst;
     (void)snprintf(rt->fd_name, sizeof(rt->fd_name), "%s", unit->fd_name);
     (void)snprintf(rt->log_dir, sizeof(rt->log_dir), "%s", unit->log_dir);
     return rt;

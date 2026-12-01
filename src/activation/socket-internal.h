@@ -28,6 +28,7 @@ bool nx_socket_set_cloexec(int fd);
  * node bind() created, so chmod/unlink never act on a replacement. */
 nx_error nx_socket_apply_options(const nx_socket_unit *unit, int fd, int family, int type,
                                  const char *addr, char *err, size_t cap);
+int nx_socket_ensure_parent_dirs(const char *path, unsigned mode, char *err, size_t cap);
 int nx_socket_chown_owned(const char *path, const nx_socket_unit *unit,
                           nx_socket_runtime *rt, char *err, size_t cap);
 int nx_socket_symlinks_create(const nx_socket_unit *unit, const char *target,
@@ -60,6 +61,7 @@ nx_error nx_socket_attach(nx_activation *act, const nx_socket_unit *unit,
 
 /* Move the endpoint to FAILED and publish the same text on both the
  * endpoint and the activation object. Callers format the message. */
+bool nx_socket_trigger_limit_hit(nx_socket_runtime *rt);
 void nx_socket_fail(nx_activation *act, nx_socket_runtime *rt, const char *message);
 
 #endif

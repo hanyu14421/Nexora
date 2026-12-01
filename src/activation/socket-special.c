@@ -39,6 +39,15 @@ nx_error nx_socket_create_fifo(nx_activation *act, const nx_socket_unit *unit, c
     bool created = false;
     int fd;
 
+    {
+        char message[160];
+
+        if (nx_socket_ensure_parent_dirs(path, unit->directory_mode, message,
+                                         sizeof(message)) != 0) {
+            set_error(act, "%s", message);
+            return NX_ERR_IO;
+        }
+    }
     if (lstat(path, &st) != 0) {
         if (errno != ENOENT) {
             set_error(act, "cannot stat FIFO %s: %s", path, strerror(errno));

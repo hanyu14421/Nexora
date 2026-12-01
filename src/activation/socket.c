@@ -237,6 +237,15 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         set_error(act, "Unix socket path too long: %s", addr);
         return NX_ERR_PARSE;
     }
+    {
+        char message[160];
+
+        if (nx_socket_ensure_parent_dirs(addr, unit->directory_mode, message,
+                                         sizeof(message)) != 0) {
+            set_error(act, "%s", message);
+            return NX_ERR_IO;
+        }
+    }
     fd = socket(AF_UNIX, type, 0);
     if (fd < 0) {
         set_error(act, "socket() failed for %s: %s", addr, strerror(errno));

@@ -175,6 +175,17 @@ target_compile_definitions(test_socket_accept PRIVATE
 add_dependencies(test_socket_accept nx_test_echo_service nx_test_conn_service)
 nx_add_test(test_socket_accept_source integration/test_socket_accept_source.c nexora_activation)
 
+if(DBUS_FOUND AND NEXORA_BUILD_DBUS)
+  find_program(DBUS_RUN_SESSION dbus-run-session)
+  if(DBUS_RUN_SESSION)
+    add_test(NAME test_dbus_control
+             COMMAND ${DBUS_RUN_SESSION} -- bash
+                     ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_dbus_control.sh
+                     $<TARGET_FILE:nx-runtime> $<TARGET_FILE:nx-dbus>)
+    set_tests_properties(test_dbus_control PROPERTIES LABELS integration TIMEOUT 20)
+  endif()
+endif()
+
 # Timer parser/calendar and real-process trigger tests.
 nx_add_test(test_cgroup_mount unit/test_cgroup_mount.c nexora_environment)
 nx_add_test(test_service_reload integration/test_service_reload.c nexora_service)

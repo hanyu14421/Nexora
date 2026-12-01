@@ -57,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build ${{ matrix.cc }}
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libdbus-1-dev dbus ${{ matrix.cc }}
           ${{ matrix.cc }} --version | tee -a environment.txt
           cmake --version | tee -a environment.txt
 
@@ -68,7 +68,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=${{ matrix.cc }} \
             -DNEXORA_WERROR=ON \
-            -DNEXORA_BUILD_TESTS=ON
+            -DNEXORA_BUILD_TESTS=ON \
+            -DNEXORA_BUILD_DBUS=ON
 
       # `shell: bash` makes the step fail when any part of a pipeline fails,
       # and the explicit pipefail documents it: without that, only tee's exit
