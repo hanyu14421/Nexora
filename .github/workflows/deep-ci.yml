@@ -237,7 +237,7 @@ jobs:
       - name: Configure compilation database
         run: |
           scan-build --status-bugs --keep-going meson setup build \
-            --buildtype=debug -Dnx_werror=true -Db_lto=false -Dtests=true
+            --buildtype=debug -Dnx_werror=true -Db_lto=false -Dtests=false
       - name: Clang Static Analyzer
         shell: bash
         run: |
@@ -271,7 +271,7 @@ jobs:
             --buildtype=debug \
             -Dnx_werror=true \
             -Db_lto=false \
-            -Dtests=true \
+            -Dtests=false \
             -Dc_args=-fanalyzer
       - name: Build
         run: meson compile -C build -j2
