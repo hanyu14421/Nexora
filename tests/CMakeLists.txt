@@ -195,6 +195,7 @@ nx_add_test(test_runtime_activation_async integration/test_runtime_activation_as
 nx_add_test(test_manager_activation_api integration/test_manager_activation_api.c nexora_service)
 nx_add_test(test_ipc_credentials integration/test_ipc_credentials.c nexora_runtime)
 nx_add_test(test_runtime_faults integration/test_runtime_faults.c nexora_runtime)
+nx_add_test(test_phase_e5 integration/test_phase_e5.c nexora_runtime)
 nx_add_test(test_socket_exec integration/test_socket_exec.c nexora_runtime)
 nx_add_test(test_cleanup_retry integration/test_cleanup_retry.c nexora_runtime)
 nx_add_test(test_ipc_protocol integration/test_ipc_protocol.c nexora_runtime)

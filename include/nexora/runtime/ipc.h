@@ -7,6 +7,7 @@
  *   list
  *   status <unit>
  *   start|stop|restart|reload <unit>
+ *   reload-sockets
  *   subscribe [since=<seq>]
  *   unsubscribe
  *   shutdown [poweroff|reboot|halt]
@@ -69,6 +70,9 @@ typedef int (*nx_ipc_unlink_hook)(const char *path);
 /* The runtime owns the actual stop; IPC only records the request. */
 typedef nx_error (*nx_ipc_shutdown_request)(const char *action, void *ctx);
 typedef nx_error (*nx_ipc_recovery_request)(const char *reason, void *ctx);
+/* Reload the .socket snapshot without touching service lifecycle. NULL
+ * rejects the reload-sockets command. */
+typedef nx_error (*nx_ipc_reload_sockets_request)(void *ctx);
 
 typedef struct {
     int fd;
@@ -88,6 +92,8 @@ typedef struct {
     void *shutdown_ctx;
     nx_ipc_recovery_request recovery_request; /* NULL rejects recovery */
     void *recovery_ctx;
+    nx_ipc_reload_sockets_request reload_sockets_request; /* NULL rejects */
+    void *reload_sockets_ctx;
     nx_ipc_client clients[NX_IPC_MAX_CLIENTS];
     unsigned accepted;
     unsigned rejected;

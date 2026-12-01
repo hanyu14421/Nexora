@@ -165,17 +165,8 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             continue;
         }
         if (section == SECTION_UNIT) {
-            if (strcmp(key, "Description") == 0) {
-                if (seen.description || value[0] == '\0' || strlen(value) >= sizeof(unit->description)) {
-                    diag_set(diag, lineno, "invalid or duplicate Description");
-                    return NX_ERR_PARSE;
-                }
-                seen.description = true;
-                nx_syntax_copy_value(unit->description, sizeof(unit->description), value);
-            } else {
-                char msg[160];
-                (void)snprintf(msg, sizeof(msg), "unsupported [Unit] directive '%s'", key);
-                diag_set(diag, lineno, msg);
+            if (nx_socket_parse_unit_directive(unit, key, value, lineno,
+                                              &seen.description, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
             continue;

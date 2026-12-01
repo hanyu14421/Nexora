@@ -101,6 +101,20 @@ typedef struct {
     char name[NX_SOCKET_NAME_MAX];
     char description[128];
     char service[NX_UNIT_NAME_MAX];
+    /* [Unit] dependency declarations. The runtime translates these into the
+     * prepared internal node it registers with the Service Manager, so a
+     * .socket can participate in the same Requires/Wants/After/Before graph
+     * as the service it activates. */
+    char requires[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
+    size_t requires_count;
+    char wants[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
+    size_t wants_count;
+    char after[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
+    size_t after_count;
+    char before[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
+    size_t before_count;
+    char conflicts[NX_UNIT_DEPS_MAX][NX_UNIT_NAME_MAX];
+    size_t conflicts_count;
     nx_socket_endpoint endpoints[NX_SOCKET_ENDPOINT_MAX];
     size_t endpoint_count;
     /* Accept=yes per-connection stdout/stderr directory. Empty inherits the
@@ -227,6 +241,19 @@ nx_error nx_socket_unit_parse_file(const char *path, nx_socket_unit *unit, nx_un
  * listener created by this call is closed: no partially active set is left
  * behind. */
 nx_error nx_activation_prepare(nx_activation *act);
+
+/* Transactional online reload. Parse a new .socket snapshot and reconcile it
+ * with the live set:
+ *   - unchanged unit config keeps its descriptor and endpoint generation;
+ *   - added or changed listeners are bound while the old set is still open,
+ *     then old descriptors/paths are closed only after a successful commit;
+ *   - any parse/bind/event-registration failure leaves the old set serving and
+ *     returns the error. A changed unit that reuses an address already held by
+ *     its old listener fails with NX_ERR_IO ("requires restart") rather than
+ *     closing the old listener first.
+ * Event-loop callbacks are re-registered against the same loop and user.
+ */
+nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag *diag);
 
 /* Import an already-listening Unix/TCP/UDP socket fd. The activation module
  * takes ownership and closes it on nx_activation_close(). The fd must be a

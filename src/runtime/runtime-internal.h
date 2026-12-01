@@ -10,5 +10,7 @@ void nx_runtime_activation_step(nx_runtime *runtime);
 void runtime_activation_cb(nx_activation_request *request, nx_error error, void *user);
 unsigned nx_runtime_process_activation(nx_runtime *runtime);
 nx_error nx_runtime_run_socket_exec(nx_runtime *runtime, nx_socket_exec_phase phase);
+nx_error nx_runtime_ipc_reload_sockets_request(void *ctx);
+nx_error nx_runtime_register_prepared(nx_runtime *runtime);
 
 #endif

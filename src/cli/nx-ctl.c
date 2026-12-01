@@ -7,7 +7,6 @@
  * wire contract visible and makes protocol regressions easy to spot.
  */
 #define _POSIX_C_SOURCE 200809L
-
 #include "nx-ctl.h"
 #include <ctype.h>
 #include <errno.h>
@@ -45,7 +44,8 @@ static void usage(FILE *out, const char *argv0)
                   "  start UNIT           ask the runtime to start a Unit\n"
                   "  stop UNIT            ask the runtime to stop a Unit\n"
                   "  restart UNIT         ask the runtime to restart a Unit\n"
-                  "  reload UNIT          ask the runtime to reload a Unit\n"
+                  "  reload UNIT          run a service's ExecReload helper\n"
+                  "  reload-sockets       re-read .socket files without restarting\n"
                   "  shutdown [ACTION]    orderly stop; ACTION=poweroff|reboot|halt\n"
                   "  recovery             enter the configured recovery service\n"
                   "  subscribe [since=N]  follow runtime events (Ctrl-C to stop)\n"
@@ -435,7 +435,7 @@ int nx_ctl_cli(int argc, char **argv)
     }
     if (strcmp(command, "ping") != 0 && strcmp(command, "list") != 0 &&
         strcmp(command, "shutdown") != 0 && strcmp(command, "recovery") != 0 &&
-        strcmp(command, "subscribe") != 0 &&
+        strcmp(command, "subscribe") != 0 && strcmp(command, "reload-sockets") != 0 &&
         !command_needs_unit(command)) {
         (void)fprintf(stderr, "nx ctl: unknown command '%s'\n", command);
         usage(stderr, argv[0]);

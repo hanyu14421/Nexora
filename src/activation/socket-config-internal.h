@@ -19,4 +19,8 @@ int nx_socket_config_parse_option(nx_socket_unit *unit, const char *key, const c
 nx_error nx_socket_config_add_exec(nx_socket_unit *unit, nx_socket_exec_phase phase,
                                    const char *value, int line, nx_unit_diag *diag);
 
+nx_error nx_socket_parse_unit_directive(nx_socket_unit *unit, const char *key,
+                                        const char *value, int line, bool *described,
+                                        nx_unit_diag *diag);
+
 #endif

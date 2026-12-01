@@ -219,6 +219,7 @@ set(NEXORA_SERVICE_SOURCES
     src/service/process-cgroup-enter.c
     src/service/process-abort.c
     src/service/dependency.c
+    src/service/target.c
     src/service/graph.c
     src/service/event.c
     src/service/manager.c
@@ -234,6 +235,7 @@ set(NEXORA_SERVICE_SOURCES
     src/service/manager-token-ops.c
     src/service/manager-process.c
     src/service/manager-stop.c
+    src/service/manager-restart.c
     src/service/manager-reload.c
     src/service/manager-activation.c
     src/service/manager-instance.c
@@ -252,6 +254,7 @@ nx_apply_warnings(nexora_service)
 # ------------------------------------------------------- socket activation
 set(NEXORA_ACTIVATION_SOURCES
     src/activation/socket-config.c
+    src/activation/socket-config-unit.c
     src/activation/socket-config-endpoint.c
     src/activation/socket-config-options.c
     src/activation/socket-options.c
@@ -263,6 +266,7 @@ set(NEXORA_ACTIVATION_SOURCES
     src/activation/socket-event.c
     src/activation/socket-special.c
     src/activation/socket-close.c
+    src/activation/socket-reload.c
     src/activation/socket-owner.c
     src/activation/socket-runtime.c
     src/activation/socket-import.c
@@ -304,6 +308,7 @@ set(NEXORA_RUNTIME_SOURCES
     src/runtime/ipc.c
     src/runtime/ipc-command.c
     src/runtime/runtime.c
+    src/runtime/runtime-graph.c
     src/runtime/runtime-activation.c
     src/runtime/runtime-event.c
     src/runtime/runtime-socket-exec.c

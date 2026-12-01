@@ -9,6 +9,9 @@
  * stable (unit_index, endpoint_index) identity. */
 nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *unit,
                                      size_t unit_index, size_t endpoint_index);
+/* Bind every unit except those marked retained[i]. Already copied runtime
+ * entries are counted toward per-service limits but are not rebound. */
+nx_error nx_activation_prepare_selected(nx_activation *act, const bool *retained);
 /* Attach an already acquired descriptor to the runtime. Validates socket
  * type/listening state, records the bound address, applies Accept=yes
  * nonblocking and takes ownership on success. On failure the caller still

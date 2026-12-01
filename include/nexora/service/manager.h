@@ -281,6 +281,10 @@ typedef struct {
      * request was accepted asynchronously. The normal poll loop starts this
      * unit once the conflicting owner releases. */
     bool conflict_start_pending;
+    /* Async restart propagation: this unit was active, was stopped because a
+     * required unit restarted, and should start again once that direct
+     * Requires parent is RUNNING. Empty means no propagation is pending. */
+    char restart_after[NX_UNIT_NAME_MAX];
 
     /* stdout/stderr captured into the structured sink while the manager has
      * one configured. fds stay readable after exit until both streams EOF. */
@@ -398,6 +402,15 @@ nx_error nx_manager_load_dir(nx_manager *mgr, const char *dir, nx_unit_diag *dia
  * .timer and must not duplicate a loaded service. */
 nx_error nx_manager_register_prepared_units(nx_manager *mgr, const char *const *names,
                                             size_t count, nx_unit_diag *diag);
+
+/* Same registration, but each entry carries its own [Unit] dependency lists.
+ * Only name, description and Requires/Wants/After/Before/Conflicts are copied;
+ * Kind/Ready are forced to the prepared form (group for .target, internal
+ * otherwise). This is how .socket/.target dependencies enter the same graph
+ * as .service units. */
+nx_error nx_manager_register_prepared_templates(nx_manager *mgr,
+                                                const nx_unit *templates, size_t count,
+                                                nx_unit_diag *diag);
 
 size_t nx_manager_count(const nx_manager *mgr);
 /* Count of real .service units, excluding prepared socket/timer nodes. */

@@ -108,6 +108,14 @@ nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *
 /* Bind listeners, start timers and enter the control socket. */
 nx_error nx_runtime_start(nx_runtime *runtime);
 
+/* Transactionally reload the .socket snapshot in `unit_dir` while every other
+ * runtime component keeps running. Unchanged listeners keep their fd, new or
+ * reconfigured listeners are bound before the old set is closed, and any
+ * failure leaves the previous listener set serving. The dependency graph of
+ * already-registered prepared nodes is not rewritten by this call; dependency
+ * edits take effect on the next runtime lifetime. */
+nx_error nx_runtime_reload_sockets(nx_runtime *runtime);
+
 /* One non-blocking turn; sleeps at most `timeout_ms` when nothing is ready. */
 nx_error nx_runtime_step(nx_runtime *runtime, unsigned timeout_ms);
 unsigned nx_runtime_poll(nx_runtime *runtime, unsigned timeout_ms);

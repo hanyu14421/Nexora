@@ -383,7 +383,7 @@ static nx_error add_runtime(nx_activation *act, size_t unit_index, const nx_sock
     return NX_OK;
 }
 
-nx_error nx_activation_prepare(nx_activation *act)
+nx_error nx_activation_prepare_selected(nx_activation *act, const bool *retained)
 {
     size_t i;
 
@@ -412,12 +412,13 @@ nx_error nx_activation_prepare(nx_activation *act)
             return NX_ERR_PARSE;
         }
     }
-    if (act->prepared) {
-        return NX_OK;
-    }
     for (i = 0; i < act->unit_count; i++) {
         const nx_socket_unit *u = &act->units[i];
         size_t j;
+
+        if (retained != NULL && retained[i]) {
+            continue;
+        }
         for (j = 0; j < u->endpoint_count; j++) {
             nx_error err = add_runtime(act, i, u, j, &u->endpoints[j]);
             if (err != NX_OK) {
@@ -428,6 +429,11 @@ nx_error nx_activation_prepare(nx_activation *act)
     }
     act->prepared = true;
     return NX_OK;
+}
+
+nx_error nx_activation_prepare(nx_activation *act)
+{
+    return nx_activation_prepare_selected(act, NULL);
 }
 
 const nx_socket_runtime *nx_activation_find(const nx_activation *act, const char *socket_name)

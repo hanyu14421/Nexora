@@ -274,6 +274,27 @@ void nx_ipc_handle_command(nx_ipc_server *ipc, nx_ipc_client *client, char *line
         } else {
             cmd_control(ipc, client, cmd, arg, req);
         }
+    } else if (strcmp(cmd, "reload-sockets") == 0) {
+        nx_error err = NX_ERR_UNSUPPORTED;
+
+        if (arg != NULL && arg[0] != '\0') {
+            (void)nx_ipc_appendf(client, "ERR reload-sockets req=%" PRIu64
+                          " msg=\"does not take an argument\"\n", req);
+            return;
+        }
+        if (ipc->reload_sockets_request != NULL) {
+            err = ipc->reload_sockets_request(ipc->reload_sockets_ctx);
+        }
+        if (err == NX_OK) {
+            (void)nx_ipc_appendf(client, "OK reload-sockets req=%" PRIu64 " async=0\n", req);
+        } else {
+            char clean[NX_EVENT_MESSAGE_MAX];
+
+            nx_ipc_sanitize(clean, sizeof(clean), nx_activation_error(ipc->activation));
+            (void)nx_ipc_appendf(client,
+                          "ERR reload-sockets req=%" PRIu64 " result=%s msg=\"%s\"\n",
+                          req, nx_error_name(err), clean);
+        }
     } else if (strcmp(cmd, "shutdown") == 0) {
         const char *action = (arg == NULL || arg[0] == '\0') ? "poweroff" : arg;
         nx_error err = NX_ERR_UNSUPPORTED;

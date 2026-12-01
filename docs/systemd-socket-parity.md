@@ -147,12 +147,21 @@ D-Bus bridge 已从 main 移除，不进入 socket runtime。后续把 D-Bus 作
 组件的接口层，由 logind 统一会话、seat、电源策略与总线对象；`nx-runtime` 继续只持有
 Unit/Socket/Timer 生命周期，不链接 libdbus，也不把总线 watch 塞进 `nx-event`。
 
-### Phase E5：依赖图、重载与故障矩阵
+### Phase E5：依赖图、重载与故障矩阵（已落地）
 
-- `.socket` 与 `.service` 的依赖、target、重启传播；
-- reload 时 listener 保留/替换/失败回滚；
-- 全阶段故障注入：socket/bind/listen/dup/accept/event add/close；
-- ASan/UBSan/TSan 与 deep fuzz 验证。
+- `.socket` 的 `[Unit]` 支持 Description/Requires/Wants/After/Before/Conflicts，
+  依赖随 prepared `.socket` 节点进入同一张 Service Manager 图；
+- `.target` 作为 `Kind=group/Ready=immediate` 的 prepared 节点加载，可被
+  service `Requires=`/`After=`，启动 target 即启动其依赖闭包；
+- `restart` 传播：同步 restart 在停止前捕获活跃 Requires 闭包并逐层重启；
+  异步 restart 给依赖者打 `restart_after`，直接父节点 RUNNING 后再启动；
+- `reload` 分两条路径：`reload UNIT` 仍是 service `ExecReload` helper；
+  `nx ctl reload-sockets` / IPC `reload-sockets` 重新读取 `.socket` 快照：
+  未变化 unit 保留 fd 与 generation；新增/变更 listener 先绑定，提交后才关闭旧
+  listener；解析、bind 或 event 注册失败时旧 listener 继续服务。变更同一地址会
+  fail closed 并提示需要 restart，而不是先关闭旧 listener 造成空窗。
+- 故障矩阵仍以现有 seam 覆盖 bind/listen/dup/accept/event add/close；新 reload
+  测试覆盖保留、替换、bind 失败回滚和删除。
 
 ## 验收原则
 

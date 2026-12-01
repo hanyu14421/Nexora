@@ -100,3 +100,28 @@ unsigned nx_runtime_process_activation(nx_runtime *runtime)
     return 1;
 }
 
+
+nx_error nx_runtime_reload_sockets(nx_runtime *runtime)
+{
+    nx_error err;
+
+    if (runtime == NULL || !runtime->loaded) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    err = nx_activation_reload(&runtime->activation, runtime->unit_dir, &runtime->last_diag);
+    if (err != NX_OK) {
+        (void)snprintf(runtime->last_error, sizeof(runtime->last_error), "%s",
+                       nx_activation_error(&runtime->activation));
+        nx_runtime_emit(runtime, NX_EVENT_OPERATION, "socket", NULL, err,
+                     runtime->last_error);
+        return err;
+    }
+    nx_runtime_emit(runtime, NX_EVENT_OPERATION, "socket", NULL, NX_OK,
+                 "socket configuration reloaded");
+    return NX_OK;
+}
+
+nx_error nx_runtime_ipc_reload_sockets_request(void *ctx)
+{
+    return nx_runtime_reload_sockets((nx_runtime *)ctx);
+}

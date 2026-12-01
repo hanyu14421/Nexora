@@ -26,7 +26,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 | | `Wants` | 弱依赖，缺失忽略，失败不传播 |
 | | `After` / `Before` | 仅排序，不隐含启动或失败传播 |
 | | `Conflicts` | 同一启动计划内互斥；冲突服务必须先停止并释放全部资源，否则整个启动计划失败 |
-依赖列表中的裸名按 Service 解析：`db` 与 `db.service` 等价，存为 `db`；`web.socket` / `job.timer` 保留后缀，由 `nx-runtime` 注册的 prepared internal 节点满足，作为启动排序屏障。独立 Manager 没有外部激活引擎，遇到这类依赖会在计划阶段报缺失。正式词法见 [Unit 语法规范](unit-syntax.md)。
+依赖列表中的裸名按 Service 解析：`db` 与 `db.service` 等价，存为 `db`；`web.socket` / `job.timer` / `basic.target` 保留后缀，由 `nx-runtime` 注册的 prepared internal（`.target` 为 group）节点满足。`.socket` 的 `[Unit]` 依赖会复制到该 prepared 节点；`.target` 自身的 Requires/Wants 进入同一依赖闭包。独立 Manager 没有外部激活引擎，遇到这类依赖会在计划阶段报缺失。正式词法见 [Unit 语法规范](unit-syntax.md)。
 
 | `[Lifecycle]` | `Kind=process` | 一个受监督的长驻进程；exec 握手成功即 ready |
 | | `Kind=scripted` | ExecStart 是有限启动事务；退出 0 即 ready，之后无进程但保持 active，停止时执行 ExecStop（可选） |
@@ -37,6 +37,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 | | `ExecStart` | 必填，仅一条；经 `/bin/sh -c` 执行 |
 | | `ExecStop` | 可选，停止前执行；与默认信号共享 `TimeoutStopSec` 预算 |
 | | `ExecReload` | 可选，由 manager 异步监督；不改变生命周期状态，仅进入 `reloading` 相位 |
+| | `restart` 传播 | 停止前捕获活跃 `Requires` 闭包；同步重启逐层恢复，异步重启在直接父节点 RUNNING 后恢复依赖者 |
 | | `Restart` | `no` / `on-failure` / `always` |
 | | `RestartSec` | 重启延迟秒数，默认 1 |
 | | `TimeoutStartSec` | 限制 fork→exec 成功握手的时间，默认 10 |
