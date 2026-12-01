@@ -10,7 +10,9 @@
 #include <time.h>
 #include <unistd.h>
 
-static uint64_t wire_deadline_ms;
+/* The deadline is per-thread: one connection handler must not borrow another
+ * thread's absolute timeout. 0 still means unbounded for internal clients. */
+static _Thread_local uint64_t wire_deadline_ms;
 
 void nx_fdh_wire_set_deadline(uint64_t deadline_ms)
 {

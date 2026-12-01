@@ -222,6 +222,188 @@ static void test_waitable_sources(void)
     nx_event_free(loop);
 }
 
+
+typedef struct {
+    nx_event_loop *loop;
+    nx_event_source *other;
+    int other_fd;
+    int recycle_fd;
+    nx_event_source *replacement;
+    int first_hits;
+    int other_hits;
+    int replacement_hits;
+} reentry_ctx;
+
+static int replacement_io_cb(nx_event_source *source, int fd, unsigned revents, void *user);
+
+static int recycle_other_cb(nx_event_source *source, int fd, unsigned revents, void *user)
+{
+    reentry_ctx *ctx = user;
+    char c = 0;
+    (void)source;
+    (void)revents;
+
+    {
+        ssize_t got = read(fd, &c, 1);
+        (void)got;
+    }
+    ctx->first_hits++;
+    nx_event_source_free(ctx->other);
+    ctx->other = NULL;
+    ctx->replacement = nx_event_add_io(ctx->loop, ctx->recycle_fd, NX_EVENT_READ, 5,
+                                       replacement_io_cb, ctx);
+    if (ctx->replacement != NULL) {
+        ssize_t put = write(ctx->recycle_fd + 1, "y", 1);
+        (void)put;
+    }
+    return NX_EVENT_CONTINUE;
+}
+
+static int toggle_other_cb(nx_event_source *source, int fd, unsigned revents, void *user)
+{
+    reentry_ctx *ctx = user;
+    char c = 0;
+    (void)source;
+    (void)revents;
+
+    {
+        ssize_t got = read(fd, &c, 1);
+        (void)got;
+    }
+    ctx->first_hits++;
+    (void)nx_event_disable(ctx->other);
+    (void)nx_event_enable(ctx->other);
+    return NX_EVENT_CONTINUE;
+}
+
+static int other_io_cb(nx_event_source *source, int fd, unsigned revents, void *user)
+{
+    reentry_ctx *ctx = user;
+    char c = 0;
+    (void)source;
+    (void)revents;
+
+    {
+        ssize_t got = read(fd, &c, 1);
+        (void)got;
+    }
+    ctx->other_hits++;
+    return NX_EVENT_CONTINUE;
+}
+
+static int replacement_io_cb(nx_event_source *source, int fd, unsigned revents, void *user)
+{
+    reentry_ctx *ctx = user;
+    char c = 0;
+    (void)source;
+    (void)revents;
+
+    {
+        ssize_t got = read(fd, &c, 1);
+        (void)got;
+    }
+    ctx->replacement_hits++;
+    return NX_EVENT_CONTINUE;
+}
+
+static void test_reused_slot_does_not_deliver_stale_event(void)
+{
+    nx_event_loop *loop = nx_event_new();
+    nx_event_source *first;
+    reentry_ctx ctx;
+    int first_pipe[2];
+    int other_pipe[2];
+    int recycle_pipe[2];
+
+    NX_REQUIRE(loop != NULL);
+    NX_REQUIRE(pipe(first_pipe) == 0);
+    NX_REQUIRE(pipe(other_pipe) == 0);
+    NX_REQUIRE(pipe(recycle_pipe) == 0);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.loop = loop;
+    ctx.other_fd = other_pipe[0];
+    ctx.recycle_fd = recycle_pipe[0];
+    ctx.other = nx_event_add_io(loop, other_pipe[0], NX_EVENT_READ, 5, other_io_cb, &ctx);
+    first = nx_event_add_io(loop, first_pipe[0], NX_EVENT_READ, 0, recycle_other_cb, &ctx);
+    NX_REQUIRE(ctx.other != NULL);
+    NX_REQUIRE(first != NULL);
+    NX_REQUIRE(write(first_pipe[1], "x", 1) == 1);
+    NX_REQUIRE(write(other_pipe[1], "x", 1) == 1);
+
+    NX_CHECK_INT(nx_event_run(loop, 10), 1);
+    NX_CHECK_INT(ctx.first_hits, 1);
+    NX_CHECK_INT(ctx.other_hits, 0);
+    NX_CHECK_INT(ctx.replacement_hits, 0);
+    /* The recycled source only gets its own later event, never the stale one. */
+    NX_CHECK_INT(nx_event_run(loop, 10), 1);
+    NX_CHECK_INT(ctx.replacement_hits, 1);
+
+    if (ctx.other != NULL) {
+        nx_event_source_free(ctx.other);
+    }
+    nx_event_source_free(ctx.replacement);
+    nx_event_free(loop);
+    close(first_pipe[0]); close(first_pipe[1]);
+    close(other_pipe[0]); close(other_pipe[1]);
+    close(recycle_pipe[0]); close(recycle_pipe[1]);
+}
+
+static void test_disable_enable_does_not_deliver_old_event(void)
+{
+    nx_event_loop *loop = nx_event_new();
+    nx_event_source *first;
+    reentry_ctx ctx;
+    int first_pipe[2];
+    int other_pipe[2];
+
+    NX_REQUIRE(loop != NULL);
+    NX_REQUIRE(pipe(first_pipe) == 0);
+    NX_REQUIRE(pipe(other_pipe) == 0);
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.loop = loop;
+    ctx.other = nx_event_add_io(loop, other_pipe[0], NX_EVENT_READ, 5, other_io_cb, &ctx);
+    first = nx_event_add_io(loop, first_pipe[0], NX_EVENT_READ, 0, toggle_other_cb, &ctx);
+    NX_REQUIRE(ctx.other != NULL);
+    NX_REQUIRE(first != NULL);
+    NX_REQUIRE(write(first_pipe[1], "x", 1) == 1);
+    NX_REQUIRE(write(other_pipe[1], "x", 1) == 1);
+
+    NX_CHECK_INT(nx_event_run(loop, 10), 1);
+    NX_CHECK_INT(ctx.first_hits, 1);
+    NX_CHECK_INT(ctx.other_hits, 0);
+    NX_CHECK_INT(nx_event_run(loop, 10), 1);
+    NX_CHECK_INT(ctx.other_hits, 1);
+
+    nx_event_source_free(ctx.other);
+    nx_event_source_free(first);
+    nx_event_free(loop);
+    close(first_pipe[0]); close(first_pipe[1]);
+    close(other_pipe[0]); close(other_pipe[1]);
+}
+
+static void test_disabled_sources_do_not_spin_loop(void)
+{
+    nx_event_loop *loop = nx_event_new();
+    nx_event_source *defer;
+    nx_event_source *io;
+    int pipefd[2];
+
+    NX_REQUIRE(loop != NULL);
+    NX_REQUIRE(pipe(pipefd) == 0);
+    defer = nx_event_add_defer(loop, 0, noop_defer, NULL);
+    io = nx_event_add_io(loop, pipefd[0], NX_EVENT_READ, 0, noop_io, NULL);
+    NX_REQUIRE(defer != NULL);
+    NX_REQUIRE(io != NULL);
+    NX_REQUIRE(nx_event_disable(io) == 0);
+    NX_CHECK(!nx_event_has_waitable_sources(loop));
+    NX_CHECK_INT(nx_event_loop_run(loop), 0);
+
+    nx_event_source_free(io);
+    nx_event_source_free(defer);
+    nx_event_free(loop);
+    close(pipefd[0]); close(pipefd[1]);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -231,5 +413,8 @@ int main(void)
     NX_RUN(test_disable_enable);
     NX_RUN(test_free_inside_callback);
     NX_RUN(test_waitable_sources);
+    NX_RUN(test_reused_slot_does_not_deliver_stale_event);
+    NX_RUN(test_disable_enable_does_not_deliver_old_event);
+    NX_RUN(test_disabled_sources_do_not_spin_loop);
     NX_TEST_END();
 }

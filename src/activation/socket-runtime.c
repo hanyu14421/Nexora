@@ -46,22 +46,35 @@ static bool set_nonblock(int fd)
 
 nx_error nx_socket_runtime_apply_policy(nx_socket_runtime *rt, const nx_socket_unit *unit)
 {
-    bool nonblock;
+    bool want_nonblock;
+    int flags;
+    int target;
 
     if (rt == NULL || unit == NULL || rt->fd < 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    nonblock = unit->accept && !rt->datagram &&
-               (rt->kind == NX_SOCKET_KIND_STREAM || rt->kind == NX_SOCKET_KIND_SEQPACKET);
-    if (nonblock && !rt->accept) {
-        int flags = fcntl(rt->fd, F_GETFL);
-
-        if (flags < 0 || fcntl(rt->fd, F_SETFL, flags | O_NONBLOCK) != 0) {
-            return NX_ERR_IO;
-        }
+    want_nonblock = unit->accept && !rt->datagram &&
+                    (rt->kind == NX_SOCKET_KIND_STREAM ||
+                     rt->kind == NX_SOCKET_KIND_SEQPACKET);
+    flags = fcntl(rt->fd, F_GETFL);
+    if (flags < 0) {
+        return NX_ERR_IO;
+    }
+    target = want_nonblock ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
+    if (!want_nonblock && rt->original_flags_valid &&
+        (rt->original_flags & O_NONBLOCK) != 0) {
+        /* Accept=no restores the descriptor's original blocking mode. */
+        target |= O_NONBLOCK;
+    }
+    if (target != flags && fcntl(rt->fd, F_SETFL, target) != 0) {
+        (void)fcntl(rt->fd, F_SETFL, flags);
+        return NX_ERR_IO;
     }
     if (rt->kind == NX_SOCKET_KIND_STREAM || rt->kind == NX_SOCKET_KIND_SEQPACKET) {
         if (!rt->datagram && listen(rt->fd, (int)unit->backlog) != 0) {
+            if (target != flags) {
+                (void)fcntl(rt->fd, F_SETFL, flags);
+            }
             return NX_ERR_IO;
         }
     }
@@ -214,6 +227,8 @@ nx_error nx_socket_attach(nx_activation *act, const nx_socket_unit *unit,
         set_error(act, "cannot set CLOEXEC for '%s'", unit->name);
         return NX_ERR_IO;
     }
+    rt->original_flags = fcntl(fd, F_GETFL);
+    rt->original_flags_valid = rt->original_flags >= 0;
     if (unit->accept && !datagram && !apply_nonblock(fd)) {
         set_error(act, "cannot set nonblocking for '%s'", unit->name);
         return NX_ERR_IO;

@@ -82,7 +82,7 @@ static void test_socket_reload_transaction(void)
     NX_REQUIRE(nx_tmp_make(dir, sizeof(dir), "e5reload"));
     NX_REQUIRE(nx_tmp_write(dir, "api.socket",
                             "[Unit]\nDescription=API\n[Socket]\n"
-                            "ListenStream=127.0.0.1:0\nService=api\nBacklog=16\n"));
+                            "ListenStream=127.0.0.1:0\nService=api\nBacklog=16\nAccept=yes\n"));
     nx_activation_init(&act);
     NX_REQUIRE_INT(nx_activation_load_dir(&act, dir, &diag), NX_OK);
     NX_REQUIRE_INT(nx_activation_prepare(&act), NX_OK);
@@ -101,7 +101,7 @@ static void test_socket_reload_transaction(void)
     /* Delivery-policy changes keep the listener and apply to the live fd. */
     NX_REQUIRE(nx_tmp_write(dir, "api.socket",
                             "[Unit]\nDescription=API v2\n[Socket]\n"
-                            "ListenStream=127.0.0.1:0\nService=api\nBacklog=32\n"));
+                            "ListenStream=127.0.0.1:0\nService=api\nBacklog=32\nAccept=yes\n"));
     NX_CHECK_INT(nx_activation_reload(&act, dir, &diag), NX_OK);
     rt = nx_activation_find(&act, "api");
     NX_REQUIRE(rt != NULL);
@@ -109,6 +109,41 @@ static void test_socket_reload_transaction(void)
     NX_CHECK_INT((long long)rt->generation, (long long)old_generation);
     NX_CHECK_STR(rt->description, "API v2");
     NX_CHECK_INT(rt->state, NX_SOCKET_STATE_LISTENING);
+
+    /* Accept=yes -> no must clear the inherited O_NONBLOCK on the same fd,
+     * and switching back must set it again. */
+    {
+        int flags = fcntl(old_fd, F_GETFL);
+        NX_REQUIRE(flags >= 0);
+        NX_CHECK((flags & O_NONBLOCK) != 0);
+    }
+    NX_REQUIRE(nx_tmp_write(dir, "api.socket",
+                            "[Unit]\nDescription=API v2\n[Socket]\n"
+                            "ListenStream=127.0.0.1:0\nService=api\nBacklog=32\n"
+                            "Accept=no\n"));
+    NX_CHECK_INT(nx_activation_reload(&act, dir, &diag), NX_OK);
+    rt = nx_activation_find(&act, "api");
+    NX_REQUIRE(rt != NULL);
+    NX_CHECK_INT(rt->fd, old_fd);
+    NX_CHECK(!rt->accept);
+    {
+        int flags = fcntl(old_fd, F_GETFL);
+        NX_REQUIRE(flags >= 0);
+        NX_CHECK((flags & O_NONBLOCK) == 0);
+    }
+    NX_REQUIRE(nx_tmp_write(dir, "api.socket",
+                            "[Unit]\nDescription=API v2\n[Socket]\n"
+                            "ListenStream=127.0.0.1:0\nService=api\nBacklog=32\n"
+                            "Accept=yes\n"));
+    NX_CHECK_INT(nx_activation_reload(&act, dir, &diag), NX_OK);
+    rt = nx_activation_find(&act, "api");
+    NX_REQUIRE(rt != NULL);
+    NX_CHECK(rt->accept);
+    {
+        int flags = fcntl(old_fd, F_GETFL);
+        NX_REQUIRE(flags >= 0);
+        NX_CHECK((flags & O_NONBLOCK) != 0);
+    }
 
     /* A structural change on a retained address fails closed, not half-applied. */
     NX_REQUIRE(nx_tmp_write(dir, "api.socket",
