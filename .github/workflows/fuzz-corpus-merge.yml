@@ -1,0 +1,217 @@
+name: fuzz-corpus-merge
+
+# Review-only corpus consolidation. This workflow never commits or promotes
+# the merged corpus; it uploads a candidate artifact for manual inspection.
+on:
+  workflow_dispatch:
+    inputs:
+      system_run_id:
+        description: "Successful nx-fuzz-system campaign run ID"
+        required: true
+        default: "46678334338"
+        type: string
+      timer_run_id:
+        description: "Legacy Timer campaign run ID (pinned input protocol)"
+        required: true
+        default: "46428095377"
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: fuzz-corpus-merge-main
+  cancel-in-progress: false
+
+jobs:
+  merge-corpus:
+    name: Replay and minimize candidate system corpus
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout canonical main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Install Clang, Meson and GitHub CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang ninja-build pipx gh
+          pipx install meson || pipx upgrade meson
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Validate source runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYSTEM_RUN_ID: ${{ inputs.system_run_id }}
+          TIMER_RUN_ID: ${{ inputs.timer_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$SYSTEM_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$TIMER_RUN_ID" =~ ^[0-9]+$ ]]
+          system_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SYSTEM_RUN_ID}")"
+          timer_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${TIMER_RUN_ID}")"
+          system_sha="$(printf '%s' "$system_json" | jq -r '.head_sha')"
+          timer_sha="$(printf '%s' "$timer_json" | jq -r '.head_sha')"
+          system_conclusion="$(printf '%s' "$system_json" | jq -r '.conclusion')"
+          timer_conclusion="$(printf '%s' "$timer_json" | jq -r '.conclusion')"
+          system_branch="$(printf '%s' "$system_json" | jq -r '.head_branch')"
+          timer_branch="$(printf '%s' "$timer_json" | jq -r '.head_branch')"
+          test "$system_conclusion" = success
+          test "$timer_conclusion" = success
+          test "$system_branch" = main
+          test "$timer_branch" = chatgpt-deep-ci
+          test "$timer_sha" = b461342f6f917d901310b031ec22be9fbb21c164
+          git merge-base --is-ancestor "$system_sha" HEAD
+          {
+            echo "SYSTEM_RUN_SHA=$system_sha"
+            echo "TIMER_RUN_SHA=$timer_sha"
+          } >> "$GITHUB_ENV"
+
+      - name: Download integrated system corpus
+        uses: actions/download-artifact@v4
+        with:
+          name: nexora-main-system-fuzz
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.system_run_id }}
+          path: evidence/system
+
+      - name: Download legacy Timer evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: nexora-fuzz-timer-evidence
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.timer_run_id }}
+          path: evidence/timer
+
+      - name: Validate artifacts and build deduplicated input corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fx "commit=${SYSTEM_RUN_SHA}" evidence/system/metadata.txt
+          grep -Fx "target=nx-fuzz-system" evidence/system/metadata.txt
+          test -d evidence/system/corpus/system
+          test -d evidence/timer/corpus/timer-transitions
+          mkdir -p work/input work/merged work/crashes
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          import json
+
+          sources = {
+              "checked_out_main_corpus": Path("fuzz/corpus/system"),
+              "system_campaign_corpus": Path("evidence/system/corpus/system"),
+              "converted_legacy_timer_corpus": Path("evidence/timer/corpus/timer-transitions"),
+          }
+          output = Path("work/input")
+          counts = {}
+          for label, root in sources.items():
+              files = sorted(p for p in root.rglob("*") if p.is_file())
+              counts[label] = {"source_files": len(files), "unique_added": 0}
+              for path in files:
+                  data = path.read_bytes()
+                  if label == "converted_legacy_timer_corpus":
+                      data = bytes(byte % 5 for byte in data)
+                  name = sha256(data).hexdigest()
+                  target = output / name
+                  if not target.exists():
+                      target.write_bytes(data)
+                      counts[label]["unique_added"] += 1
+          total = sum(1 for p in output.iterdir() if p.is_file())
+          if total == 0:
+              raise SystemExit("no corpus inputs were collected")
+          Path("work/source-counts.json").write_text(
+              json.dumps({"sources": counts, "deduplicated_input_count": total}, indent=2) + "\n"
+          )
+          print(json.dumps({"sources": counts, "deduplicated_input_count": total}, indent=2))
+          PY
+
+      - name: Configure and build the exact Fuzz target
+        shell: bash
+        run: |
+          set -euo pipefail
+          CC=clang meson setup build-fuzz \
+            --buildtype=debug -Dtests=false -Dfuzzers=true \
+            -Db_lto=false -Dnx_werror=true
+          meson compile -C build-fuzz -j2 nx-fuzz-system
+
+      - name: Replay and coverage-minimize with libFuzzer
+        id: merge
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          set -uo pipefail
+          set +e
+          ./build-fuzz/tests/fuzz/nx-fuzz-system \
+            -merge=1 work/merged work/input \
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
+            -print_final_stats=1 \
+            -artifact_prefix=work/crashes/ 2>&1 | tee work/merge.log
+          result=${PIPESTATUS[0]}
+          echo "exit_code=$result" >> work/merge-status.txt
+          if [ "$result" -ne 0 ]; then
+            exit "$result"
+          fi
+          merged_count=$(find work/merged -maxdepth 1 -type f | wc -l)
+          test "$merged_count" -gt 0
+
+      - name: Write merge manifest
+        if: always()
+        shell: bash
+        env:
+          SYSTEM_RUN_ID: ${{ inputs.system_run_id }}
+          TIMER_RUN_ID: ${{ inputs.timer_run_id }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, os, subprocess
+
+          def count_files(path):
+              root = Path(path)
+              return sum(1 for p in root.rglob("*") if p.is_file()) if root.exists() else 0
+
+          source_counts = {}
+          if Path("work/source-counts.json").exists():
+              source_counts = json.loads(Path("work/source-counts.json").read_text())
+          manifest = {
+              "status": "candidate-only; not promoted to fuzz/corpus/system",
+              "target": "nx-fuzz-system",
+              "checkout_ref": "main",
+              "checkout_sha": subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
+              "system_campaign_run_id": os.environ.get("SYSTEM_RUN_ID"),
+              "system_campaign_sha": os.environ.get("SYSTEM_RUN_SHA"),
+              "legacy_timer_run_id": os.environ.get("TIMER_RUN_ID"),
+              "legacy_timer_sha": "b461342f6f917d901310b031ec22be9fbb21c164",
+              "legacy_conversion": "each byte b maps to b % 5; preserves legacy Timer opcode sequence 0..4",
+              "calendar_corpus": "excluded: this target does not parse OnCalendar inputs",
+              "source_counts": source_counts,
+              "merged_seed_count": count_files("work/merged"),
+              "merge_exit": Path("work/merge-status.txt").read_text().strip() if Path("work/merge-status.txt").exists() else "not-run",
+          }
+          Path("work/manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+
+      - name: Upload minimized candidate and replay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-system-corpus-merge-candidate
+          path: |
+            work/merged/
+            work/merge.log
+            work/merge-status.txt
+            work/source-counts.json
+            work/manifest.json
+            work/crashes/
+          if-no-files-found: warn
+          retention-days: 30
