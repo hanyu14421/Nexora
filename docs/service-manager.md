@@ -291,10 +291,10 @@ handler 保持 active 槽位和连接 fd，不做“伪停止”。
 CLI（前台监督，收到 SIGINT/SIGTERM 后停止全部服务）：
 
 ```bash
-./build/nx-manager /path/to/units list
-./build/nx-manager /path/to/units plan web
-./build/nx-manager /path/to/units start web
-./build/nx-manager /path/to/units run
+./build/bin/nx-manager /path/to/units list
+./build/bin/nx-manager /path/to/units plan web
+./build/bin/nx-manager /path/to/units start web
+./build/bin/nx-manager /path/to/units run
 ```
 
 ## 7. Socket Activation（P1）
@@ -865,8 +865,8 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
 日志和 IPC 放进一个事件循环的进程；`nx-manager`、`nx-activate`、`nx-timer` 保留为 `make dev` 构建的独立兼容入口。
 
 ```bash
-./build/nx-runtime ./units
-./build/nx-runtime --unit-dir=./units --state-dir=./run --control=./run/control.sock \
+./build/bin/nx-runtime ./units
+./build/bin/nx-runtime --unit-dir=./units --state-dir=./run --control=./run/control.sock \
   --log=./run/runtime.log --log-level=info --log-unit=web --log-module=service
 ```
 
@@ -1047,13 +1047,13 @@ Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有
 提交和记录：
 
 ```bash
-./build/nx ctl --control=./units/.nexora-state/control.sock ping
-./build/nx ctl --control=./units/.nexora-state/control.sock list
-./build/nx ctl --control=./units/.nexora-state/control.sock status web
-./build/nx ctl --control=./units/.nexora-state/control.sock start web
-./build/nx ctl --state-dir=./units/.nexora-state stop web
-./build/nx ctl --state-dir=./units/.nexora-state subscribe since=0
-./build/nx ctl --state-dir=./units/.nexora-state --once subscribe since=0
+./build/bin/nx ctl --control=./units/.nexora-state/control.sock ping
+./build/bin/nx ctl --control=./units/.nexora-state/control.sock list
+./build/bin/nx ctl --control=./units/.nexora-state/control.sock status web
+./build/bin/nx ctl --control=./units/.nexora-state/control.sock start web
+./build/bin/nx ctl --state-dir=./units/.nexora-state stop web
+./build/bin/nx ctl --state-dir=./units/.nexora-state subscribe since=0
+./build/bin/nx ctl --state-dir=./units/.nexora-state --once subscribe since=0
 ```
 
 默认控制路径是当前目录下的 `./.nexora-state/control.sock`；`--unit-dir=DIR` 使用
@@ -1082,9 +1082,9 @@ Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有
 `--file`：
 
 ```bash
-./build/nx logs --unit-dir=./units -n 20
-./build/nx logs --state-dir=./units/.nexora-state --follow
-./build/nx logs --unit-dir=./units --json -n 5
+./build/bin/nx logs --unit-dir=./units -n 20
+./build/bin/nx logs --state-dir=./units/.nexora-state --follow
+./build/bin/nx logs --unit-dir=./units --json -n 5
 ```
 
 - `--unit-dir=DIR` 解析为 `DIR/.nexora-state/runtime.log`；

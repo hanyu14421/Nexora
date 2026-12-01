@@ -37,9 +37,12 @@ function(nx_add_test name source lib)
   get_filename_component(nx_test_group ${source} DIRECTORY)
   if(nx_test_group STREQUAL "unit")
     set(nx_test_label unit)
+  elseif(nx_test_group STREQUAL "scenario")
+    set(nx_test_label scenario)
   else()
     set(nx_test_label integration)
   endif()
+  nx_set_runtime_dir(${name} "${CMAKE_BINARY_DIR}/tests/${nx_test_group}")
   add_test(NAME ${name} COMMAND ${name})
   set_tests_properties(${name} PROPERTIES ENVIRONMENT "NX_FIXTURES=${NX_TEST_FIXTURES};NX_CTEST=1"
                          SKIP_RETURN_CODE 77 LABELS ${nx_test_label})
@@ -109,8 +112,11 @@ nx_add_test(test_restart_dependencies integration/test_restart_dependencies.c ne
 
 # Socket activation: parser unit test + real TCP/UDP/Unix handoff test.
 add_executable(nx_test_echo_service helpers/echo_service.c)
+nx_set_runtime_dir(nx_test_echo_service "${CMAKE_BINARY_DIR}/tests/helpers")
 add_executable(nx_test_conn_service helpers/conn_service.c)
+nx_set_runtime_dir(nx_test_conn_service "${CMAKE_BINARY_DIR}/tests/helpers")
 add_executable(nx_test_template_service helpers/template_conn_service.c)
+nx_set_runtime_dir(nx_test_template_service "${CMAKE_BINARY_DIR}/tests/helpers")
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   set(NX_HELPER_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes
       -Wmissing-prototypes -Wvla -Wpointer-arith -Wformat=2)
@@ -187,6 +193,8 @@ nx_add_test(test_socket_accept_source integration/test_socket_accept_source.c ne
 nx_add_test(test_cgroup_mount unit/test_cgroup_mount.c nexora_environment)
 nx_add_test(test_service_reload integration/test_service_reload.c nexora_service)
 add_dependencies(test_service_reload nx-manager)
+target_compile_definitions(test_service_reload PRIVATE
+                           NX_MANAGER_CLI="$<TARGET_FILE:nx-manager>")
 target_include_directories(test_service_reload PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}/../src/service)
 nx_add_test(test_timer_config unit/test_timer_config.c nexora_timer)

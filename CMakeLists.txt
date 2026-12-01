@@ -33,6 +33,20 @@ if(NEXORA_WERROR)
   list(APPEND NEXORA_WARNINGS -Werror)
 endif()
 
+# Keep generated executables in stable, purpose-specific directories instead
+# of the build root. Multi-config generators get the same path for every
+# configuration so Debug/Release/ASan layouts do not diverge.
+function(nx_set_runtime_dir target dir)
+  set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${dir}")
+  if(CMAKE_CONFIGURATION_TYPES)
+    foreach(nx_config ${CMAKE_CONFIGURATION_TYPES})
+      string(TOUPPER "${nx_config}" nx_config_upper)
+      set_target_properties(${target} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY_${nx_config_upper} "${dir}")
+    endforeach()
+  endif()
+endfunction()
+
 # Dinit builds with -fno-plt by default on Linux. The flag keeps calls on
 # their normal relocation path instead of routing every external call through
 # the PLT, which matters for the small, hot control/runtime binaries.
@@ -367,6 +381,7 @@ target_link_libraries(nx PRIVATE
     nexora_check nexora_log nexora_environment nexora_smcore_adapter
     nexora_service nexora_activation nexora_timer)
 nx_apply_warnings(nx)
+nx_set_runtime_dir(nx "${CMAKE_BINARY_DIR}/bin")
 
 # dinit-style shutdown command names are aliases to nx, not separate ELF
 # binaries: argv[0] selects `nx ctl shutdown <action>`. This keeps the release
@@ -392,9 +407,11 @@ endif()
 add_executable(nx-check src/cli/nx-check.c)
 target_link_libraries(nx-check PRIVATE nexora_check)
 nx_apply_warnings(nx-check)
+nx_set_runtime_dir(nx-check "${CMAKE_BINARY_DIR}/bin")
 
 add_executable(nx-monitor src/cli/nx-monitor.c src/cli/nx-ctl.c)
 nx_apply_warnings(nx-monitor)
+nx_set_runtime_dir(nx-monitor "${CMAKE_BINARY_DIR}/bin")
 
 add_library(nexora_cli_runtime STATIC src/cli/runtime.c src/cli/recovery-prompt.c)
 target_link_libraries(nexora_cli_runtime PUBLIC nexora_runtime nexora_environment)
@@ -403,10 +420,12 @@ nx_apply_warnings(nexora_cli_runtime)
 add_executable(nx-runtime src/cli/runtime-main.c)
 target_link_libraries(nx-runtime PRIVATE nexora_cli_runtime)
 nx_apply_warnings(nx-runtime)
+nx_set_runtime_dir(nx-runtime "${CMAKE_BINARY_DIR}/bin")
 
 add_executable(nx-init src/cli/nx-init.c)
 target_link_libraries(nx-init PRIVATE nexora_cli_runtime)
 nx_apply_warnings(nx-init)
+nx_set_runtime_dir(nx-init "${CMAKE_BINARY_DIR}/bin")
 
 install(TARGETS nx nx-check nx-monitor nx-runtime nx-init RUNTIME DESTINATION bin)
 
@@ -453,20 +472,24 @@ if(NEXORA_BUILD_DEV_TOOLS OR NEXORA_BUILD_TESTS)
   target_compile_definitions(nx-envinfo PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-envinfo PRIVATE nexora_environment)
   nx_apply_warnings(nx-envinfo)
+  nx_set_runtime_dir(nx-envinfo "${CMAKE_BINARY_DIR}/bin")
 
   add_executable(nx-manager src/cli/service-manager.c)
   target_compile_definitions(nx-manager PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-manager PRIVATE nexora_service)
   nx_apply_warnings(nx-manager)
+  nx_set_runtime_dir(nx-manager "${CMAKE_BINARY_DIR}/bin")
 
   add_executable(nx-fdholder src/cli/fdholder.c)
   target_compile_definitions(nx-fdholder PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-fdholder PRIVATE nexora_activation)
   nx_apply_warnings(nx-fdholder)
+  nx_set_runtime_dir(nx-fdholder "${CMAKE_BINARY_DIR}/bin")
 
   add_executable(nx-log src/cli/log.c src/cli/nx-log-main.c)
   target_link_libraries(nx-log PRIVATE nexora_log)
   nx_apply_warnings(nx-log)
+  nx_set_runtime_dir(nx-log "${CMAKE_BINARY_DIR}/bin")
 endif()
 
 if(NEXORA_BUILD_DEV_TOOLS)
@@ -474,16 +497,19 @@ if(NEXORA_BUILD_DEV_TOOLS)
   target_compile_definitions(nx-core-view PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-core-view PRIVATE nexora_smcore_adapter)
   nx_apply_warnings(nx-core-view)
+  nx_set_runtime_dir(nx-core-view "${CMAKE_BINARY_DIR}/tools")
 
   add_executable(nx-activate src/cli/activation.c)
   target_compile_definitions(nx-activate PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-activate PRIVATE nexora_activation)
   nx_apply_warnings(nx-activate)
+  nx_set_runtime_dir(nx-activate "${CMAKE_BINARY_DIR}/tools")
 
   add_executable(nx-timer src/cli/timer.c)
   target_compile_definitions(nx-timer PRIVATE NX_FRONTEND_STANDALONE=1)
   target_link_libraries(nx-timer PRIVATE nexora_timer)
   nx_apply_warnings(nx-timer)
+  nx_set_runtime_dir(nx-timer "${CMAKE_BINARY_DIR}/tools")
 endif()
 
 if(NEXORA_BUILD_TESTS)

@@ -206,7 +206,7 @@ jobs:
           cmake --build build -j"$(nproc)" 2>&1 | tee -a container-build.log
 
       # Mount the workspace at its original absolute path: test binaries embed
-      # absolute paths from the runner build (NX_CLI, build/tests/*), so a
+      # absolute paths from the runner build (NX_CLI, build/tests/*/*), so a
       # different mount point would produce 127/ENOENT instead of test results.
       # Run as the runner uid, not root: several suites assert permission
       # failures (read-only state directory, unreadable log file) and root
@@ -218,7 +218,7 @@ jobs:
           docker run --rm -v "$PWD:$PWD" -w "$PWD" --user "$(id -u):$(id -g)" \
             -e HOME=/tmp -e NX_FIXTURES="$PWD/tests/fixtures" \
             -e NX_EXPECTED_ENV=container \
-            ubuntu:24.04 "$PWD/build/tests/test_real_environment" 2>&1 | tee -a container-test.log
+            ubuntu:24.04 "$PWD/build/tests/integration/test_real_environment" 2>&1 | tee -a container-test.log
 
       - name: Full suite inside the container
         shell: bash
@@ -229,7 +229,7 @@ jobs:
             ubuntu:24.04 sh -c '
               set -u
               failed=0
-              for t in build/tests/test_*; do
+              for t in build/tests/unit/* build/tests/integration/* build/tests/scenario/*; do
                 [ -x "$t" ] || continue
                 echo "== $t"
                 if "$t"; then

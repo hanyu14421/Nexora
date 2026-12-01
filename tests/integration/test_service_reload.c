@@ -17,6 +17,10 @@
 #include "nexora/service/manager.h"
 #include "manager_internal.h"
 
+#ifndef NX_MANAGER_CLI
+#define NX_MANAGER_CLI "build/bin/nx-manager"
+#endif
+
 static int count_fds(void)
 {
     DIR *d = opendir("/proc/self/fd");
@@ -90,8 +94,8 @@ static void nx_test_cli_reload_has_no_false_control_path(void)
     NX_CHECK(nx_tmp_write(root, "cli.service",
                           "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
                           "ExecReload=/bin/true\nTimeoutStopSec=2\n"));
-    (void)snprintf(cmd, sizeof(cmd), "%s/nx-manager %s reload cli >/dev/null 2>&1",
-                   exe, root);
+    (void)snprintf(cmd, sizeof(cmd), "%s %s reload cli >/dev/null 2>&1",
+                   NX_MANAGER_CLI, root);
     status = system(cmd);
     /* Exit 2 documents "unsupported", not a fake successful reload. */
     NX_CHECK(WIFEXITED(status));
