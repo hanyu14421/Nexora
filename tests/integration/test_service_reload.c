@@ -18,7 +18,7 @@
 #include "manager_internal.h"
 
 #ifndef NX_MANAGER_CLI
-#define NX_MANAGER_CLI "build/bin/nx-manager"
+#define NX_MANAGER_CLI "build/tools/nx-manager"
 #endif
 
 static int count_fds(void)
