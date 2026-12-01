@@ -316,7 +316,7 @@ nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag 
         next.socket_count++;
     }
     if (loop != NULL) {
-        err = nx_activation_attach_event(&next, loop, cb, act);
+        err = nx_socket_attach_event(&next, loop, cb, user, act);
         if (err != NX_OK) {
             restore_transfers(act, &next, &state);
             (void)nx_activation_close(&next);

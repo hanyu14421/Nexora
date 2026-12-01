@@ -81,12 +81,13 @@ static void detach_sources(nx_activation *act)
     }
 }
 
-nx_error nx_activation_attach_event(nx_activation *act, nx_event_loop *loop,
-                                    nx_activation_event_fn cb, void *user)
+nx_error nx_socket_attach_event(nx_activation *act, nx_event_loop *loop,
+                                nx_activation_event_fn cb, void *user,
+                                nx_activation *event_owner)
 {
     size_t i;
 
-    if (act == NULL || loop == NULL || cb == NULL) {
+    if (act == NULL || loop == NULL || cb == NULL || event_owner == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (!act->prepared) {
@@ -106,7 +107,8 @@ nx_error nx_activation_attach_event(nx_activation *act, nx_event_loop *loop,
         if (rt->state != NX_SOCKET_STATE_LISTENING || rt->fd < 0) {
             continue;
         }
-        source = nx_event_add_io(loop, rt->fd, NX_EVENT_READ, 0, activation_io_cb, act);
+        source = nx_event_add_io(loop, rt->fd, NX_EVENT_READ, 0, activation_io_cb,
+                                 event_owner);
         if (source == NULL) {
             detach_sources(act);
             (void)snprintf(act->last_error, sizeof(act->last_error),
@@ -120,6 +122,12 @@ nx_error nx_activation_attach_event(nx_activation *act, nx_event_loop *loop,
     act->event_cb = cb;
     act->event_user = user;
     return NX_OK;
+}
+
+nx_error nx_activation_attach_event(nx_activation *act, nx_event_loop *loop,
+                                    nx_activation_event_fn cb, void *user)
+{
+    return nx_socket_attach_event(act, loop, cb, user, act);
 }
 
 void nx_activation_detach_event(nx_activation *act)

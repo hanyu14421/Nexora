@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "harness.h"
+#include "tempdir.h"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -169,6 +170,66 @@ static void event_request_cb(nx_activation_request *request, nx_error error, voi
     }
 }
 
+typedef struct {
+    nx_activation *act;
+    char dir[256];
+    nx_unit_diag diag;
+    nx_error reload_err;
+    unsigned requests;
+    unsigned reloads;
+} reload_probe;
+
+static void reloading_event_cb(nx_activation_request *request, nx_error error, void *user)
+{
+    reload_probe *probe = user;
+
+    NX_CHECK_INT(error, NX_OK);
+    if (request == NULL) {
+        return;
+    }
+    probe->requests++;
+    nx_activation_packet_close(request);
+    if (probe->reloads == 0) {
+        probe->reloads++;
+        probe->reload_err = nx_activation_reload(probe->act, probe->dir, &probe->diag);
+    }
+}
+
+static void nx_test_reload_inside_event_callback(void)
+{
+    nx_activation act;
+    nx_event_loop *loop;
+    nx_unit_diag diag;
+    reload_probe probe = {0};
+    int client;
+
+    NX_REQUIRE(nx_tmp_make(probe.dir, sizeof(probe.dir), "e5cb"));
+    NX_REQUIRE(nx_tmp_write(probe.dir, "api.socket",
+                            "[Socket]\nListenStream=127.0.0.1:0\nService=app\nAccept=yes\n"));
+    nx_activation_init(&act);
+    NX_REQUIRE_INT(nx_activation_load_dir(&act, probe.dir, &diag), NX_OK);
+    NX_REQUIRE_INT(nx_activation_prepare(&act), NX_OK);
+    probe.act = &act;
+    loop = nx_event_new();
+    NX_REQUIRE(loop != NULL);
+    NX_CHECK_INT(nx_activation_attach_event(&act, loop, reloading_event_cb, &probe), NX_OK);
+
+    client = tcp_connect_port(act.sockets[0].port);
+    NX_REQUIRE(client >= 0);
+    NX_CHECK_INT(nx_event_run(loop, 20) >= 1, 1);
+    NX_CHECK_INT(probe.reloads, 1);
+    NX_CHECK_INT(probe.reload_err, NX_OK);
+
+    NX_CHECK(act.sockets[0].event_source != NULL);
+    client = tcp_connect_port(act.sockets[0].port);
+    NX_REQUIRE(client >= 0);
+    NX_CHECK_INT(nx_event_run(loop, 20) >= 1, 1);
+    NX_CHECK_INT(probe.requests, 2);
+
+    NX_CHECK_INT(nx_activation_close(&act), NX_OK);
+    nx_event_free(loop);
+}
+
 static void nx_test_event_sources_follow_endpoint_state(void)
 {
     nx_activation act;
@@ -213,5 +274,6 @@ int main(void)
     NX_RUN(nx_test_endpoint_backpressure_isolation);
     NX_RUN(nx_test_round_robin_across_endpoints);
     NX_RUN(nx_test_event_sources_follow_endpoint_state);
+    NX_RUN(nx_test_reload_inside_event_callback);
     NX_TEST_END();
 }
