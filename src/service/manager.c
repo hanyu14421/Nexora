@@ -140,6 +140,7 @@ static void schedule_restart(nx_manager *mgr, nx_service *svc, const char *why)
     if (!nx_mgr_restart_budget_take(&svc->unit, &svc->restart_count,
                                     &svc->restart_window_start_ms, now)) {
         svc->restart_pending = false;
+        nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
         (void)nx_mgr_set_state(svc, NX_SERVICE_FAILED, "start limit reached");
         nx_mgr_propagate_failure(mgr, svc);
         return;
@@ -299,6 +300,7 @@ static void restart_with_dependencies(nx_manager *mgr, nx_service *svc)
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s",
                        nx_unit_diag_message(&diag));
         svc->restart_pending = false;
+        nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
         nx_mgr_set_reason(svc, "restart blocked: dependency plan failed");
         nx_mgr_propagate_failure(mgr, svc);
         return;
@@ -306,6 +308,7 @@ static void restart_with_dependencies(nx_manager *mgr, nx_service *svc)
     err = nx_mgr_stop_conflicts(mgr, &plan);
     if (err != NX_OK) {
         svc->restart_pending = false;
+        nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
         nx_mgr_set_reason(svc, "restart blocked: conflicting unit did not stop");
         nx_mgr_propagate_failure(mgr, svc);
         return;
@@ -313,6 +316,7 @@ static void restart_with_dependencies(nx_manager *mgr, nx_service *svc)
     err = nx_mgr_run_plan(mgr, &plan, mgr->count, svc->unit.name, true, &failed);
     if (err != NX_OK && svc->restart_pending) {
         svc->restart_pending = false;
+        nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
         nx_mgr_set_reason(svc, "restart blocked: dependency or start failure");
         nx_mgr_propagate_failure(mgr, svc);
     }

@@ -164,7 +164,10 @@ static void fail_stop_job(nx_manager *mgr, nx_job *job, const char *why)
             failed->release_pending = true;
             failed->release_retry_at_ms = nx_mgr_now_ms() + 500u;
         }
-        target->release_pending = (failed == target) && job->release;
+        /* Any failed stop keeps a manager-level retry obligation on the
+         * target. A dependent may clear first; once it does, the target still
+         * has to be stopped, even when the failed job was not a release stop. */
+        target->release_pending = true;
         if (failed == target) {
             target->release_retry_at_ms = nx_mgr_now_ms() + 500u;
         }

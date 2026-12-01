@@ -229,7 +229,6 @@ static void nx_test_missing_required_dependency(void)
         NX_CHECK_INT(nx_lifecycle_state(&svc->life), NX_SERVICE_STOPPED);
     }
 }
-
 static void nx_test_automatic_restart(void)
 {
     char root[256];
@@ -267,7 +266,6 @@ static void nx_test_automatic_restart(void)
     NX_CHECK_INT(nx_manager_stop(&mgr, "flaky"), NX_OK);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 static void nx_test_start_limit_stops_restarts(void)
 {
     char root[256];
@@ -299,9 +297,10 @@ static void nx_test_start_limit_stops_restarts(void)
     NX_CHECK_INT(nx_manager_state(&mgr, "boom"), NX_SERVICE_FAILED);
     NX_CHECK(nx_manager_find(&mgr, "boom")->restart_count >= 3);
     NX_CHECK(service_reason_contains(nx_manager_find(&mgr, "boom"), "start limit"));
+    NX_CHECK_INT(nx_lifecycle_target(&nx_manager_find(&mgr, "boom")->life),
+                 NX_TARGET_STOPPED);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 static void nx_test_stop_timeout_escalates(void)
 {
     char root[256];
@@ -339,7 +338,6 @@ static void nx_test_stop_timeout_escalates(void)
     NX_CHECK(elapsed >= 900 && elapsed < 3000);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 static void nx_test_leader_exit_keeps_group_supervised(void)
 {
     char root[256];
@@ -409,7 +407,6 @@ static nx_error fail_next_kill(nx_proc *proc, int sig)
     }
     return nx_proc_signal(proc, sig);
 }
-
 static void nx_test_async_kill_failure_retries(void)
 {
     char root[256];
@@ -450,6 +447,9 @@ static void nx_test_async_kill_failure_retries(void)
     NX_CHECK(svc->has_proc);
     NX_CHECK(!svc->group_kill_sent);
     NX_CHECK(strstr(nx_manager_error_message(&mgr), "SIGKILL failed") != NULL);
+    NX_CHECK_INT(nx_manager_start(&mgr, "retry"), NX_ERR_CONFLICT);
+    svc = nx_manager_find(&mgr, "retry");
+    NX_CHECK_INT(nx_lifecycle_state(&svc->life), NX_SERVICE_FAILED);
     for (i = 0; i < 300; i++) {
         (void)nx_manager_poll(&mgr, 0);
         if (nx_lifecycle_state(&nx_manager_find(&mgr, "retry")->life) == NX_SERVICE_STOPPED) {
@@ -463,7 +463,6 @@ static void nx_test_async_kill_failure_retries(void)
     nx_mgr_set_kill_hook(NULL);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 static void nx_test_execution_context_reaches_child(void)
 {
     char root[256];
@@ -513,7 +512,6 @@ static void nx_test_execution_context_reaches_child(void)
     NX_CHECK_INT(nx_manager_state(&mgr, "context"), NX_SERVICE_STOPPED);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 static void nx_test_cycle_and_conflict_via_manager(void)
 {
     char root[256];
