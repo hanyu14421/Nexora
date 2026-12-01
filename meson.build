@@ -56,7 +56,19 @@ if linux and optimised
   project_args += ['-fno-plt']
 endif
 if gcc_or_clang
-  project_args += ['-D_FORTIFY_SOURCE=2']
+  # Some musl toolchains predefine _FORTIFY_SOURCE in their compiler
+  # preamble under an optimizing mode. Inspect the compiler's own macros with
+  # the same optimization settings before adding a fallback; otherwise a
+  # second command-line definition is a macro-redefinition error.
+  fortify_opt = buildtype == 'debug' ? '-Og' : '-O2'
+  fortify_check = run_command(
+    'sh', '-c', 'printf "" | "$0" ' + fortify_opt + ' -x c -E -dM -',
+    cc.cmd_array()[0],
+    check: false,
+  )
+  if not fortify_check.stdout().contains('#define _FORTIFY_SOURCE')
+    project_args += ['-D_FORTIFY_SOURCE=2']
+  endif
 endif
 add_project_arguments(project_args, language: 'c')
 add_project_arguments(['-D_POSIX_C_SOURCE=200809L'], language: 'c')
