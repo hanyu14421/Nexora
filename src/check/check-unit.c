@@ -114,16 +114,30 @@ static void dep_identity(const char *in, char *out, size_t cap)
 static void unit_identity(int kind, const char *name, char *out, size_t cap)
 {
     const char *suffix = "";
+    size_t used;
 
     if (kind == NX_UNIT_KIND_SOCKET) {
         suffix = ".socket";
     } else if (kind == NX_UNIT_KIND_TIMER) {
         suffix = ".timer";
     }
-    if (kind == NX_UNIT_KIND_TARGET) {
-        (void)snprintf(out, cap, "%s", name);
-    } else {
-        (void)snprintf(out, cap, "%s%s", name, suffix);
+    if (cap == 0) {
+        return;
+    }
+    used = strlen(name);
+    if (used > cap - 1u) {
+        used = cap - 1u;
+    }
+    memcpy(out, name, used);
+    out[used] = '\0';
+    if (kind != NX_UNIT_KIND_TARGET) {
+        size_t n = strlen(suffix);
+
+        if (n > cap - 1u - used) {
+            n = cap - 1u - used;
+        }
+        memcpy(out + used, suffix, n);
+        out[used + n] = '\0';
     }
 }
 
