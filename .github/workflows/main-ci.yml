@@ -54,11 +54,12 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pipx ${{ matrix.cc }}
-          pipx install meson || pipx upgrade meson
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends ninja-build python3-venv ${{ matrix.cc }}
+          python3 -m venv "$HOME/meson-venv"
+          "$HOME/meson-venv/bin/pip" install "meson>=1.1"
+          echo "$HOME/meson-venv/bin" >> "$GITHUB_PATH"
           ${{ matrix.cc }} --version | tee -a environment.txt
-          "$HOME/.local/bin/meson" --version | tee -a environment.txt
+          "$HOME/meson-venv/bin/meson" --version | tee -a environment.txt
 
       - name: Configure (strict, warnings are errors)
         run: |
@@ -118,9 +119,10 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build gcc make pipx
-          pipx install meson || pipx upgrade meson
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends ninja-build gcc make python3-venv
+          python3 -m venv "$HOME/meson-venv"
+          "$HOME/meson-venv/bin/pip" install "meson>=1.1"
+          echo "$HOME/meson-venv/bin" >> "$GITHUB_PATH"
 
       - name: Build with the default optimized configuration
         shell: bash
@@ -196,9 +198,10 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build gcc pipx
-          pipx install meson || pipx upgrade meson
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends ninja-build gcc python3-venv
+          python3 -m venv "$HOME/meson-venv"
+          "$HOME/meson-venv/bin/pip" install "meson>=1.1"
+          echo "$HOME/meson-venv/bin" >> "$GITHUB_PATH"
           gcc --version >> environment-container.txt
 
       - name: Build for the container run
