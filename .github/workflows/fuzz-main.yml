@@ -1,0 +1,80 @@
+name: fuzz-main
+
+# Short regression-oriented campaign. New corpus entries are artifacts only;
+# CI never commits random campaign output back into the source branch.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, or commit SHA to fuzz"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-main-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  system-fuzz:
+    name: nx-fuzz-system / 20-minute regression campaign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout requested ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+
+      - name: Install Clang and Meson
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang ninja-build pipx
+          pipx install meson || pipx upgrade meson
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Configure dedicated Fuzz build
+        shell: bash
+        run: |
+          set -euo pipefail
+          CC=clang meson setup build-fuzz \
+            --buildtype=debug -Dtests=false -Dfuzzers=true \
+            -Db_lto=false -Dnx_werror=true
+
+      - name: Build the integrated target
+        run: meson compile -C build-fuzz -j2 nx-fuzz-system
+
+      - name: Run 20-minute campaign
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/corpus/system evidence/fuzz-artifacts
+          cp -R fuzz/corpus/system/. evidence/corpus/system/
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "clang=$(clang --version | head -n 1)"
+            echo "kernel=$(uname -sr)"
+            echo "target=nx-fuzz-system"
+            echo "budget_seconds=1200"
+          } > evidence/metadata.txt
+          ./build-fuzz/tests/fuzz/nx-fuzz-system evidence/corpus/system \
+            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
+            -max_total_time=1200 -print_final_stats=1 \
+            -artifact_prefix=evidence/fuzz-artifacts/
+
+      - name: Upload corpus and crash evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-main-system-fuzz
+          path: evidence/
+          if-no-files-found: warn
