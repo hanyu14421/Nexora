@@ -384,6 +384,45 @@ static void nx_test_start_all_job_full_does_not_claim_units(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+static void nx_test_stop_all_job_full_preserves_state(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    nx_service *svc;
+    size_t i;
+
+    if (!nx_tmp_make(root, sizeof(root), "stopfull")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    svc = nx_mgr_find_service(&mgr, "app");
+    NX_REQUIRE(svc != NULL);
+    svc->explicit_active = true;
+    svc->release_pending = false;
+    svc->start_queued = true;
+    (void)snprintf(svc->restart_after, sizeof(svc->restart_after), "parent");
+    nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
+    for (i = 0; i < NX_JOB_MAX; i++) {
+        mgr.jobs[i].active = true;
+    }
+    NX_CHECK_INT(nx_mgr_stop_with_release_async(&mgr, "app", true), NX_ERR_CONFLICT);
+    NX_CHECK(svc->explicit_active);
+    NX_CHECK(!svc->release_pending);
+    NX_CHECK(svc->start_queued);
+    NX_CHECK_STR(svc->restart_after, "parent");
+    NX_CHECK_INT(nx_lifecycle_target(&svc->life), NX_TARGET_STARTED);
+    for (i = 0; i < NX_JOB_MAX; i++) {
+        mgr.jobs[i].active = false;
+    }
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 0);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -398,5 +437,6 @@ int main(void)
     NX_RUN(nx_test_wait_budget_follows_unit_timeout);
     NX_RUN(nx_test_duplicate_stop_upgrades_release);
     NX_RUN(nx_test_start_all_job_full_does_not_claim_units);
+    NX_RUN(nx_test_stop_all_job_full_preserves_state);
     NX_TEST_END();
 }

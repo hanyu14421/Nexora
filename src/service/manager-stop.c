@@ -348,6 +348,13 @@ nx_error nx_mgr_stop_with_release_async(nx_manager *mgr, const char *name, bool 
 {
     nx_service *svc;
     nx_error err;
+    bool old_explicit;
+    bool old_conflict;
+    bool old_release;
+    bool old_start_queued;
+    uint64_t old_retry;
+    nx_service_target old_target;
+    char old_restart_after[NX_UNIT_NAME_MAX];
 
     if (mgr == NULL || name == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
@@ -358,14 +365,24 @@ nx_error nx_mgr_stop_with_release_async(nx_manager *mgr, const char *name, bool 
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_ERR_NOT_FOUND, mgr->last_error);
         return NX_ERR_NOT_FOUND;
     }
-    svc->explicit_active = false;
-    svc->conflict_start_pending = false;
-    svc->release_pending = svc->release_pending || release;
-    svc->release_retry_at_ms = 0;
-    svc->start_queued = false;
-    /* An explicit stop cancels a pending restart-propagation request for this
-     * unit; restart itself re-marks dependents after this call returns. */
-    svc->restart_after[0] = '\0';
+    {
+        old_explicit = svc->explicit_active;
+        old_conflict = svc->conflict_start_pending;
+        old_release = svc->release_pending;
+        old_start_queued = svc->start_queued;
+        old_retry = svc->release_retry_at_ms;
+        old_target = nx_lifecycle_target(&svc->life);
+        (void)snprintf(old_restart_after, sizeof(old_restart_after), "%s",
+                       svc->restart_after);
+        svc->explicit_active = false;
+        svc->conflict_start_pending = false;
+        svc->release_pending = svc->release_pending || release;
+        svc->release_retry_at_ms = 0;
+        svc->start_queued = false;
+        /* An explicit stop cancels a pending restart-propagation request for
+         * this unit; restart re-marks dependents after this call returns. */
+        svc->restart_after[0] = '\0';
+    }
     nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
     if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
         svc->stop_queued = true;
@@ -389,6 +406,17 @@ nx_error nx_mgr_stop_with_release_async(nx_manager *mgr, const char *name, bool 
     }
     err = nx_mgr_enqueue_stop(mgr, name, release);
     if (err != NX_OK) {
+        /* Queue rejection must leave the unit exactly as it was. Otherwise a
+         * full job queue silently clears the explicit owner and target while
+         * no stop job exists to restore them. */
+        svc->explicit_active = old_explicit;
+        svc->conflict_start_pending = old_conflict;
+        svc->release_pending = old_release;
+        svc->start_queued = old_start_queued;
+        svc->release_retry_at_ms = old_retry;
+        nx_lifecycle_set_target(&svc->life, old_target);
+        (void)snprintf(svc->restart_after, sizeof(svc->restart_after), "%s",
+                       old_restart_after);
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, mgr->last_error);
         return err;
     }

@@ -8,18 +8,6 @@
 #include <string.h>
 #include <unistd.h>
 
-static unsigned count_entries(const nx_fdholder *holder)
-{
-    unsigned n = 0;
-    size_t i;
-    for (i = 0; i < NX_FDHOLDER_MAX; i++) {
-        if (holder->entries[i].used && !holder->entries[i].leased) {
-            n++;
-        }
-    }
-    return n;
-}
-
 int nx_fdh_handle_getdump(nx_fdholder *holder, int client, const nx_fdh_auth *auth)
 {
     unsigned char head[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
@@ -76,6 +64,7 @@ int nx_fdh_handle_setdump_start(nx_fdholder *holder, int client, const nx_fdh_au
     uint32_t count = 0;
     int i;
 
+    (void)holder;
     if (!auth->permissive && !auth->can_setdump) {
         return EPERM;
     }
@@ -85,7 +74,10 @@ int nx_fdh_handle_setdump_start(nx_fdholder *holder, int client, const nx_fdh_au
     for (i = 0; i < 4; i++) {
         count = (count << 8) | (unsigned char)p[i];
     }
-    if (count > NX_FDHOLDER_MAX || count_entries(holder) + count > NX_FDHOLDER_MAX) {
+    /* Replacement IDs may already occupy the table. The data frame checks
+     * free slots against the number of genuinely new IDs; rejecting on
+     * count_entries() + count here would forbid legal full-table replacement. */
+    if (count > NX_FDHOLDER_MAX) {
         return ENFILE;
     }
     {

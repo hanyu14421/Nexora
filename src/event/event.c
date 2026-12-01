@@ -51,11 +51,9 @@ typedef struct {
     uint64_t epoch;
     unsigned revents;
 } nx_event_ready;
-
-static uint64_t source_token(const nx_event_source *source, size_t index)
+static  uint64_t source_token(const nx_event_source *source, size_t index)
 { return (source->generation << 8) | (uint64_t)index; }
-
-static nx_event_source *token_source(nx_event_loop *loop, uint64_t token)
+static  nx_event_source *token_source(nx_event_loop *loop, uint64_t token)
 {
     size_t index = (size_t)(token & 0xffu);
     uint64_t generation = token >> 8;
@@ -64,8 +62,7 @@ static nx_event_source *token_source(nx_event_loop *loop, uint64_t token)
         loop->sources[index].generation != generation) return NULL;
     return &loop->sources[index];
 }
-
-static nx_event_source *alloc_source(nx_event_loop *loop)
+static  nx_event_source *alloc_source(nx_event_loop *loop)
 {
     size_t i;
 
@@ -86,13 +83,11 @@ static nx_event_source *alloc_source(nx_event_loop *loop)
     }
     return NULL;
 }
-
-static size_t source_index(const nx_event_loop *loop, const nx_event_source *source)
+static  size_t source_index(const nx_event_loop *loop, const nx_event_source *source)
 {
     return (size_t)(source - loop->sources);
 }
-
-static unsigned epoll_flags(const nx_event_source *source)
+static  unsigned epoll_flags(const nx_event_source *source)
 {
     unsigned events = 0;
 
@@ -101,8 +96,7 @@ static unsigned epoll_flags(const nx_event_source *source)
     if ((source->flags & NX_EVENT_EDGE) != 0) events |= EPOLLET;
     return events;
 }
-
-static int register_source(nx_event_source *source)
+static  int register_source(nx_event_source *source)
 {
     struct epoll_event event;
 
@@ -346,7 +340,9 @@ int nx_event_set_timer(nx_event_source *source, uint64_t delay_ms, uint64_t inte
             return NX_EVENT_ABORT;
         }
         source->enabled = true;
-        if (!old_enabled) source->epoch++;
+        /* A ready record from the old arm must not survive re-arming. */
+        source->epoch++;
+        if (source->epoch == 0) source->epoch = 1;
     }
     return 0;
 }
@@ -416,7 +412,10 @@ static int dispatch_ready(nx_event_loop *loop, const nx_event_ready *ready, size
             } else if (source->kind == NX_EVENT_KIND_TIMER) {
                 uint64_t expirations = 0;
                 ssize_t got = read(source->fd, &expirations, sizeof(expirations));
-                (void)got;
+                if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                    /* Readiness already consumed or superseded by re-arm. */
+                    continue;
+                }
                 if (source->interval_ms == 0) {
                     source->timer_armed = false; /* one-shot: wait for explicit rearm */
                 }

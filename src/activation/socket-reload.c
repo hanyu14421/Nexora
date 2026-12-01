@@ -167,6 +167,7 @@ static void build_stale(const nx_activation *old, const bool *transferred,
     size_t i;
 
     nx_activation_init(&state->stale);
+    state->stale.unlink_hook = old->unlink_hook;
     state->stale.unit_count = old->unit_count;
     for (i = 0; i < old->unit_count; i++) {
         state->stale.units[i] = old->units[i];
@@ -242,6 +243,10 @@ nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag 
             return NX_ERR_IO;
         }
     }
+    /* New endpoints are bound before retained ones are copied. Start their
+     * generation allocator above the live object so a retained and a new
+     * endpoint of the same socket unit can never share a generation. */
+    next.socket_generation = act->socket_generation;
     loop = act->event_loop;
     cb = act->event_cb;
     user = act->event_user;
@@ -329,6 +334,27 @@ nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag 
     /* Commit point: no operation above this line can invalidate the old set. */
     build_stale(act, transferred, &state);
     err = nx_activation_close(&state.stale);
+    if (err != NX_OK) {
+        /* Removing old endpoints failed. Their path ownership now lives in
+         * `stale`, but the old activation still carries the same records.
+         * Keep the old configuration, mark cleanup pending, and discard the
+         * new one instead of committing over the only remaining owner. */
+        for (i = 0; i < act->socket_count; i++) {
+            if (!transferred[i]) {
+                act->sockets[i].fd = -1;
+                act->sockets[i].state = NX_SOCKET_STATE_STOPPED;
+            }
+        }
+        restore_transfers(act, &next, &state);
+        (void)nx_activation_close(&next);
+        act->cleanup_pending = true;
+        if (loop != NULL) {
+            (void)nx_activation_attach_event(act, loop, cb, user);
+        }
+        set_error(act, "socket reload rejected: old listener cleanup failed; "
+                       "old listeners kept", diag);
+        return NX_ERR_IO;
+    }
     act->unit_count = next.unit_count;
     for (i = 0; i < next.unit_count; i++) {
         act->units[i] = next.units[i];
