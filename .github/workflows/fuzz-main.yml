@@ -12,6 +12,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -50,21 +51,36 @@ jobs:
       - name: Build the integrated target
         run: meson compile -C build-fuzz -j2 nx-fuzz-system
 
-      - name: Run 20-minute campaign
+      - name: Download first-round raw corpus
+        uses: actions/download-artifact@v4
+        with:
+          name: nexora-main-system-fuzz
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 46678334338
+          path: evidence/first-round
+
+      - name: Run 20-minute campaign from first-round corpus
         shell: bash
         env:
           ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
           set -euo pipefail
+          test -d evidence/first-round/corpus/system
           mkdir -p evidence/corpus/system evidence/fuzz-artifacts
           cp -R fuzz/corpus/system/. evidence/corpus/system/
+          cp -R evidence/first-round/corpus/system/. evidence/corpus/system/
           {
             echo "commit=$(git rev-parse HEAD)"
             echo "clang=$(clang --version | head -n 1)"
             echo "kernel=$(uname -sr)"
             echo "target=nx-fuzz-system"
             echo "budget_seconds=1200"
+            echo "seed_source_run=46678334338"
+            echo "seed_source_commit=2d8aa68b0072cc8f27f0ce9bdf2fe0fcc6d1f71a"
+            echo "seed_source=first-round raw corpus; not merge-minimized"
+            echo "seed_file_count=$(find evidence/first-round/corpus/system -type f | wc -l)"
           } > evidence/metadata.txt
           ./build-fuzz/tests/fuzz/nx-fuzz-system evidence/corpus/system \
             -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
