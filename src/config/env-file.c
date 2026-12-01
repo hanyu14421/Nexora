@@ -136,7 +136,6 @@ static nx_error parse_file(const char *path, bool optional, int file_line,
     char text[NX_ENV_FILE_TEXT_MAX + 1u];
     size_t len = 0;
     size_t start = 0;
-    size_t line = 0;
     nx_error err;
 
     err = read_file(path, optional, text, sizeof(text), &len, diag, file_line);
@@ -158,7 +157,6 @@ static nx_error parse_file(const char *path, bool optional, int file_line,
         const char *eq;
         char msg[320];
 
-        line++;
         while (end < len && text[end] != '\n') {
             end++;
         }
