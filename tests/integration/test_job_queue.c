@@ -341,6 +341,12 @@ static void nx_test_duplicate_stop_upgrades_release(void)
     job = find_stop_job(&mgr, "app");
     NX_REQUIRE(job != NULL);
     NX_CHECK(job->release);
+    NX_CHECK_INT(nx_mgr_stop_with_release_async(&mgr, "app", false), NX_OK);
+    job = find_stop_job(&mgr, "app");
+    NX_REQUIRE(job != NULL);
+    NX_CHECK(job->release);
+    NX_REQUIRE(nx_mgr_find_service(&mgr, "app") != NULL);
+    NX_CHECK(nx_mgr_find_service(&mgr, "app")->release_pending);
     NX_CHECK_INT(nx_manager_job_count(&mgr), 1);
     NX_CHECK(poll_until(&mgr, "app", NX_SERVICE_STOPPED, 5000));
     NX_CHECK_INT(nx_manager_job_count(&mgr), 0);

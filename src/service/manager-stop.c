@@ -360,7 +360,7 @@ nx_error nx_mgr_stop_with_release_async(nx_manager *mgr, const char *name, bool 
     }
     svc->explicit_active = false;
     svc->conflict_start_pending = false;
-    svc->release_pending = release;
+    svc->release_pending = svc->release_pending || release;
     svc->release_retry_at_ms = 0;
     svc->start_queued = false;
     /* An explicit stop cancels a pending restart-propagation request for this
