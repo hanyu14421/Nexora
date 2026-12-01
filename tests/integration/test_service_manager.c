@@ -19,7 +19,6 @@ static int exists(const char *path)
 {
     return access(path, F_OK) == 0;
 }
-
 static void sleep_ms(unsigned ms)
 {
     struct timespec ts;
@@ -69,7 +68,6 @@ static bool service_reason_contains(const nx_service *svc, const char *needle)
     return nx_lifecycle_reason(&svc->life, reason, sizeof(reason)) &&
            strstr(reason, needle) != NULL;
 }
-
 static void nx_test_lifecycle(void)
 {
     char root[256];
@@ -107,7 +105,6 @@ static void nx_test_lifecycle(void)
     NX_CHECK(exists(marker));
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 static void nx_test_clean_exit_becomes_stopped(void)
 {
     char root[256];
@@ -130,7 +127,6 @@ static void nx_test_clean_exit_becomes_stopped(void)
     NX_CHECK_INT(nx_manager_find(&mgr, "oneshotter")->last_exit_code, 0);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 static void nx_test_parallel_start_and_ordering(void)
 {
     char root[256];
@@ -177,7 +173,6 @@ static void nx_test_parallel_start_and_ordering(void)
     NX_CHECK_INT(nx_manager_state(&mgr, "dep"), NX_SERVICE_RUNNING);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 static void nx_test_dependency_failure_propagates(void)
 {
     char root[256];
@@ -209,7 +204,6 @@ static void nx_test_dependency_failure_propagates(void)
     NX_CHECK(!app->has_proc);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 static void nx_test_missing_required_dependency(void)
 {
     char root[256];
@@ -585,7 +579,6 @@ static void nx_test_failed_start_releases_dependencies(void)
     NX_CHECK_INT(nx_manager_wait_state(&mgr, "dep", NX_SERVICE_STOPPED, 1000), NX_OK);
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
-
 int main(void)
 {
     NX_TEST_BEGIN();
