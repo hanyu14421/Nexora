@@ -608,6 +608,18 @@ if(NEXORA_BUILD_FUZZERS)
   target_link_libraries(nx-fuzz-manager-policy PRIVATE nexora_service)
   nx_apply_warnings(nx-fuzz-manager-policy)
   target_link_options(nx-fuzz-manager-policy PRIVATE -fsanitize=fuzzer,address,undefined)
+
+  # Fuzz harnesses are verification programs, not product or dev-tool output.
+  # Keep them out of the build root while preserving the target names used by
+  # the manual Fuzz workflows.
+  set(nx_fuzz_targets
+      nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions
+      nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar nx-fuzz-fdholder-wire
+      nx-fuzz-ipc-command nx-fuzz-socket-import nx-fuzz-recovery-requests
+      nx-fuzz-manager-tokens nx-fuzz-manager-policy)
+  foreach(nx_fuzz_target IN LISTS nx_fuzz_targets)
+    nx_set_runtime_dir(${nx_fuzz_target} "${CMAKE_BINARY_DIR}/tests/fuzz")
+  endforeach()
 endif()
 
 if(NEXORA_BUILD_TESTS)

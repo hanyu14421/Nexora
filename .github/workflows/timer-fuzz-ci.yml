@@ -71,12 +71,12 @@ jobs:
             echo "budget_seconds=7200"
           } > evidence/metadata.txt
 
-          ./build-fuzz/nx-fuzz-timer-transitions evidence/corpus/timer-transitions \
+          ./build-fuzz/tests/fuzz/nx-fuzz-timer-transitions evidence/corpus/timer-transitions \
             -max_len=512 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=3600 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-calendar evidence/corpus/calendar \
+          ./build-fuzz/tests/fuzz/nx-fuzz-calendar evidence/corpus/calendar \
             -max_len=191 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=3600 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/

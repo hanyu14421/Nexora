@@ -71,42 +71,42 @@ jobs:
             echo "campaign=general"
           } > evidence/metadata.txt
 
-          ./build-fuzz/nx-fuzz-unit evidence/corpus/unit \
+          ./build-fuzz/tests/fuzz/nx-fuzz-unit evidence/corpus/unit \
             -max_len=32768 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=1200 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-mountinfo evidence/corpus/mountinfo \
+          ./build-fuzz/tests/fuzz/nx-fuzz-mountinfo evidence/corpus/mountinfo \
             -max_len=65536 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=1200 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-lifecycle evidence/corpus/lifecycle \
+          ./build-fuzz/tests/fuzz/nx-fuzz-lifecycle evidence/corpus/lifecycle \
             -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=1200 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-event-bus evidence/corpus/event-bus \
+          ./build-fuzz/tests/fuzz/nx-fuzz-event-bus evidence/corpus/event-bus \
             -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=1200 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-cgroup evidence/corpus/cgroup \
+          ./build-fuzz/tests/fuzz/nx-fuzz-cgroup evidence/corpus/cgroup \
             -max_len=65536 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=1200 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-ipc-command evidence/corpus/ipc \
+          ./build-fuzz/tests/fuzz/nx-fuzz-ipc-command evidence/corpus/ipc \
             -max_len=511 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=1200 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-recovery-requests evidence/corpus/recovery \
+          ./build-fuzz/tests/fuzz/nx-fuzz-recovery-requests evidence/corpus/recovery \
             -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=1200 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-manager-policy evidence/corpus/manager-policy \
+          ./build-fuzz/tests/fuzz/nx-fuzz-manager-policy evidence/corpus/manager-policy \
             -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=1200 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/

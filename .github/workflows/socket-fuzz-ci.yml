@@ -69,12 +69,12 @@ jobs:
             echo "budget_seconds=7200"
           } > evidence/metadata.txt
 
-          ./build-fuzz/nx-fuzz-socket-import evidence/corpus/socket-import \
+          ./build-fuzz/tests/fuzz/nx-fuzz-socket-import evidence/corpus/socket-import \
             -max_len=128 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=3600 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
 
-          ./build-fuzz/nx-fuzz-fdholder-wire evidence/corpus/fdholder-wire \
+          ./build-fuzz/tests/fuzz/nx-fuzz-fdholder-wire evidence/corpus/fdholder-wire \
             -max_len=4102 -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=3600 -print_final_stats=1 \
             -artifact_prefix=evidence/fuzz-artifacts/
