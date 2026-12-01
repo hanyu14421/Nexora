@@ -18,6 +18,7 @@ unit_specs = [
   ['test_manager_pid_ownership', 'test_manager_pid_ownership.c', [dep_service], [], []],
   ['test_manager_tokens', 'test_manager_tokens.c', [dep_service], [], []],
   ['test_manager_tokens_generation', 'test_manager_tokens_generation.c', [dep_service], [], []],
+  ['test_manager_job_order', 'test_manager_job_order.c', [dep_service], [], []],
   ['test_activation_plan', 'test_activation_plan.c', [dep_common], [], []],
   ['test_process', 'test_process.c', [dep_service], [], []],
   ['test_exec_prefix', 'test_exec_prefix.c', [dep_service], [], []],
