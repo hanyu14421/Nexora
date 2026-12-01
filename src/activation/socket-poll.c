@@ -184,7 +184,9 @@ nx_error nx_socket_endpoint_request(nx_activation *act, size_t i, nx_activation_
             nx_socket_event_disable(source);
         }
     }
-    act->poll_cursor = (i + 1) % act->socket_count;
+    if (act->socket_count > 0) {
+        act->poll_cursor = (i + 1) % act->socket_count;
+    }
     *ready = true;
     return NX_OK;
 }
