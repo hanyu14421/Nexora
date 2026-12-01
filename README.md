@@ -22,7 +22,7 @@
 | Service Manager | Dinit 式当前/目标状态、事件驱动 job 队列、原生 process/scripted/internal/group、进程监督、依赖关系与并行启动 |
 | Unit 配置 | systemd Unit 风格配置子集；不支持的指令应明确报错 |
 | 配置检查 | `nx verify` 检查语法与语义（依赖目标、顺序环、Socket/Timer 引用）、批量汇总、稳定退出码；`--fix` 可安全修正大小写/拼写/分隔符等词法问题；详情见 [配置检查](docs/verify.md) |
-| 控制面 | `nx ctl` 通过 NXIPC/1 驱动运行中的 `nx-runtime`：`ping`/`list`/`status`/`start`/`stop`/`restart`/`reload`/`shutdown`/`subscribe`；可选 `nx-dbus` 把同一组请求桥接到 D-Bus；详情见 [Service Manager](docs/service-manager.md) 第 11.6 节 |
+| 控制面 | `nx ctl` 通过 NXIPC/1 驱动运行中的 `nx-runtime`：`ping`/`list`/`status`/`start`/`stop`/`restart`/`reload`/`shutdown`/`subscribe`；详情见 [Service Manager](docs/service-manager.md) 第 11.6 节 |
 | Socket Activation | TCP/UDP、Unix socket、多个 socket 关联服务、连接 handler 和 fd handoff 子集 |
 | 日志 | JSON Lines 结构化日志、大小轮转与保留、`nx logs` 过滤查询与 follow，默认读取 runtime 的 `<state>/runtime.log`；详情见 [日志子系统](docs/logging.md) |
 | Timer | 相对时间、OnCalendar、随机延迟、持久化触发与时钟变化处理子集 |
@@ -80,7 +80,6 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 |---|---|---|
 | `nx-init` | PID 1 入口 | 先执行 PID 1 早期挂载、控制台启动日志与信号所有权，再运行 Service、Socket、Timer、日志与 NXIPC；有序停机、收敛命名空间内剩余进程后按 `--shutdown` 执行最终动作；PID 1 启动时创建 `init.scope` 并收养 root cgroup 中未受管进程；非 PID 1 启动时退出码 2 |
 | `nx-runtime` | 普通守护进程 | 事件循环守护进程：Service、Socket、Timer、日志、NXIPC；保留 PID 1 自动检测兼容路径 |
-| `nx-dbus` | 可选控制桥 | 需 `-DNEXORA_BUILD_DBUS=ON` 与 `libdbus-1`；提供 `org.nexora.Manager1` 的结构化 Unit 对象、只读属性与状态信号，全部转发到 NXIPC/1，不持生命周期 |
 | `nx` | `dinitctl` | 统一控制与查询入口：`ctl`、`verify`、`log`/`logs`、`env`、`core`、`service`、`socket`、`timer`、`fdholder`、`runtime` |
 | `nx-check` | `dinit-check` | 只读 Unit 检查，等价于 `nx verify` |
 | `nx-monitor` | `dinit-monitor` | 只订阅 runtime 事件流，不接受 start/stop 等生命周期命令 |

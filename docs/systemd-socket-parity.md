@@ -44,7 +44,7 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 | Socket 选项 | Backlog、SocketMode、DirectoryMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup、Symlinks、TriggerLimitIntervalSec/Burst | 继续补 SELinux、完整 `.socket` 指令 |
 | Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-` 前缀 | 补 `@:+!` 等 systemd 前缀与超时控制 |
 | 凭据与安全 | SO_PEERCRED（FDHolder）、Unix `PassCredentials`/`PassSecurity`（SO_PASSCRED/SO_PASSSEC） | 完整 SELinux 上下文与审计传播 |
-| 控制面 | 文件配置 + CLI + `nx-dbus`（`org.nexora.Manager1`，Ping/ListUnits/GetUnitStatus/Start/Stop/Restart/Reload） | 属性读写、完整 systemd 对象模型、`systemctl` 等价命令 |
+| 控制面 | 文件配置 + CLI + NXIPC/1 | D-Bus 暂缓，未来归独立 `nx-logind`；socket runtime 不内嵌控制总线 |
 | 依赖图 | socket 绑定 service | `.socket`/`.service` 依赖、target、重启传播 |
 | 优雅退出 | `nx_fdholder_drain()`；socket close | socket 的 stop-pre、lameduck、在途连接排空 |
 | 故障注入 | poll/accept/flag/unlink 已有 seam | 覆盖 bind/listen/dup/事件注册/关闭等全部阶段 |
@@ -141,17 +141,11 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 - 连接级可观测性：当前连接数、拒绝数、暂停原因、最后错误；
 - 停止时停止 accept、排空或终止在途 handler 的语义明确。
 
-### Phase E4：D-Bus 控制面（已完成桥接层）
+### Phase E4：D-Bus 控制面（暂缓）
 
-- 新增 `nx-dbus`（`NEXORA_BUILD_DBUS=ON` 时构建，依赖 `libdbus-1`）；默认连接 system bus，`--bus=session` 用于测试；
-- 管理对象 `/org/nexora/Manager1`：`Ping`、`ListUnits` 返回 `a(sssso)`（name/kind/state/service/object path）、`GetUnit` 返回对象路径、`GetUnitStatus`、`StartUnit/StopUnit/RestartUnit/ReloadUnit`；
-- Unit 对象 `/org/nexora/units/u<hex(name)>`，接口 `org.nexora.Unit1`，只读属性 `Name/Kind/State/Service/Phase/Explicit/Busy/Pid/Reason` 与 socket 专用 `Accept/Armed/Fd/Port/UnixPath/LastError`、timer 专用 `Persistent/Triggers`；
-- 实现 `org.freedesktop.DBus.Properties.Get/GetAll`（只读，`Set` 返回 read-only）；监听 NXIPC `subscribe`，把 `EVENT` 转成 `org.nexora.Manager1.UnitStateChanged(o unit, s state, s reason)`；
-- bridge 不加载 Unit、不打开 listener、不向进程发信号，生命周期仍由 `nx-runtime` 唯一持有；D-Bus 不可用时 CLI/NXIPC 路径完全不受影响；
-- 修正 NXIPC `status` 的跨类型解析与 socket 状态字段（`state/accept/last_error`）；
-- 测试 `test_dbus_control` 在 `dbus-run-session` 中启动真实 `nx-runtime` 和 `nx-dbus`，验证 Ping、结构化 ListUnits、GetUnit、socket 状态、`GetAll` 属性、StartUnit 和 `UnitStateChanged`。
-
-仍未完成：systemd `org.freedesktop.systemd1` 命名与 `a(ssssssouso)` 对象模型、可写属性、连接对象、`ResetFailedUnit`、策略/认证和 `systemctl` 兼容层。
+D-Bus bridge 已从 main 移除，不进入 socket runtime。后续把 D-Bus 作为独立 `nx-logind`
+组件的接口层，由 logind 统一会话、seat、电源策略与总线对象；`nx-runtime` 继续只持有
+Unit/Socket/Timer 生命周期，不链接 libdbus，也不把总线 watch 塞进 `nx-event`。
 
 ### Phase E5：依赖图、重载与故障矩阵
 
