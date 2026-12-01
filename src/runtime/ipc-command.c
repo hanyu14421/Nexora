@@ -132,6 +132,9 @@ static void cmd_status(nx_ipc_server *ipc, nx_ipc_client *client, const char *na
     nx_timer_unit *timer;
     char key[128];
 
+    if (ipc == NULL) {
+        return;
+    }
     service_key(name, key, sizeof(key));
     if (suffix_is(name, ".socket")) {
         sock = find_socket(ipc, key);
