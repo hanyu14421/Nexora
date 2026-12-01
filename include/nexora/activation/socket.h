@@ -190,6 +190,8 @@ typedef struct {
     nx_socket_source source;
     nx_socket_kind kind;
     int fd;
+    int original_flags;      /* F_GETFL at attach, before Accept= changes it */
+    bool original_flags_valid;
     bool datagram;
     bool armed; /* a readiness event may produce the next request */
     bool accept;

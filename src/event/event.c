@@ -25,6 +25,7 @@ struct nx_event_source {
     bool enabled;
     bool pending; /* defer only */
     uint64_t generation;
+    uint64_t epoch; /* enable/disable era for ready records */
     nx_event_kind kind;
     int fd;       /* IO caller fd or owned timerfd; -1 for defer */
     bool owns_fd; /* timerfd created by this module */
@@ -46,7 +47,8 @@ struct nx_event_loop {
 };
 
 typedef struct {
-    size_t index;
+    uint64_t token;
+    uint64_t epoch;
     unsigned revents;
 } nx_event_ready;
 
@@ -76,12 +78,15 @@ static nx_event_source *alloc_source(nx_event_loop *loop)
     for (i = 0; i < NX_EVENT_MAX_SOURCES; i++) {
         nx_event_source *source = &loop->sources[i];
         if (!source->used) {
+            uint64_t generation = source->generation;
+
             memset(source, 0, sizeof(*source));
             source->loop = loop;
             source->used = true;
             source->enabled = true;
             source->fd = -1;
-            source->generation = 1;
+            source->generation = generation == 0 ? 1 : generation;
+            source->epoch = 1;
             return source;
         }
     }
@@ -133,7 +138,7 @@ static void unregister_source(nx_event_source *source)
     (void)epoll_ctl(source->loop->epoll_fd, EPOLL_CTL_DEL, source->fd, NULL);
 }
 
-static void arm_timer(nx_event_source *source, uint64_t delay_ms, uint64_t interval_ms)
+static int arm_timer(nx_event_source *source, uint64_t delay_ms, uint64_t interval_ms)
 {
     struct itimerspec spec;
 
@@ -147,8 +152,11 @@ static void arm_timer(nx_event_source *source, uint64_t delay_ms, uint64_t inter
         spec.it_interval.tv_sec = (time_t)(interval_ms / 1000u);
         spec.it_interval.tv_nsec = (long)((interval_ms % 1000u) * 1000000u);
     }
-    (void)timerfd_settime(source->fd, 0, &spec, NULL);
+    if (timerfd_settime(source->fd, 0, &spec, NULL) != 0) {
+        return -1;
+    }
     source->timer_armed = delay_ms > 0 || interval_ms > 0;
+    return 0;
 }
 
 nx_event_loop *nx_event_new(void)
@@ -244,7 +252,10 @@ nx_event_source *nx_event_add_timer(nx_event_loop *loop, uint64_t delay_ms, uint
         source->used = false;
         return NULL;
     }
-    arm_timer(source, delay_ms, interval_ms);
+    if (arm_timer(source, delay_ms, interval_ms) != 0) {
+        nx_event_source_free(source);
+        return NULL;
+    }
     return source;
 }
 
@@ -291,6 +302,10 @@ void nx_event_source_free(nx_event_source *source)
     if (source->generation == 0) {
         source->generation = 1;
     }
+    source->epoch++;
+    if (source->epoch == 0) {
+        source->epoch = 1;
+    }
     (void)loop;
 }
 
@@ -307,9 +322,14 @@ int nx_event_enable(nx_event_source *source)
             return NX_EVENT_ABORT;
         }
     } else if (source->kind == NX_EVENT_KIND_TIMER) {
-        arm_timer(source, source->delay_ms, source->interval_ms);
+        if (arm_timer(source, source->delay_ms, source->interval_ms) != 0) {
+            return NX_EVENT_ABORT;
+        }
+    } else {
+        source->pending = false;
     }
     source->enabled = true;
+    source->epoch++;
     return 0;
 }
 
@@ -324,11 +344,14 @@ int nx_event_disable(nx_event_source *source)
     if (source->kind == NX_EVENT_KIND_IO) {
         unregister_source(source);
     } else if (source->kind == NX_EVENT_KIND_TIMER) {
-        arm_timer(source, 0, 0);
+        if (arm_timer(source, 0, 0) != 0) {
+            return NX_EVENT_ABORT;
+        }
     } else {
         source->pending = false;
     }
     source->enabled = false;
+    source->epoch++;
     return 0;
 }
 
@@ -337,10 +360,24 @@ int nx_event_set_timer(nx_event_source *source, uint64_t delay_ms, uint64_t inte
     if (source == NULL || !source->used || source->kind != NX_EVENT_KIND_TIMER) {
         return NX_EVENT_ABORT;
     }
-    source->delay_ms = delay_ms;
-    source->interval_ms = interval_ms;
-    arm_timer(source, delay_ms, interval_ms);
-    source->enabled = true;
+    {
+        uint64_t old_delay = source->delay_ms;
+        uint64_t old_interval = source->interval_ms;
+        bool old_enabled = source->enabled;
+
+        source->delay_ms = delay_ms;
+        source->interval_ms = interval_ms;
+        if (arm_timer(source, delay_ms, interval_ms) != 0) {
+            source->delay_ms = old_delay;
+            source->interval_ms = old_interval;
+            source->enabled = old_enabled;
+            return NX_EVENT_ABORT;
+        }
+        source->enabled = true;
+        if (!old_enabled) {
+            source->epoch++;
+        }
+    }
     return 0;
 }
 
@@ -392,11 +429,11 @@ static int dispatch_ready(nx_event_loop *loop, const nx_event_ready *ready, size
     for (priority = NX_EVENT_PRIORITY_MIN; priority <= NX_EVENT_PRIORITY_MAX; priority++) {
         size_t i;
         for (i = 0; i < ready_count; i++) {
-            size_t index = ready[i].index;
-            nx_event_source *source = &loop->sources[index];
+            nx_event_source *source = token_source(loop, ready[i].token);
             int rc;
 
-            if (!source->used || !source->enabled || source->priority != priority) {
+            if (source == NULL || !source->enabled || source->epoch != ready[i].epoch ||
+                source->priority != priority) {
                 continue;
             }
             if (source->kind == NX_EVENT_KIND_IO) {
@@ -483,7 +520,8 @@ static bool has_pending_defer(const nx_event_loop *loop)
     size_t i;
     for (i = 0; i < NX_EVENT_MAX_SOURCES; i++) {
         const nx_event_source *source = &loop->sources[i];
-        if (source->used && source->kind == NX_EVENT_KIND_DEFER && source->pending) {
+        if (source->used && source->enabled && source->kind == NX_EVENT_KIND_DEFER &&
+            source->pending) {
             return true;
         }
     }
@@ -530,7 +568,8 @@ int nx_event_run(nx_event_loop *loop, int timeout_ms)
         if (source->kind == NX_EVENT_KIND_DEFER) {
             continue;
         }
-        ready[ready_count].index = source_index(loop, source);
+        ready[ready_count].token = source_token(source, source_index(loop, source));
+        ready[ready_count].epoch = source->epoch;
         ready[ready_count].revents = revents;
         ready_count++;
     }
@@ -558,7 +597,13 @@ bool nx_event_has_waitable_sources(const nx_event_loop *loop)
     for (i = 0; i < NX_EVENT_MAX_SOURCES; i++) {
         const nx_event_source *source = &loop->sources[i];
 
-        if (source->used && source->enabled && source->kind != NX_EVENT_KIND_DEFER) {
+        if (!source->used || !source->enabled) {
+            continue;
+        }
+        if (source->kind == NX_EVENT_KIND_IO) {
+            return true;
+        }
+        if (source->kind == NX_EVENT_KIND_TIMER && source->timer_armed) {
             return true;
         }
     }
@@ -580,6 +625,11 @@ int nx_event_loop_run(nx_event_loop *loop)
         }
         total += rc;
         if (!has_sources(loop)) {
+            break;
+        }
+        /* Disabled IO sources and unarmed timers are not waitable. Returning
+         * from nx_event_run() must not turn the outer loop into a spin. */
+        if (rc == 0 && !has_waitable_sources(loop) && !has_pending_defer(loop)) {
             break;
         }
     }

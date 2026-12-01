@@ -3,12 +3,15 @@
 #include "nexora/activation/socket.h"
 #include "socket-internal.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct {
     nx_activation stale;
     ssize_t origin[NX_SOCKET_MAX];
+    nx_socket_runtime old_runtime[NX_SOCKET_MAX];
 } reload_state;
 
 static void set_error(nx_activation *act, const char *message, nx_unit_diag *diag)
@@ -90,6 +93,32 @@ static size_t find_unit(const nx_activation *act, const char *name)
     return NX_SOCKET_INDEX_NONE;
 }
 
+static void restore_socket_flags(nx_socket_runtime *rt)
+{
+    int flags, target;
+
+    if (rt->fd < 0) {
+        return;
+    }
+    flags = fcntl(rt->fd, F_GETFL);
+    if (flags < 0) {
+        return;
+    }
+    target = flags;
+    if (rt->accept && !rt->datagram &&
+        (rt->kind == NX_SOCKET_KIND_STREAM || rt->kind == NX_SOCKET_KIND_SEQPACKET)) {
+        target |= O_NONBLOCK;
+    } else {
+        target &= ~O_NONBLOCK;
+        if (rt->original_flags_valid && (rt->original_flags & O_NONBLOCK) != 0) {
+            target |= O_NONBLOCK;
+        }
+    }
+    if (target != flags) {
+        (void)fcntl(rt->fd, F_SETFL, target);
+    }
+}
+
 static void restore_transfers(nx_activation *old, nx_activation *next, reload_state *state)
 {
     size_t i;
@@ -98,7 +127,8 @@ static void restore_transfers(nx_activation *old, nx_activation *next, reload_st
         if (state->origin[i] < 0) {
             continue;
         }
-        old->sockets[state->origin[i]] = next->sockets[i];
+        old->sockets[state->origin[i]] = state->old_runtime[state->origin[i]];
+        restore_socket_flags(&old->sockets[state->origin[i]]);
         next->sockets[i].fd = -1;
         next->sockets[i].owns_path = false;
         next->sockets[i].path_identity_valid = false;
@@ -259,6 +289,7 @@ nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag 
             }
             return NX_ERR_CONFLICT;
         }
+        state.old_runtime[i] = *old_rt;
         rt = &next.sockets[next.socket_count];
         *rt = *old_rt;
         rt->unit_index = new_unit;
