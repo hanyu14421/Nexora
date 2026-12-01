@@ -144,12 +144,14 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 ### Phase E4：D-Bus 控制面（已完成桥接层）
 
 - 新增 `nx-dbus`（`NEXORA_BUILD_DBUS=ON` 时构建，依赖 `libdbus-1`）；默认连接 system bus，`--bus=session` 用于测试；
-- 占用 `org.nexora.Manager1`，对象 `/org/nexora/Manager1`；方法 `Ping`、`ListUnits`（`as`，NXIPC 原始行）、`GetUnitStatus`、`StartUnit`、`StopUnit`、`RestartUnit`、`ReloadUnit`，全部转发到 NXIPC/1；
+- 管理对象 `/org/nexora/Manager1`：`Ping`、`ListUnits` 返回 `a(sssso)`（name/kind/state/service/object path）、`GetUnit` 返回对象路径、`GetUnitStatus`、`StartUnit/StopUnit/RestartUnit/ReloadUnit`；
+- Unit 对象 `/org/nexora/units/u<hex(name)>`，接口 `org.nexora.Unit1`，只读属性 `Name/Kind/State/Service/Phase/Explicit/Busy/Pid/Reason` 与 socket 专用 `Accept/Armed/Fd/Port/UnixPath/LastError`、timer 专用 `Persistent/Triggers`；
+- 实现 `org.freedesktop.DBus.Properties.Get/GetAll`（只读，`Set` 返回 read-only）；监听 NXIPC `subscribe`，把 `EVENT` 转成 `org.nexora.Manager1.UnitStateChanged(o unit, s state, s reason)`；
 - bridge 不加载 Unit、不打开 listener、不向进程发信号，生命周期仍由 `nx-runtime` 唯一持有；D-Bus 不可用时 CLI/NXIPC 路径完全不受影响；
-- 修正 NXIPC `status` 的跨类型解析：`app.socket`/`app.timer` 先查对应对象，`.service/.socket/.timer` 后缀会归一化为 manager 单元名，`start app.service` 不再报 not-found；
-- 测试 `test_dbus_control` 在 `dbus-run-session` 中启动真实 `nx-runtime` 和 `nx-dbus`，用 `dbus-send` 验证 Ping、ListUnits、socket 状态和 StartUnit。
+- 修正 NXIPC `status` 的跨类型解析与 socket 状态字段（`state/accept/last_error`）；
+- 测试 `test_dbus_control` 在 `dbus-run-session` 中启动真实 `nx-runtime` 和 `nx-dbus`，验证 Ping、结构化 ListUnits、GetUnit、socket 状态、`GetAll` 属性、StartUnit 和 `UnitStateChanged`。
 
-仍未完成：systemd 兼容的 `org.freedesktop.systemd1` 对象 schema、`a(ssssssouso)` 结构化 `ListUnits`、属性读写、连接对象、`ResetFailedUnit` 与策略/认证。
+仍未完成：systemd `org.freedesktop.systemd1` 命名与 `a(ssssssouso)` 对象模型、可写属性、连接对象、`ResetFailedUnit`、策略/认证和 `systemctl` 兼容层。
 
 ### Phase E5：依赖图、重载与故障矩阵
 

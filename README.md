@@ -80,7 +80,7 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 |---|---|---|
 | `nx-init` | PID 1 入口 | 先执行 PID 1 早期挂载、控制台启动日志与信号所有权，再运行 Service、Socket、Timer、日志与 NXIPC；有序停机、收敛命名空间内剩余进程后按 `--shutdown` 执行最终动作；PID 1 启动时创建 `init.scope` 并收养 root cgroup 中未受管进程；非 PID 1 启动时退出码 2 |
 | `nx-runtime` | 普通守护进程 | 事件循环守护进程：Service、Socket、Timer、日志、NXIPC；保留 PID 1 自动检测兼容路径 |
-| `nx-dbus` | 可选控制桥 | 需 `-DNEXORA_BUILD_DBUS=ON` 与 `libdbus-1`；把 `org.nexora.Manager1` 的 Ping/ListUnits/GetUnitStatus/Start/Stop/Restart/Reload 转发到 NXIPC/1，不持生命周期 |
+| `nx-dbus` | 可选控制桥 | 需 `-DNEXORA_BUILD_DBUS=ON` 与 `libdbus-1`；提供 `org.nexora.Manager1` 的结构化 Unit 对象、只读属性与状态信号，全部转发到 NXIPC/1，不持生命周期 |
 | `nx` | `dinitctl` | 统一控制与查询入口：`ctl`、`verify`、`log`/`logs`、`env`、`core`、`service`、`socket`、`timer`、`fdholder`、`runtime` |
 | `nx-check` | `dinit-check` | 只读 Unit 检查，等价于 `nx verify` |
 | `nx-monitor` | `dinit-monitor` | 只订阅 runtime 事件流，不接受 start/stop 等生命周期命令 |

@@ -150,11 +150,17 @@ static void cmd_status(nx_ipc_server *ipc, nx_ipc_client *client, const char *na
     sock = find_socket(ipc, key);
     if (sock != NULL) {
 socket_status:
-        (void)nx_ipc_appendf(client,
-                      "OK status req=%" PRIu64 " kind=socket unit=%s service=%s armed=%d fd=%d "
-                      "unix=\"%s\" port=%u\n",
-                      req, sock->name, sock->service, sock->armed ? 1 : 0,
-                      sock->fd, sock->unix_path, sock->port);
+        {
+            char clean[NX_EVENT_MESSAGE_MAX];
+
+            nx_ipc_sanitize(clean, sizeof(clean), sock->last_error);
+            (void)nx_ipc_appendf(client,
+                          "OK status req=%" PRIu64 " kind=socket unit=%s service=%s state=%s "
+                          "accept=%d armed=%d fd=%d unix=\"%s\" port=%u last_error=\"%s\"\n",
+                          req, sock->name, sock->service, nx_socket_state_name(sock->state),
+                          sock->accept ? 1 : 0, sock->armed ? 1 : 0, sock->fd, sock->unix_path,
+                          sock->port, clean);
+        }
         return;
     }
     timer = find_timer(ipc, key);
