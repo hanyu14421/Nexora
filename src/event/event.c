@@ -53,21 +53,15 @@ typedef struct {
 } nx_event_ready;
 
 static uint64_t source_token(const nx_event_source *source, size_t index)
-{
-    return (source->generation << 8) | (uint64_t)index;
-}
+{ return (source->generation << 8) | (uint64_t)index; }
 
 static nx_event_source *token_source(nx_event_loop *loop, uint64_t token)
 {
     size_t index = (size_t)(token & 0xffu);
     uint64_t generation = token >> 8;
 
-    if (index >= NX_EVENT_MAX_SOURCES) {
-        return NULL;
-    }
-    if (!loop->sources[index].used || loop->sources[index].generation != generation) {
-        return NULL;
-    }
+    if (index >= NX_EVENT_MAX_SOURCES || !loop->sources[index].used ||
+        loop->sources[index].generation != generation) return NULL;
     return &loop->sources[index];
 }
 
@@ -102,15 +96,9 @@ static unsigned epoll_flags(const nx_event_source *source)
 {
     unsigned events = 0;
 
-    if ((source->flags & NX_EVENT_READ) != 0) {
-        events |= EPOLLIN;
-    }
-    if ((source->flags & NX_EVENT_WRITE) != 0) {
-        events |= EPOLLOUT;
-    }
-    if ((source->flags & NX_EVENT_EDGE) != 0) {
-        events |= EPOLLET;
-    }
+    if ((source->flags & NX_EVENT_READ) != 0) events |= EPOLLIN;
+    if ((source->flags & NX_EVENT_WRITE) != 0) events |= EPOLLOUT;
+    if ((source->flags & NX_EVENT_EDGE) != 0) events |= EPOLLET;
     return events;
 }
 
@@ -124,10 +112,7 @@ static int register_source(nx_event_source *source)
     memset(&event, 0, sizeof(event));
     event.events = source->kind == NX_EVENT_KIND_TIMER ? EPOLLIN : epoll_flags(source);
     event.data.u64 = source_token(source, source_index(source->loop, source));
-    if (epoll_ctl(source->loop->epoll_fd, EPOLL_CTL_ADD, source->fd, &event) != 0) {
-        return -1;
-    }
-    return 0;
+    return epoll_ctl(source->loop->epoll_fd, EPOLL_CTL_ADD, source->fd, &event) == 0 ? 0 : -1;
 }
 
 static void unregister_source(nx_event_source *source)
@@ -247,11 +232,7 @@ nx_event_source *nx_event_add_timer(nx_event_loop *loop, uint64_t delay_ms, uint
     source->interval_ms = interval_ms;
     source->timer_cb = cb;
     source->user = user;
-    if (register_source(source) != 0) {
-        close(fd);
-        source->used = false;
-        return NULL;
-    }
+    if (register_source(source) != 0) { close(fd); source->used = false; return NULL; }
     if (arm_timer(source, delay_ms, interval_ms) != 0) {
         nx_event_source_free(source);
         return NULL;
@@ -282,12 +263,9 @@ nx_event_source *nx_event_add_defer(nx_event_loop *loop, int priority, nx_event_
 
 void nx_event_source_free(nx_event_source *source)
 {
-    nx_event_loop *loop;
-
     if (source == NULL || !source->used) {
         return;
     }
-    loop = source->loop;
     unregister_source(source);
     if (source->owns_fd && source->fd >= 0) {
         close(source->fd);
@@ -303,10 +281,7 @@ void nx_event_source_free(nx_event_source *source)
         source->generation = 1;
     }
     source->epoch++;
-    if (source->epoch == 0) {
-        source->epoch = 1;
-    }
-    (void)loop;
+    if (source->epoch == 0) source->epoch = 1;
 }
 
 int nx_event_enable(nx_event_source *source)
@@ -325,9 +300,7 @@ int nx_event_enable(nx_event_source *source)
         if (arm_timer(source, source->delay_ms, source->interval_ms) != 0) {
             return NX_EVENT_ABORT;
         }
-    } else {
-        source->pending = false;
-    }
+    } else source->pending = false;
     source->enabled = true;
     source->epoch++;
     return 0;
@@ -368,15 +341,12 @@ int nx_event_set_timer(nx_event_source *source, uint64_t delay_ms, uint64_t inte
         source->delay_ms = delay_ms;
         source->interval_ms = interval_ms;
         if (arm_timer(source, delay_ms, interval_ms) != 0) {
-            source->delay_ms = old_delay;
-            source->interval_ms = old_interval;
+            source->delay_ms = old_delay; source->interval_ms = old_interval;
             source->enabled = old_enabled;
             return NX_EVENT_ABORT;
         }
         source->enabled = true;
-        if (!old_enabled) {
-            source->epoch++;
-        }
+        if (!old_enabled) source->epoch++;
     }
     return 0;
 }
@@ -521,9 +491,7 @@ static bool has_pending_defer(const nx_event_loop *loop)
     for (i = 0; i < NX_EVENT_MAX_SOURCES; i++) {
         const nx_event_source *source = &loop->sources[i];
         if (source->used && source->enabled && source->kind == NX_EVENT_KIND_DEFER &&
-            source->pending) {
-            return true;
-        }
+            source->pending) return true;
     }
     return false;
 }
@@ -589,25 +557,7 @@ int nx_event_run(nx_event_loop *loop, int timeout_ms)
 
 bool nx_event_has_waitable_sources(const nx_event_loop *loop)
 {
-    size_t i;
-
-    if (loop == NULL) {
-        return false;
-    }
-    for (i = 0; i < NX_EVENT_MAX_SOURCES; i++) {
-        const nx_event_source *source = &loop->sources[i];
-
-        if (!source->used || !source->enabled) {
-            continue;
-        }
-        if (source->kind == NX_EVENT_KIND_IO) {
-            return true;
-        }
-        if (source->kind == NX_EVENT_KIND_TIMER && source->timer_armed) {
-            return true;
-        }
-    }
-    return false;
+    return loop != NULL && has_waitable_sources(loop);
 }
 
 int nx_event_loop_run(nx_event_loop *loop)
@@ -627,8 +577,7 @@ int nx_event_loop_run(nx_event_loop *loop)
         if (!has_sources(loop)) {
             break;
         }
-        /* Disabled IO sources and unarmed timers are not waitable. Returning
-         * from nx_event_run() must not turn the outer loop into a spin. */
+        /* Avoid spinning when every remaining source is un-waitable. */
         if (rc == 0 && !has_waitable_sources(loop) && !has_pending_defer(loop)) {
             break;
         }
