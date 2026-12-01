@@ -453,6 +453,34 @@ const nx_socket_runtime *nx_activation_find(const nx_activation *act, const char
     return NULL;
 }
 
+void nx_activation_note_connection_result(nx_activation *act, const char *socket_name,
+                                          uint64_t generation, bool accepted,
+                                          const char *reason)
+{
+    size_t i;
+
+    if (act == NULL || socket_name == NULL || generation == 0) {
+        return;
+    }
+    for (i = 0; i < act->socket_count; i++) {
+        nx_socket_runtime *rt = &act->sockets[i];
+
+        if (rt->generation != generation || strcmp(rt->name, socket_name) != 0) {
+            continue;
+        }
+        if (accepted) {
+            rt->connections_accepted++;
+        } else {
+            rt->connections_rejected++;
+            if (reason != NULL && reason[0] != '\0') {
+                (void)snprintf(rt->last_connection_error, sizeof(rt->last_connection_error),
+                               "%s", reason);
+            }
+        }
+        return;
+    }
+}
+
 static nx_error apply_backpressure(nx_socket_runtime *rt, bool full)
 {
     if (full) {
@@ -463,6 +491,8 @@ static nx_error apply_backpressure(nx_socket_runtime *rt, bool full)
             return NX_ERR_CONFLICT;
         }
         rt->state = NX_SOCKET_STATE_PAUSED;
+        (void)snprintf(rt->pause_reason, sizeof(rt->pause_reason),
+                       "connection limit reached for '%s'", rt->service);
         nx_socket_event_disable(rt);
         return NX_OK;
     }
@@ -473,6 +503,7 @@ static nx_error apply_backpressure(nx_socket_runtime *rt, bool full)
         return NX_ERR_CONFLICT;
     }
     rt->state = NX_SOCKET_STATE_LISTENING;
+    rt->pause_reason[0] = '\0';
     nx_socket_event_enable(rt);
     return NX_OK;
 }

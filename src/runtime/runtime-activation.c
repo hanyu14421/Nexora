@@ -18,6 +18,28 @@ static void activation_rearm_add(nx_runtime *runtime, const char *service)
                    NX_UNIT_NAME_MAX, "%s", service);
     runtime->activation_rearm_count++;
 }
+void nx_runtime_update_accept_backpressure(nx_runtime *runtime)
+{
+    size_t i;
+
+    if (runtime == NULL) {
+        return;
+    }
+    for (i = 0; i < runtime->activation.socket_count; i++) {
+        nx_socket_runtime *rt = &runtime->activation.sockets[i];
+        bool full;
+
+        if (!rt->accept) {
+            continue;
+        }
+        full = nx_manager_instance_count_service(&runtime->manager, rt->service) >=
+               rt->max_connections;
+        /* Per-endpoint generation check: a reload may have reused the slot. */
+        (void)nx_activation_set_backpressure_endpoint(&runtime->activation, i,
+                                                      rt->generation, full);
+    }
+}
+
 void nx_runtime_activation_step(nx_runtime *runtime)
 {
     unsigned i = 0;
@@ -72,6 +94,9 @@ unsigned nx_runtime_process_activation(nx_runtime *runtime)
 {
     nx_activation_request request;
     char service[NX_UNIT_NAME_MAX];
+    char socket_name[NX_ACTIVATION_NAME_MAX];
+    uint64_t socket_generation;
+    bool is_connection;
     nx_service_state state;
     nx_error err;
 
@@ -83,10 +108,18 @@ unsigned nx_runtime_process_activation(nx_runtime *runtime)
     runtime->pending_activation_valid = false;
     nx_manager_set_request_id(&runtime->manager, 0);
     (void)snprintf(service, sizeof(service), "%s", request.service);
+    (void)snprintf(socket_name, sizeof(socket_name), "%s", request.socket_name);
+    socket_generation = request.socket_generation;
+    is_connection = request.kind == NX_ACTIVATION_CONNECTION;
     state = nx_manager_state(&runtime->manager, service);
     if (state == NX_SERVICE_RUNNING || state == NX_SERVICE_STARTING) {
         runtime->duplicate_suppressed++;
         nx_activation_packet_close(&request);
+        if (is_connection) {
+            nx_activation_note_connection_result(&runtime->activation, socket_name,
+                                                 socket_generation, false,
+                                                 "activation suppressed: unit already active");
+        }
         /* Leave the endpoint disarmed while the service is active. Re-arming
          * now would retrigger on the same queued connection, suppress again,
          * and eventually exhaust TriggerLimit. The STOPPED/FAILED transition
@@ -97,6 +130,11 @@ unsigned nx_runtime_process_activation(nx_runtime *runtime)
     }
     runtime->socket_activations++;
     err = nx_manager_start_activation_async(&runtime->manager, &request);
+    if (is_connection) {
+        nx_activation_note_connection_result(
+            &runtime->activation, socket_name, socket_generation, err == NX_OK,
+            err == NX_OK ? NULL : nx_manager_error_message(&runtime->manager));
+    }
     nx_runtime_emit(runtime, NX_EVENT_ACTIVATION, "socket", service, err,
                  err == NX_OK ? "socket activation accepted"
                               : nx_manager_error_message(&runtime->manager));

@@ -68,6 +68,18 @@ static unsigned long now_ms(void)
     return (unsigned long)ts.tv_sec * 1000ul + (unsigned long)(ts.tv_nsec / 1000000);
 }
 
+static size_t find_active_instance(const nx_manager *mgr)
+{
+    size_t i;
+
+    for (i = 0; i < NX_INSTANCE_MAX; i++) {
+        if (mgr->instances[i].active) {
+            return i;
+        }
+    }
+    return SIZE_MAX;
+}
+
 static int wait_instances_zero(nx_manager *mgr)
 {
     unsigned long deadline = now_ms() + 1500ul;
@@ -158,6 +170,22 @@ static void nx_test_per_source_connection_limit(void)
     NX_CHECK(ready && req.kind == NX_ACTIVATION_CONNECTION);
     NX_CHECK_STR(req.peer, "inet:127.0.0.1");
     NX_CHECK_INT(nx_manager_start_activation(&mgr, &req), NX_OK);
+    {
+        size_t slot = find_active_instance(&mgr);
+        nx_connection_info info;
+
+        NX_REQUIRE(slot != SIZE_MAX);
+        NX_REQUIRE(nx_manager_connection_at(&mgr, slot, &info));
+        NX_CHECK_STR(info.service, "source");
+        NX_CHECK_STR(info.socket, "source");
+        NX_CHECK(info.socket_generation != 0);
+        NX_CHECK_STR(info.peer, "inet:127.0.0.1");
+        NX_CHECK_INT(info.max_handlers, 8);
+        NX_CHECK_INT(info.max_handlers_per_source, 1);
+        NX_CHECK(info.id[0] != '\0');
+    }
+    NX_CHECK_INT(nx_manager_connection_count_service(&mgr, "source"), 1);
+    NX_CHECK_INT(nx_manager_connection_count_socket(&mgr, "source", "source"), 1);
 
     NX_CHECK_INT(nx_activation_wait(&act, 1000, &req, &ready), NX_OK);
     NX_CHECK(ready && req.kind == NX_ACTIVATION_CONNECTION);

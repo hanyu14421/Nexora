@@ -336,6 +336,7 @@ unsigned nx_runtime_poll(nx_runtime *runtime, unsigned timeout_ms)
         return 0;
     }
     changed += nx_manager_poll(&runtime->manager, 0);
+    nx_runtime_update_accept_backpressure(runtime);
     nx_runtime_recovery_step(runtime);
     /* A failed boot transaction permits only the recovery service; queued
      * socket/timer activations must not pull normal units back in. */
@@ -367,6 +368,7 @@ unsigned nx_runtime_poll(nx_runtime *runtime, unsigned timeout_ms)
         runtime->pending_activation_valid = false;
     }
     rearm_exited_services(runtime);
+    nx_runtime_update_accept_backpressure(runtime);
     changed += nx_ipc_poll(&runtime->ipc, 0);
     (void)nx_event_bus_drain_log(&runtime->log_events, &runtime->log, 64);
     return changed;

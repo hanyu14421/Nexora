@@ -15,6 +15,7 @@
 #include "nexora/common/error.h"
 #include "nexora/config/unit.h"
 #include "nexora/log/log.h"
+#include "nexora/service/connection.h"
 #include "nexora/service/dependency.h"
 #include "nexora/service/event.h"
 #include "nexora/service/graph.h"

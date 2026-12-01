@@ -104,6 +104,8 @@ nx_error nx_socket_endpoint_request(nx_activation *act, size_t i, nx_activation_
     }
     req->peer[0] = '\0';
     (void)snprintf(req->service, sizeof(req->service), "%s", rt->service);
+    (void)snprintf(req->socket_name, sizeof(req->socket_name), "%s", rt->name);
+    req->socket_generation = rt->generation;
     if (rt->accept) {
         int conn = accept_connection(rt->fd);
 
@@ -114,6 +116,8 @@ nx_error nx_socket_endpoint_request(nx_activation *act, size_t i, nx_activation_
             if (errno == EMFILE || errno == ENFILE) {
                 /* Transient fd pressure: keep the listener and queue. */
                 rt->state = NX_SOCKET_STATE_PAUSED;
+                (void)snprintf(rt->pause_reason, sizeof(rt->pause_reason),
+                               "accept deferred: %s", strerror(errno));
                 (void)snprintf(message, sizeof(message), "accept deferred for '%s': %s",
                                rt->name, strerror(errno));
                 set_error(act, "%s", message);

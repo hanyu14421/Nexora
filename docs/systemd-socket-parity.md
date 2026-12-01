@@ -134,12 +134,29 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 
 测试：`test_socket_config` 覆盖解析与 `Accept=yes` 约束；新增 `test_socket_accept_source` 用两个同源 TCP 连接和 `/bin/sleep` handler 验证第二个 handler 被 per-source 上限拒绝。全量 97/97、ASan 97/97 通过。
 
-### Phase E3：Accept=yes 连接对象
+### Phase E3：Accept=yes 连接对象与连接级可观测性（基础已落地）
 
-- Manager 与 socket 共享连接 identity（connection id、generation、service instance）；
-- 连接计数、max connections、handler 退出、accept 失败回滚统一；
-- 连接级可观测性：当前连接数、拒绝数、暂停原因、最后错误；
-- 停止时停止 accept、排空或终止在途 handler 的语义明确。
+- 连接对象直接复用 Manager 的 active service instance：`nx_connection_info` 暴露
+  connection id、service、来源 socket、socket generation、peer、状态、pid、启动时间、
+  最后退出码/信号和 handler 上限；查询接口为 `nx_manager_connection_at()` 及按
+  service/socket 的计数函数；
+- activation packet 携带来源 `socket_name` 与 `socket_generation`，runtime 在 handler
+  启动成功/失败后把结果记账到对应 endpoint；stale generation 的结果会被忽略；
+- 每个 socket endpoint 维护 `connections_accepted`、`connections_rejected`、
+  `last_connection_error` 和 `pause_reason`；per-source 拒绝、重复激活抑制和
+  spawn 失败都会进入拒绝计数与最后错误；
+- runtime 在每次 poll 后按权威 handler 数量刷新 Accept=yes 背压：达到
+  `MaxConnections` 时 listener 进入 `PAUSED` 并写入暂停原因，handler 退出后恢复
+  `LISTENING` 并清空原因；EMFILE/ENFILE 的暂停原因继续沿用同一字段；
+- `nx ctl list` 输出 `CONN` 行；`status <socket>` 输出 `connections/accepted/rejected/
+  pause/last_connection_error`，`status <service>` 输出当前 `connections`；
+- 新增 `test_socket_connection_object` 覆盖总连接上限暂停/恢复与 per-source 拒绝的
+  可观测性；`test_socket_accept_source` 增加连接对象快照断言。全量 99/99、ASan 99/99、
+  UBSan 99/99 通过。
+
+仍待补齐：连接对象独立于 instance slot 的稳定 id/generation 命名空间；同一 service
+下多个同名 endpoint 的精确归属；停止时“先停 accept、再排空或终止在途 handler”的
+独立连接级排空策略。当前停止仍走既有 service instance 停止路径。
 
 ### Phase E4：D-Bus 控制面（暂缓）
 

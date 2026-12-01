@@ -99,6 +99,22 @@ static void cmd_list(nx_ipc_server *ipc, nx_ipc_client *client, uint64_t req)
                           rt->service, rt->armed ? 1 : 0, rt->fd);
         }
     }
+    if (ipc->manager != NULL) {
+        for (i = 0; i < NX_INSTANCE_MAX; i++) {
+            nx_connection_info info;
+
+            if (!nx_manager_connection_at(ipc->manager, i, &info)) {
+                continue;
+            }
+            (void)nx_ipc_appendf(client,
+                          "CONN id=%s service=%s socket=%s state=%s pid=%d peer=%s\n",
+                          info.id, info.service,
+                          info.socket[0] != '\0' ? info.socket : "-",
+                          nx_service_state_name(info.state),
+                          info.has_proc ? (int)info.pid : 0,
+                          info.peer[0] != '\0' ? info.peer : "-");
+        }
+    }
     if (ipc->timers != NULL) {
         for (i = 0; i < ipc->timers->unit_count; i++) {
             (void)nx_ipc_appendf(client, "TIMER name=%s service=%s persistent=%d\n",
@@ -137,13 +153,14 @@ static void cmd_status(nx_ipc_server *ipc, nx_ipc_client *client, const char *na
         nx_ipc_sanitize(clean, sizeof(clean), reason);
         (void)nx_ipc_appendf(client,
                       "OK status req=%" PRIu64 " kind=service unit=%s state=%s phase=%s explicit=%d "
-                      "busy=%d pid=%d reason=\"%s\"\n",
+                      "busy=%d pid=%d connections=%zu reason=\"%s\"\n",
                       req, svc->unit.name,
                       nx_service_state_name(nx_lifecycle_state(&svc->life)),
                       nx_service_phase_name(nx_service_phase_of(svc)),
                       svc->explicit_active ? 1 : 0,
                       nx_manager_service_busy(ipc->manager, svc->unit.name) ? 1 : 0,
                       svc->has_proc ? (int)svc->proc.pid : 0,
+                      nx_manager_connection_count_service(ipc->manager, svc->unit.name),
                       clean);
         return;
     }
@@ -153,13 +170,25 @@ socket_status:
         {
             char clean[NX_EVENT_MESSAGE_MAX];
 
+            char clean_conn[NX_EVENT_MESSAGE_MAX];
+            char clean_pause[NX_EVENT_MESSAGE_MAX];
+            size_t active = ipc->manager == NULL
+                                ? 0
+                                : nx_manager_connection_count_socket(ipc->manager,
+                                                                     sock->service, sock->name);
+
             nx_ipc_sanitize(clean, sizeof(clean), sock->last_error);
+            nx_ipc_sanitize(clean_conn, sizeof(clean_conn), sock->last_connection_error);
+            nx_ipc_sanitize(clean_pause, sizeof(clean_pause), sock->pause_reason);
             (void)nx_ipc_appendf(client,
                           "OK status req=%" PRIu64 " kind=socket unit=%s service=%s state=%s "
-                          "accept=%d armed=%d fd=%d unix=\"%s\" port=%u last_error=\"%s\"\n",
+                          "accept=%d armed=%d fd=%d unix=\"%s\" port=%u "
+                          "connections=%zu accepted=%" PRIu64 " rejected=%" PRIu64
+                          " pause=\"%s\" last_connection_error=\"%s\" last_error=\"%s\"\n",
                           req, sock->name, sock->service, nx_socket_state_name(sock->state),
                           sock->accept ? 1 : 0, sock->armed ? 1 : 0, sock->fd, sock->unix_path,
-                          sock->port, clean);
+                          sock->port, active, sock->connections_accepted,
+                          sock->connections_rejected, clean_pause, clean_conn, clean);
         }
         return;
     }

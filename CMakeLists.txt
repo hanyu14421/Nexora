@@ -240,6 +240,7 @@ set(NEXORA_SERVICE_SOURCES
     src/service/manager-activation.c
     src/service/manager-instance.c
     src/service/manager-connection-limit.c
+    src/service/manager-connection-info.c
     src/service/manager-instance-output.c
     src/service/manager-lease.c
     src/service/manager-cgroup.c

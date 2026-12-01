@@ -200,6 +200,12 @@ typedef struct {
     unsigned trigger_limit_burst;
     unsigned trigger_window_start_ms;
     unsigned trigger_count;
+    /* Accept=yes observability: per-endpoint delivery counters. Active count
+     * is authoritative in Service Manager and queried by name/generation. */
+    uint64_t connections_accepted;
+    uint64_t connections_rejected;
+    char last_connection_error[128];
+    char pause_reason[128];
     char fd_name[NX_SOCKET_NAME_MAX];
     char log_dir[NX_SOCKET_ADDR_MAX];
     bool owns_path; /* BIND created the Unix path; unlink it on close */
@@ -313,6 +319,13 @@ void nx_activation_set_backpressure(nx_activation *act, const char *socket_name,
  * index, NX_ERR_CONFLICT for a stale generation or non-live endpoint. */
 nx_error nx_activation_set_backpressure_endpoint(nx_activation *act, size_t socket_index,
                                                  uint64_t generation, bool full);
+
+/* Record the manager's verdict for one accepted connection. Accepted increments
+ * the endpoint's delivery count; rejected increments the rejection count and
+ * stores the reason. A stale generation is ignored after reload. */
+void nx_activation_note_connection_result(nx_activation *act, const char *socket_name,
+                                          uint64_t generation, bool accepted,
+                                          const char *reason);
 
 unsigned nx_activation_bound_port(const nx_activation *act, const char *socket_name);
 const nx_socket_runtime *nx_activation_find(const nx_activation *act, const char *socket_name);
