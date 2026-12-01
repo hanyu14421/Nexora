@@ -213,6 +213,7 @@ set(NEXORA_SERVICE_SOURCES
     src/config/env-expand.c
     src/service/state.c
     src/service/process.c
+    src/service/exec-prefix.c
     src/service/process-spawn.c
     src/service/manager-exec.c
     src/service/process-cgroup.c

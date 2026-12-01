@@ -43,6 +43,52 @@ static int write_units(const char *root, bool failing, unsigned timeout_sec)
     return nx_tmp_write(root, "app.socket", socket_body);
 }
 
+static nx_error start_runtime(nx_runtime *runtime, const char *root, const char *state,
+                              const char *control);
+
+static void nx_test_socket_exec_prefixes(void)
+{
+    char root[256];
+    char state[320];
+    char control[384];
+    char socket_body[2048];
+    char argv0[320];
+    char post[320];
+    char text[128];
+    nx_runtime runtime;
+    FILE *f;
+
+    if (!nx_tmp_make(root, sizeof(root), "sockexecprefix")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    (void)snprintf(control, sizeof(control), "%s/control.sock", state);
+    (void)snprintf(argv0, sizeof(argv0), "%s/argv0", root);
+    (void)snprintf(post, sizeof(post), "%s/colon", root);
+    NX_REQUIRE(nx_tmp_write(root, "app.service",
+                            "[Service]\nType=simple\nExecStart=/bin/true\n"));
+    (void)snprintf(socket_body, sizeof(socket_body),
+                   "[Socket]\nListenStream=%s/app.sock\nService=app\n"
+                   "ExecStartPre=@/bin/sh custom0 -c 'printf %%s \"$0\" > %s'\n"
+                   "ExecStartPost=:printf '%%s\\n' \"$HOME\" > %s\n",
+                   root, argv0, post);
+    NX_REQUIRE(nx_tmp_write(root, "app.socket", socket_body));
+    NX_REQUIRE_INT(start_runtime(&runtime, root, state, control), NX_OK);
+    f = fopen(argv0, "r");
+    NX_REQUIRE(f != NULL);
+    NX_REQUIRE(fgets(text, sizeof(text), f) != NULL);
+    (void)fclose(f);
+    NX_CHECK_STR(text, "custom0");
+    f = fopen(post, "r");
+    NX_REQUIRE(f != NULL);
+    NX_REQUIRE(fgets(text, sizeof(text), f) != NULL);
+    (void)fclose(f);
+    NX_CHECK_STR(text, "$HOME\n");
+    NX_CHECK_INT(nx_runtime_stop(&runtime), NX_OK);
+    nx_runtime_close(&runtime);
+}
+
 static bool marker(const char *root, const char *name)
 {
     char path[384];
@@ -163,6 +209,7 @@ int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_socket_exec_order);
+    NX_RUN(nx_test_socket_exec_prefixes);
     NX_RUN(nx_test_socket_exec_start_failure);
     NX_RUN(nx_test_socket_exec_timeout);
     NX_TEST_END();

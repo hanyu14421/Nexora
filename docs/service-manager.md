@@ -34,7 +34,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 | | `Kind=group` | 无进程的聚合单元；启动其依赖闭包，自身 active 到 stop；停止后按 owner 规则释放依赖 |
 | | `Ready=exec\|exit\|immediate` | 可选；必须与 Kind 匹配，错误组合直接解析失败 |
 | `[Service]` | `Type=simple` | 历史等价写法，等价于 `Kind=process`；不能与 `[Lifecycle] Kind=` 同时出现 |
-| | `ExecStart` | 必填，仅一条；经 `/bin/sh -c` 执行 |
+| | `ExecStart` | 必填，仅一条；普通命令经 `/bin/sh -c` 执行，支持 `@` 直接 exec 与 `:+!` 前缀 |
 | | `ExecStop` | 可选，停止前执行；与默认信号共享 `TimeoutStopSec` 预算 |
 | | `ExecReload` | 可选，由 manager 异步监督；不改变生命周期状态，仅进入 `reloading` 相位 |
 | | `restart` 传播 | 停止前捕获活跃 `Requires` 闭包；同步重启逐层恢复，异步重启在直接父节点 RUNNING 后恢复依赖者 |
@@ -51,7 +51,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 语法约束：
 
 - 只识别整行注释（`#`、`;`），不支持行内注释；不支持反斜杠续行。
-- 命令原样交给 `/bin/sh -c`，因此 shell 的引号、管道、分号可用；不支持 systemd 的多 `ExecStart` 与 `;` 命令列表语义。
+- 普通命令原样交给 `/bin/sh -c`，因此 shell 的引号、管道、分号可用；`@` 前缀改为直接 exec，不经过 shell，只按 systemd 风格拆分 argv。不支持 systemd 的多 `ExecStart` 与 `;` 命令列表语义。
 - 每个依赖列表最多 8 项，重复项报错；同名 Unit 文件报错。
 - 文件必须是 `*.service`，名字限定为字母、数字、`_ - . @`；`Kind=group` 目前也放在 `*.service` 文件中，作为聚合单元。
 - `Kind=scripted/internal/group` 不允许 `Restart=` 或 `RunInCgroup=`；`internal/group` 不允许任何 `Exec*`。
@@ -77,6 +77,8 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 - `WorkingDirectory=` 支持变量展开，展开结果必须是绝对路径，并且在 exec 前 `chdir` 成功；不存在的目录直接失败。当前不支持 `-` 前缀的“可缺失”语义。
 - `Umask=` 只接受八进制数字，范围 `0000..0777`，在 exec 前应用。
 - 这些上下文同时适用于长驻 Service、`ExecStop`、`ExecReload` 和 `Accept=yes` 的 per-connection handler；它们都走同一个 spawn 实现。
+- 所有 Exec 入口支持前缀 `@`（直接 exec + 自定义 argv[0]）、`:`（禁用 `$` 展开）、`+`/`!`/`!!`（elevated 标记）；`-` 仍只在 socket hook 中表示忽略失败。`@` 要求绝对可执行路径且 token 不含 shell 元字符；`:` 只转义单引号外未转义的 `$`，保留原有 shell 语法。
+- 当前没有 `User=`、`Group=`、namespace 或 capability 降权，普通命令已经以 Manager 权限执行，因此 `+`/`!/!!` 目前不改变实际权限；实现降权路径前不得把它们描述成新的提权保证。
 - 未实现 `EnvironmentFile=`、`User/Group=`、`Nice=`、`StandardOutput/StandardError` 和 `WorkingDirectory=-`。
 
 ## 3. 状态机
@@ -515,7 +517,7 @@ Runtime 把“等待重新 arm”的 service 存成一个集合，而不是单�
 仍有活动 job 的目标 listener 保持暂停，其他 service 的 listener 继续参与 `poll()`。因此一个
 慢启动不会对无关 Socket 形成队头阻塞，也不会重复消费同一目标已排队的连接。
 
-**不设置 `LISTEN_PID`**：`ExecStart` 统一经 `/bin/sh -c` 执行，真正读取 fd 的可能是 shell 的子进程；
+**不设置 `LISTEN_PID`**：普通 `ExecStart` 经 `/bin/sh -c` 执行，真正读取 fd 的可能是 shell 的子进程；`@` 直接 exec 也不设置，保持统一语义；
 按 systemd 的 PID 校验会拒绝合法的 handoff。本实现的约定是“服务必须直接使用 fd 3 起的环境”，
 需要 PID 级校验的客户端应自行比较而不是依赖 `LISTEN_PID`。
 
@@ -741,6 +743,7 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
 - `test_process`：退出码、信号、进程组存活与非法参数；`test_process_cleanup` 另覆盖 spawn timeout 真实 abort 路径、`cgroup.kill` 失败后进程组 kill、进程组 `ESRCH`/`EPERM` 回退直接子 PID、两种 kill 都 EPERM 时 pending 重试、orphan 记录回收，以及 kill 成功但回收窗口耗尽时保留监督。
 - `test_unit_config`：完整合法 Unit、未知指令拒绝、重复键、缺失 `ExecStart`、非 simple 类型、非法 section、目录加载错误定位；`RunInCgroup` 的空组件、`.`、`..`、尾随 `/` 和控制字符在解析期拒绝；`/` 作为显式 cgroup 根保留，是否唯一可映射由运行时 discovery 决定；`Environment` 的 KEY/VALUE、保留 `LISTEN_*`、大于 63 字节的变量名、PATH 的默认值/显式空值/禁止前向引用、`WorkingDirectory` 绝对路径和 `Umask` 八进制校验。
 - `test_exec_context`（真实子进程）：在 exec 前注入 `FOO/BAR`、切换 `WorkingDirectory`、设置 `Umask=0027`，由子 shell 回读环境、`PWD` 和 `umask`；不存在的 cwd 和保留变量在 handshake 阶段失败且不产生 `RUNNING`；显式空 `PATH` 原样到达子进程；父进程伪造的 `LISTEN_PID` 在有/无 activation fd 时都不会泄漏；NULL options 保持旧的纯继承行为。
+- `test_exec_prefix`（真实子进程与 manager）：parser 覆盖普通命令、`:` 的 `$` 转义/单引号保留、`@` 自定义 argv[0]、拒绝相对路径/缺少 argv0/元字符、`+`/`!`/`!!` 冲突；直接 spawn 验证 argv0 落盘、`:` 不展开环境变量、`+`/`!!` 可执行；manager 级验证 `ExecStart=@...` 与 `ExecStop=:...` 都经过同一入口；socket hook 同样覆盖 `@` 与 `:`。
 - `test_run_in_cgroup`（共享 mountinfo fixture）：v2 绝对路径与相对 single hierarchy 的真实 PID 写入、v1 controller-prefixed 与 controller-alias 绝对路径、关联 mount 相对路径、hybrid 绝对路径优先 v1 namespace 且 v1 mount-root 不匹配或无 v1 mount 时 fail-closed、非默认 mountpoint/mount root、mount root 外路径拒绝、多 hierarchy 相对路径拒绝、截断 self 拒绝、目标缺失、`..`/`.`/目录及 `cgroup.procs` symlink 逃逸拒绝、真实 handshake abort 且初始 kill 未确认时保留 orphan 并由 pending 链回收；所有 fixture 都是合成 cgroup 目录，不声明真实 cgroup 设备验证。
 - `test_dependency`：`Requires` 闭包与层级、`Wants` 缺失忽略、缺失强依赖、环、冲突、`Before/After` 层级。
 - `test_graph`：持久节点/Requires/反向 dependents、图查询 plan、同名 Unit 拒绝、环仍拒绝。

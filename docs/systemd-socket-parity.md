@@ -42,7 +42,7 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 | Accept=yes | 每事件 accept 一个，交 Manager 起 handler；总连接数与 per-source 上限已生效，连接带 peer identity | 补齐连接对象、重载与连接级可观测性 |
 | 背压 | Manager handler 计数驱动端点 `PAUSED` | 保留权威计数，增加连接对象级可观测性 |
 | Socket 选项 | Backlog、SocketMode、DirectoryMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup、Symlinks、TriggerLimitIntervalSec/Burst | 继续补 SELinux、完整 `.socket` 指令 |
-| Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-` 前缀；`TimeoutStartSec/TimeoutStopSec` 分别约束启动/停止阶段，默认 5 秒 | 补 `@:+!` 等 systemd 前缀 |
+| Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-@:+!` 前缀；`TimeoutStartSec/TimeoutStopSec` 分别约束启动/停止阶段，默认 5 秒 | 保留；继续补更多 systemd 前缀组合测试 |
 | 凭据与安全 | SO_PEERCRED（FDHolder）、Unix `PassCredentials`/`PassSecurity`（SO_PASSCRED/SO_PASSSEC） | 完整 SELinux 上下文与审计传播 |
 | 控制面 | 文件配置 + CLI + NXIPC/1 | D-Bus 暂缓，未来归独立 `nx-logind`；socket runtime 不内嵌控制总线 |
 | 依赖图 | socket 绑定 service | `.socket`/`.service` 依赖、target、重启传播 |
@@ -84,11 +84,20 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 - `.socket` 支持 `ExecStartPre/ExecStartPost/ExecStopPre/ExecStopPost`，每阶段最多 4 条，单条上限 512 字节；
 - `-` 前缀表示忽略非零退出；其余失败向上返回 `NX_ERR_IO`；
 - 阶段顺序：`StartPre` 在 activation prepare 之前；`StartPost` 在 IPC/manager 启动后、runtime 标记 started 前；`StopPre` 在 manager shutdown 后、activation close 前；`StopPost` 在 activation close 后；
-- 所有命令先 `sh -c` 执行；单项超时由 `TimeoutStartSec`（StartPre/StartPost）或 `TimeoutStopSec`（StopPre/StopPost）控制，默认 5 秒，超时 SIGKILL 后再等 2 秒；运行时同步等待，不阻塞事件线程以外的新增并发面；
+- 普通命令经 `sh -c` 执行；`@` 命令改为直接 `execv()`，要求绝对路径、可执行文件 token 与 argv[0] 分离；`:` 在 shell 路径上转义未转义的 `$`，禁用参数/命令替换；`+`、`!`、`!!` 已解析并保存在执行上下文；当前没有降权限制，因此不会改变实际权限；
+- 单项超时由 `TimeoutStartSec`（StartPre/StartPost）或 `TimeoutStopSec`（StopPre/StopPost）控制，默认 5 秒，超时 SIGKILL 后再等 2 秒；运行时同步等待，不阻塞事件线程以外的新增并发面；
 - runtime 启动失败会将 `ExecStartPre/Post` 的错误写入 rollback summary；停止阶段的错误写入 cleanup summary；
 - 为实现 600 行约束，parser 的 endpoint/exec helper 拆到 `socket-config-endpoint.c`、`socket-config-exec.c`、`socket-config-internal.h`；runtime 的事件发射/hook 拆到 `runtime-event.c`。
 
-测试：`test_socket_config` 覆盖四阶段解析、重复上限、`-` 前缀保留；`test_socket_exec` 覆盖执行顺序、四个 marker 落盘、失败时 `StartPost` 不执行并返回 `NX_ERR_IO`。全量 95/95、ASan 95/95 通过。
+测试：`test_socket_config` 覆盖四阶段解析、重复上限、`-` 前缀保留；`test_socket_exec` 覆盖执行顺序、四个 marker 落盘、失败时 `StartPost` 不执行并返回 `NX_ERR_IO`，并验证 `@` 自定义 argv[0] 与 `:` 的 `$` 不展开。
+
+Exec 前缀实现补充：
+
+- `@`：解析为直接 exec 向量，必须提供绝对可执行路径和 argv[0]；可执行 token 中出现 shell 元字符、相对路径、缺少 argv[0] 一律拒绝。该路径不经过 `/bin/sh`，因此不会把参数再解释成 shell 语法；
+- `:`：保留原有 `sh -c` 路径，只把单引号外未转义的 `$` 转义为 `\$`；单引号内和已经 `\$` 转义的美元符不变，因此环境变量、`${...}`、`$(...)` 都不会被展开；
+- `+` / `!` / `!!`：parser 接受并记录 elevated 语义；当前 Manager 尚无 `User=`/`Group=`/namespace/capability 降权路径，普通命令本来就以 Manager 权限运行，所以这三种前缀暂时不产生额外的权限变化。若未来实现降权，`+` 必须绕过全部权限限制，`!` 只绕过 user/group 凭据切换；在此之前不声称它们提供了新的提权保证；
+- 前缀可以任意顺序组合；重复 `@`、重复 `:`、`+`/`!`/`!!` 同时出现会在解析期拒绝；
+- 前缀解析覆盖 Service `ExecStart/Stop/Reload`、socket 四阶段 hook 和 `Accept=yes` handler，因为都经过同一个 spawn 入口。
 
 ### Phase E2d：公共 socket 选项（已完成）
 
@@ -117,7 +126,7 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 
 测试：`test_socket_config` 覆盖 DirectoryMode/TriggerLimit/Exec 超时解析与非法值；`test_socket_lifecycle` 覆盖嵌套父目录创建和权限；`test_socket_accept_source` 覆盖 burst=2 时第三个连接被 trigger limit 拒绝；`test_socket_exec` 覆盖钩子超时终止。
 
-尚未完成：special 的更多设备类型、Exec 的 systemd 前缀（`@:+!` 等）、SELinux 上下文、完整 socket 选项。继续按下面原清单推进。
+尚未完成：special 的更多设备类型、SELinux 上下文、完整 socket 选项。继续按下面原清单推进。
 
 - 扩展 `.socket` parser：listen 类型、地址、选项、Exec 钩子、凭据、权限、资源字段；
 - 每个指令必须有范围校验、重复检测、冲突检测和错误行号；
