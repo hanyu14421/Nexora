@@ -142,8 +142,17 @@ STOPPED unit. Repro seed:
 `fuzz/corpus/manager-dependencies/restart-release.seed`
 (`f8b4e28e25dfb4a6823159b319e0d40f47ea8dac`). `collect_stop()` now honors the
 `release` flag, and `tests/unit/test_manager_job_order.c` checks restart
-convergence of a three-unit Requires chain. Full suite after both fixes: 108
-passed, 1 skipped.
+convergence of a three-unit Requires chain.
+
+The two defects also have a deterministic Manager state-machine suite in
+`tests/unit/test_manager_scenarios.c`, instead of relying on a single fuzz
+trigger. It covers Stop -> Start (last request wins), Start -> Stop (final
+STOPPED), Restart -> Restart (repeat convergence), Restart -> Stop (restart
+cancelled, final STOPPED), Restart -> Shutdown (clean shutdown and no jobs),
+and Shared Requires -> Restart (one owner restarts while the shared dependency
+stays RUNNING for the other owner). Every scenario asserts the final state and
+`job_count == 0`, not merely that the fuzz target did not crash. Full suite
+after both fixes and the scenario suite: 109 passed, 1 skipped.
 
 ## Next implementation order
 
