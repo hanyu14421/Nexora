@@ -104,6 +104,9 @@ nx_error nx_env_expand(const char *input, char *out, size_t cap, int line,
     if (input == NULL || out == NULL || cap == 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    if (entries == NULL && entry_count != 0) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
     w = out;
     end = out + cap - 1u;
     for (p = input; *p != '\0'; p++) {

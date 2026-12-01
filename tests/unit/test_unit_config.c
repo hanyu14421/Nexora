@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "harness.h"
+#include "nexora/config/env_expand.h"
 #include "tempdir.h"
 
 #include "nexora/config/unit.h"
@@ -142,6 +143,14 @@ static void nx_test_environment_expansion(void)
                             "[Service]\nExecStart=/bin/true\nWorkingDirectory=$NX_TEST_ENV_MISSING\n",
                             &unit, &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "undefined environment variable") != NULL);
+
+    {
+        char out[16];
+        NX_CHECK_INT(nx_env_expand("x", out, sizeof(out), 1, NULL, 1, &diag),
+                     NX_ERR_INVALID_ARGUMENT);
+        NX_CHECK_INT(nx_env_expand("x", out, sizeof(out), 1, NULL, 0, &diag), NX_OK);
+        NX_CHECK_STR(out, "x");
+    }
 }
 
 static void nx_test_long_environment_name_is_lookup_able(void)
