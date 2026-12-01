@@ -22,6 +22,8 @@
 #define NX_SYSTEM_FUZZ_MAX_INPUT 4096u
 #define NX_SYSTEM_FUZZ_MAX_TRANSITIONS 512u
 
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
 typedef struct {
     nx_manager *manager;
     nx_event_bus *bus;
@@ -30,17 +32,23 @@ typedef struct {
     bool callback_failed;
 } system_event_context;
 
-static int system_socket_event(nx_activation_request *request, nx_error error, void *user)
+static void system_socket_event(nx_activation_packet *request, nx_error error, void *user)
 {
     system_event_context *ctx = user;
 
     if (ctx == NULL || ctx->manager == NULL || ctx->bus == NULL) {
-        return NX_EVENT_ABORT;
+        if (request != NULL) {
+            nx_activation_packet_close(request);
+        }
+        return;
     }
     if (error != NX_OK || request == NULL || request->fd_count == 0 ||
         request->fd_count > NX_ACTIVATION_FD_MAX) {
         ctx->callback_failed = true;
-        return NX_EVENT_CONTINUE;
+        if (request != NULL) {
+            nx_activation_packet_close(request);
+        }
+        return;
     }
 
     /* Socket readiness is now observable by the Manager token consumer.
@@ -72,7 +80,6 @@ static int system_socket_event(nx_activation_request *request, nx_error error, v
     }
     ctx->callbacks++;
     nx_activation_packet_close(request);
-    return NX_EVENT_CONTINUE;
 }
 
 static int make_client(unsigned port)
