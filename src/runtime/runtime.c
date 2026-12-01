@@ -17,6 +17,18 @@ static void set_error(nx_runtime *runtime, const char *message)
     }
     (void)snprintf(runtime->last_error, sizeof(runtime->last_error), "%s", message);
 }
+static void append_text(char *summary, size_t cap, size_t *used, const char *text)
+{
+    size_t len = strlen(text);
+
+    if (len > cap - 1 - *used) {
+        len = cap - 1 - *used;
+    }
+    memcpy(summary + *used, text, len);
+    *used += len;
+    summary[*used] = '\0';
+}
+
 static void append_cleanup_error(char *summary, size_t cap, const char *name,
                                  const char *message)
 {
@@ -29,8 +41,13 @@ static void append_cleanup_error(char *summary, size_t cap, const char *name,
     if (used >= cap - 1) {
         return;
     }
-    (void)snprintf(summary + used, cap - used, "%s%s: %s", used == 0 ? "" : "; ",
-                   name, message == NULL || message[0] == '\0' ? "failed" : message);
+    if (used != 0) {
+        append_text(summary, cap, &used, "; ");
+    }
+    append_text(summary, cap, &used, name);
+    append_text(summary, cap, &used, ": ");
+    append_text(summary, cap, &used,
+                message == NULL || message[0] == '\0' ? "failed" : message);
 }
 static void normalize_service_name(char *name)
 {
