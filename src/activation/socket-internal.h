@@ -4,6 +4,13 @@
 
 #include "nexora/activation/socket.h"
 
+/* Attach sources from `act` but pass `event_owner` as the event callback
+ * context. Reload uses this while building a temporary activation: the
+ * sources move into the live object later, so their context must already
+ * point at the live object rather than a stack temporary. */
+nx_error nx_socket_attach_event(nx_activation *act, nx_event_loop *loop,
+                                nx_activation_event_fn cb, void *user,
+                                nx_activation *event_owner);
 /* Reserve the next runtime slot and copy the unit's delivery policy.
  * Allocates a fresh non-zero generation for the endpoint and records its
  * stable (unit_index, endpoint_index) identity. */
