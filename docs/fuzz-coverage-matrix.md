@@ -52,9 +52,9 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-calendar-parser` | `nx-fuzz-calendar` | Reuse | smoke-tested |
 | `nx-fuzz-unit-directory` | none | New isolated `nx_unit_load_dir()` target | smoke-tested |
 | `nx-fuzz-dependency-graph` | none | New public Unit/dependency-plan target | smoke-tested |
-| `nx-fuzz-manager-lifecycle` | `nx-fuzz-lifecycle` partial | Needs public Manager Start/Stop/Restart path | planned |
-| `nx-fuzz-manager-jobs` | `nx-fuzz-manager-tokens` partial | Needs Job enqueue/cancel/fail/timeout path | planned |
-| `nx-fuzz-manager-dependencies` | none | Needs Manager registration plus graph/plan integration | planned |
+| `nx-fuzz-manager-lifecycle` | `nx-fuzz-lifecycle` partial | Public Manager start/stop/restart, sync and async, plus `start_all`; prepared group units avoid process spawn | smoke-tested |
+| `nx-fuzz-manager-jobs` | `nx-fuzz-manager-tokens` partial | Public async job queue with nine units, duplicate stop/start and queue saturation; no internal job writes | smoke-tested |
+| `nx-fuzz-manager-dependencies` | none | Prepared templates plus public Manager start/stop/restart/start_all and Graph/plan invariants | smoke-tested |
 | `nx-fuzz-runtime-load` | none | Needs runtime load/state convergence target | planned |
 | `nx-fuzz-runtime-reload` | none | Needs runtime reload/rollback target | planned |
 | `nx-fuzz-socket-unit` | `nx-fuzz-socket-import` partial | Needs Socket Unit parse plus bind/ownership path | planned |
@@ -69,8 +69,9 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-timer-unit` | `nx-fuzz-timer-transitions` partial | Needs Manager observation to Timer consumption | planned |
 | `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
 
-Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 added = 19 binaries.
-Main builds only `nx-fuzz-system`. Remaining dedicated targets: 14.
+Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 config/dependency
+targets + 3 Manager targets = 22 binaries. Main builds only `nx-fuzz-system`.
+Remaining dedicated targets: 11.
 
 ## Coverage added in this pass
 
@@ -95,23 +96,74 @@ Each added target has a starting corpus under `fuzz/corpus/` and was built
 with `-fsanitize=fuzzer,address,undefined` in `build-fuzz/`, then smoke-run for
 5 seconds.
 
+## Manager pass
+
+All three targets use `nx_manager_register_prepared_templates()` with
+`.target` units, which the production code forces to
+`NX_UNIT_KIND_GROUP`/`NX_UNIT_READY_IMMEDIATE`. Starts therefore take the real
+internal/group branch of `nx_mgr_start_unit()` and never spawn a process. They
+still drive the public Manager entry points:
+
+- `nx-fuzz-manager-lifecycle`: 1-8 units; sync/async start, stop and restart,
+  `start_all`, `poll`, `job_count`, `service_busy`, `job_wait_ms`,
+  `service_observation`, `transitions_since`, `shutdown`. Invariants: legal
+  state enums, intent convergence (RUNNING stays RUNNING, STOPPED stays
+  STOPPED), `job_count <= NX_JOB_MAX`, strictly increasing transition sequence
+  numbers, and all units STOPPED after shutdown.
+- `nx-fuzz-manager-jobs`: nine units, one above `NX_JOB_MAX`; async start,
+  stop, restart, duplicate stop/start, burst start without polling, and invalid
+  operations. Invariants: bounded queue at every step, at least one rejection
+  when more than `NX_JOB_MAX` stopped units request starts, drained
+  `job_count == 0`, and final state convergence.
+- `nx-fuzz-manager-dependencies`: 2-8 units with generated
+  Requires/Wants/After/Before/Conflicts; counts 0-9, existing names, missing
+  names, empty names and long names; start/stop/restart/start_all. Invariants:
+  every RUNNING unit with Requires has every named dependency running; no
+  RUNNING unit has a RUNNING conflict; the manager converges to STOPPED.
+
+Campaign smoke results: lifecycle about 650 runs/10 s, jobs about 690 runs/10 s,
+dependencies 3,000-15,000 runs/10 s depending on the operation mix, all without
+a sanitizer report.
+
+The jobs target found a real scheduling defect: after `stop_async()` queued a
+stop job but before it ran, `start_async()` saw RUNNING and rejected the start,
+so the last request was lost. Repro input
+`27 a6 e1 27` (`J6bhJw==`). `src/service/manager-start.c` now detects an
+in-flight stop job with `stop_job_covers()` and records `start_queued`, so the
+unit restarts after the stop completes. `tests/unit/test_manager_job_order.c`
+covers this order.
+
+The dependencies target found a second real defect on the restart path:
+`collect_stop()` marked every dependent and transitive dependent
+`release_pending` even when the stop was the temporary stop phase of a restart
+(`release=false`). The release scheduler could then stop the required base of
+the restarted unit after it came back RUNNING, leaving `Requires` pointing at a
+STOPPED unit. Repro seed:
+`fuzz/corpus/manager-dependencies/restart-release.seed`
+(`f8b4e28e25dfb4a6823159b319e0d40f47ea8dac`). `collect_stop()` now honors the
+`release` flag, and `tests/unit/test_manager_job_order.c` checks restart
+convergence of a three-unit Requires chain. Full suite after both fixes: 108
+passed, 1 skipped.
+
 ## Next implementation order
 
-1. `nx-fuzz-manager-lifecycle`, `nx-fuzz-manager-jobs`,
-   `nx-fuzz-manager-dependencies`: use public Manager APIs and deterministic
-   process/job test seams; do not write internal job arrays.
-2. `nx-fuzz-runtime-load`, `nx-fuzz-runtime-reload`: drive the runtime state
+1. `nx-fuzz-runtime-load`, `nx-fuzz-runtime-reload`: drive the runtime state
    and verify path/generation/resource convergence.
-3. `nx-fuzz-socket-unit`, `nx-fuzz-socket-reload`, `nx-fuzz-socket-activation`:
+2. `nx-fuzz-socket-unit`, `nx-fuzz-socket-reload`, `nx-fuzz-socket-activation`:
    bind loopback-only listeners, use a virtual clock, and assert one-owner FD
    handoff and cleanup.
-4. `nx-fuzz-fdholder-dump`, `nx-fuzz-fdholder-lease`: bounded multi-frame
+3. `nx-fuzz-fdholder-dump`, `nx-fuzz-fdholder-lease`: bounded multi-frame
    protocol state machines with a single cleanup exit.
-5. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
+4. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
    `nx-fuzz-timer-unit`: exercise the real event loop and Manager observation
    path rather than constructing transition records directly.
-6. `nx-fuzz-system`: extend the existing operation stream with the remaining
+5. `nx-fuzz-system`: extend the existing operation stream with the remaining
    issue #10 invariants and remove synthetic internal records where a public
    Manager path is available.
-7. Fill the campaign columns and record Main/Deep runs only after the target
+6. Fill the campaign columns and record Main/Deep runs only after the target
    is smoke-tested.
+
+Manager process-exec lifecycle remains a deterministic seam: these targets
+cover scheduling, jobs and dependency decisions, not fork/exec, PID files,
+stdio wiring or signal delivery. A process-level target needs an injectable
+executor/seam rather than real privileged spawning.
