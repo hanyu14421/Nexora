@@ -348,7 +348,17 @@ static void nx_test_socket_activation_keeps_listener(void)
     second_fd = connect_control(sock_path);
     NX_REQUIRE(second_fd >= 0);
     (void)nx_runtime_poll(&runtime, 0);
-    NX_CHECK(runtime.duplicate_suppressed >= 1);
+    /* While the service owns the listener, a queued connection must not be
+     * reported as a fresh activation. Keeping it disarmed avoids both a
+     * duplicate-suppression busy loop and TriggerLimit burn. */
+    NX_CHECK_INT(runtime.duplicate_suppressed, 0);
+    {
+        const nx_socket_runtime *rt = nx_activation_find(&runtime.activation, "app");
+
+        NX_REQUIRE(rt != NULL);
+        NX_CHECK(rt->fd >= 0);
+        NX_CHECK_INT(rt->state, NX_SOCKET_STATE_LISTENING);
+    }
     NX_CHECK_INT(nx_manager_state(&runtime.manager, "app"), NX_SERVICE_RUNNING);
     NX_CHECK_INT(nx_runtime_service_count(&runtime), 1);
 

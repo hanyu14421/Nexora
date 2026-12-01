@@ -157,6 +157,10 @@ typedef struct {
     unsigned max_connections_per_source; /* 0 = unlimited */
     unsigned trigger_limit_interval_sec;
     unsigned trigger_limit_burst;
+    unsigned timeout_start_sec; /* ExecStartPre/ExecStartPost hook timeout */
+    unsigned timeout_stop_sec;  /* ExecStopPre/ExecStopPost hook timeout */
+    bool timeout_start_set;
+    bool timeout_stop_set;
     char fd_name[NX_SOCKET_NAME_MAX];
     bool reuse_port;
     bool keep_alive;
@@ -244,13 +248,17 @@ nx_error nx_activation_prepare(nx_activation *act);
 
 /* Transactional online reload. Parse a new .socket snapshot and reconcile it
  * with the live set:
- *   - unchanged unit config keeps its descriptor and endpoint generation;
- *   - added or changed listeners are bound while the old set is still open,
- *     then old descriptors/paths are closed only after a successful commit;
+ *   - endpoint identity is matched per listener: untouched listeners keep
+ *     their descriptor and generation even when the unit adds/removes another
+ *     address;
+ *   - delivery-policy-only changes (Service, Accept, Backlog, connection/trigger
+ *     limits, fd name, log directory, description, Exec timeouts) are applied to
+ *     the retained descriptor; structural changes on a reused address fail with
+ *     NX_ERR_IO ("requires restart") rather than half-applying;
+ *   - added listeners are bound while the old set is still open, then old
+ *     descriptors/paths are closed only after a successful commit;
  *   - any parse/bind/event-registration failure leaves the old set serving and
- *     returns the error. A changed unit that reuses an address already held by
- *     its old listener fails with NX_ERR_IO ("requires restart") rather than
- *     closing the old listener first.
+ *     returns the error.
  * Event-loop callbacks are re-registered against the same loop and user.
  */
 nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag *diag);

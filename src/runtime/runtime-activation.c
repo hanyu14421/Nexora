@@ -29,7 +29,13 @@ void nx_runtime_activation_step(nx_runtime *runtime)
             i++;
             continue;
         }
-        nx_activation_rearm(&runtime->activation, service);
+        /* A successfully started service owns its listener until it exits.
+         * Rearming here would keep reporting already-queued connections as
+         * fresh activation attempts and consume TriggerLimit burst. Stop/
+         * failure is handled by rearm_exited_services(). */
+        if (state != NX_SERVICE_RUNNING) {
+            nx_activation_rearm(&runtime->activation, service);
+        }
         for (unsigned j = i + 1; j < runtime->activation_rearm_count; j++) {
             memcpy(runtime->activation_rearm_services[j - 1],
                    runtime->activation_rearm_services[j], NX_UNIT_NAME_MAX);
@@ -81,7 +87,10 @@ unsigned nx_runtime_process_activation(nx_runtime *runtime)
     if (state == NX_SERVICE_RUNNING || state == NX_SERVICE_STARTING) {
         runtime->duplicate_suppressed++;
         nx_activation_packet_close(&request);
-        nx_activation_rearm(&runtime->activation, service);
+        /* Leave the endpoint disarmed while the service is active. Re-arming
+         * now would retrigger on the same queued connection, suppress again,
+         * and eventually exhaust TriggerLimit. The STOPPED/FAILED transition
+         * re-arms the service through rearm_exited_services(). */
         nx_runtime_emit(runtime, NX_EVENT_ACTIVATION, "socket", service, NX_OK,
                      "activation suppressed: unit already active");
         return 0;

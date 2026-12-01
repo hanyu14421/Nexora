@@ -416,11 +416,13 @@ nx_error nx_activation_prepare_selected(nx_activation *act, const bool *retained
         const nx_socket_unit *u = &act->units[i];
         size_t j;
 
-        if (retained != NULL && retained[i]) {
-            continue;
-        }
         for (j = 0; j < u->endpoint_count; j++) {
-            nx_error err = add_runtime(act, i, u, j, &u->endpoints[j]);
+            nx_error err;
+
+            if (retained != NULL && retained[i * NX_SOCKET_ENDPOINT_MAX + j]) {
+                continue;
+            }
+            err = add_runtime(act, i, u, j, &u->endpoints[j]);
             if (err != NX_OK) {
                 (void)nx_activation_close(act);
                 return err;

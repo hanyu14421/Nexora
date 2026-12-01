@@ -153,6 +153,10 @@ nx_error nx_socket_endpoint_request(nx_activation *act, size_t i, nx_activation_
             }
             if (req->fd_count >= NX_ACTIVATION_FD_MAX) {
                 nx_activation_packet_close(req);
+                /* The earlier listeners were already disarmed for this aborted
+                 * handoff; put them back so a later request can still start the
+                 * service. */
+                nx_activation_rearm(act, rt->service);
                 set_error(act, "too many socket fds for one service");
                 return NX_ERR_OVERFLOW;
             }
@@ -163,6 +167,7 @@ nx_error nx_socket_endpoint_request(nx_activation *act, size_t i, nx_activation_
             }
             if (dupfd < 0) {
                 nx_activation_packet_close(req);
+                nx_activation_rearm(act, rt->service);
                 set_error(act, "dup listener failed: %s", strerror(errno));
                 return NX_ERR_IO;
             }

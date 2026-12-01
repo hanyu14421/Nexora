@@ -98,16 +98,28 @@ static void test_socket_reload_transaction(void)
     NX_CHECK_INT(rt->fd, old_fd);
     NX_CHECK_INT((long long)rt->generation, (long long)old_generation);
 
-    /* Changed unit: a new listener is bound, then the old one is released. */
+    /* Delivery-policy changes keep the listener and apply to the live fd. */
     NX_REQUIRE(nx_tmp_write(dir, "api.socket",
-                            "[Unit]\nDescription=API\n[Socket]\n"
+                            "[Unit]\nDescription=API v2\n[Socket]\n"
                             "ListenStream=127.0.0.1:0\nService=api\nBacklog=32\n"));
     NX_CHECK_INT(nx_activation_reload(&act, dir, &diag), NX_OK);
     rt = nx_activation_find(&act, "api");
     NX_REQUIRE(rt != NULL);
-    NX_CHECK(rt->fd != old_fd);
+    NX_CHECK_INT(rt->fd, old_fd);
+    NX_CHECK_INT((long long)rt->generation, (long long)old_generation);
+    NX_CHECK_STR(rt->description, "API v2");
     NX_CHECK_INT(rt->state, NX_SOCKET_STATE_LISTENING);
-    NX_CHECK(fcntl(old_fd, F_GETFD) == -1);
+
+    /* A structural change on a retained address fails closed, not half-applied. */
+    NX_REQUIRE(nx_tmp_write(dir, "api.socket",
+                            "[Unit]\nDescription=API v2\n[Socket]\n"
+                            "ListenStream=127.0.0.1:0\nService=api\nSocketMode=0600\n"));
+    NX_CHECK_INT(nx_activation_reload(&act, dir, &diag), NX_ERR_IO);
+    NX_CHECK(strstr(diag.message, "restart") != NULL);
+    rt = nx_activation_find(&act, "api");
+    NX_REQUIRE(rt != NULL);
+    NX_CHECK_INT(rt->fd, old_fd);
+    NX_CHECK_INT(rt->state, NX_SOCKET_STATE_LISTENING);
 
     /* A bind failure must keep the still-serving old listener. */
     old_fd = rt->fd;
@@ -126,6 +138,69 @@ static void test_socket_reload_transaction(void)
     NX_CHECK_INT(nx_activation_reload(&act, dir, &diag), NX_OK);
     NX_CHECK(nx_activation_find(&act, "api") == NULL);
     NX_CHECK(fcntl(old_fd, F_GETFD) == -1);
+}
+
+static size_t find_socket_path(const nx_activation *act, const char *path)
+{
+    size_t i;
+
+    for (i = 0; i < act->socket_count; i++) {
+        if (strcmp(act->sockets[i].unix_path, path) == 0) {
+            return i;
+        }
+    }
+    return NX_SOCKET_INDEX_NONE;
+}
+
+static void test_socket_reload_endpoint_reuse(void)
+{
+    char dir[256];
+    char a_path[512];
+    char b_path[512];
+    char c_path[512];
+    char body[2048];
+    nx_activation act;
+    nx_unit_diag diag;
+    uint64_t b_generation;
+    int a_fd;
+    int b_fd;
+    size_t index;
+
+    NX_REQUIRE(nx_tmp_make(dir, sizeof(dir), "e5endpoint"));
+    (void)snprintf(a_path, sizeof(a_path), "%s/a.sock", dir);
+    (void)snprintf(b_path, sizeof(b_path), "%s/b.sock", dir);
+    (void)snprintf(c_path, sizeof(c_path), "%s/c.sock", dir);
+    (void)snprintf(body, sizeof(body),
+                   "[Socket]\nListenStream=%s\nListenStream=%s\nService=app\n",
+                   a_path, b_path);
+    NX_REQUIRE(nx_tmp_write(dir, "multi.socket", body));
+    nx_activation_init(&act);
+    NX_REQUIRE_INT(nx_activation_load_dir(&act, dir, &diag), NX_OK);
+    NX_REQUIRE_INT(nx_activation_prepare(&act), NX_OK);
+    index = find_socket_path(&act, a_path);
+    NX_REQUIRE(index != NX_SOCKET_INDEX_NONE);
+    a_fd = act.sockets[index].fd;
+    index = find_socket_path(&act, b_path);
+    NX_REQUIRE(index != NX_SOCKET_INDEX_NONE);
+    b_fd = act.sockets[index].fd;
+    b_generation = act.sockets[index].generation;
+
+    (void)snprintf(body, sizeof(body),
+                   "[Socket]\nListenStream=%s\nListenStream=%s\nService=app\n",
+                   b_path, c_path);
+    NX_REQUIRE(nx_tmp_write(dir, "multi.socket", body));
+    NX_CHECK_INT(nx_activation_reload(&act, dir, &diag), NX_OK);
+    NX_CHECK_INT(act.socket_count, 2);
+    NX_CHECK_INT(fcntl(a_fd, F_GETFD), -1);
+    index = find_socket_path(&act, b_path);
+    NX_REQUIRE(index != NX_SOCKET_INDEX_NONE);
+    NX_CHECK_INT(act.sockets[index].fd, b_fd);
+    NX_CHECK_INT((long long)act.sockets[index].generation, (long long)b_generation);
+    index = find_socket_path(&act, c_path);
+    NX_REQUIRE(index != NX_SOCKET_INDEX_NONE);
+    NX_CHECK(act.sockets[index].fd >= 0);
+    NX_CHECK_INT(act.sockets[index].state, NX_SOCKET_STATE_LISTENING);
+    nx_activation_close(&act);
 }
 
 static void test_target_drives_prepared_dependencies(void)
@@ -238,6 +313,7 @@ int main(void)
     NX_RUN(test_socket_dependency_parse);
     NX_RUN(test_target_parse);
     NX_RUN(test_socket_reload_transaction);
+    NX_RUN(test_socket_reload_endpoint_reuse);
     NX_RUN(test_target_drives_prepared_dependencies);
     NX_RUN(test_restart_propagates_requires);
     NX_TEST_END();

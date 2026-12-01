@@ -9,9 +9,13 @@
  * stable (unit_index, endpoint_index) identity. */
 nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *unit,
                                      size_t unit_index, size_t endpoint_index);
-/* Bind every unit except those marked retained[i]. Already copied runtime
+/* Bind every endpoint except those marked retained at the flat index
+ * unit_index * NX_SOCKET_ENDPOINT_MAX + endpoint_index. Already copied runtime
  * entries are counted toward per-service limits but are not rebound. */
 nx_error nx_activation_prepare_selected(nx_activation *act, const bool *retained);
+/* Re-apply runtime-only delivery policy to a retained descriptor. Structural
+ * socket options are not touched; a unit with those changes must restart. */
+nx_error nx_socket_runtime_apply_policy(nx_socket_runtime *rt, const nx_socket_unit *unit);
 /* Attach an already acquired descriptor to the runtime. Validates socket
  * type/listening state, records the bound address, applies Accept=yes
  * nonblocking and takes ownership on success. On failure the caller still

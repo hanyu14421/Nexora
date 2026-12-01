@@ -42,7 +42,7 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 | Accept=yes | 每事件 accept 一个，交 Manager 起 handler；总连接数与 per-source 上限已生效，连接带 peer identity | 补齐连接对象、重载与连接级可观测性 |
 | 背压 | Manager handler 计数驱动端点 `PAUSED` | 保留权威计数，增加连接对象级可观测性 |
 | Socket 选项 | Backlog、SocketMode、DirectoryMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup、Symlinks、TriggerLimitIntervalSec/Burst | 继续补 SELinux、完整 `.socket` 指令 |
-| Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-` 前缀 | 补 `@:+!` 等 systemd 前缀与超时控制 |
+| Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-` 前缀；`TimeoutStartSec/TimeoutStopSec` 分别约束启动/停止阶段，默认 5 秒 | 补 `@:+!` 等 systemd 前缀 |
 | 凭据与安全 | SO_PEERCRED（FDHolder）、Unix `PassCredentials`/`PassSecurity`（SO_PASSCRED/SO_PASSSEC） | 完整 SELinux 上下文与审计传播 |
 | 控制面 | 文件配置 + CLI + NXIPC/1 | D-Bus 暂缓，未来归独立 `nx-logind`；socket runtime 不内嵌控制总线 |
 | 依赖图 | socket 绑定 service | `.socket`/`.service` 依赖、target、重启传播 |
@@ -84,7 +84,7 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 - `.socket` 支持 `ExecStartPre/ExecStartPost/ExecStopPre/ExecStopPost`，每阶段最多 4 条，单条上限 512 字节；
 - `-` 前缀表示忽略非零退出；其余失败向上返回 `NX_ERR_IO`；
 - 阶段顺序：`StartPre` 在 activation prepare 之前；`StartPost` 在 IPC/manager 启动后、runtime 标记 started 前；`StopPre` 在 manager shutdown 后、activation close 前；`StopPost` 在 activation close 后；
-- 所有命令先 `sh -c` 执行，单项等待 5 秒后 SIGKILL，再等 2 秒；运行时同步等待，不阻塞事件线程以外的新增并发面；
+- 所有命令先 `sh -c` 执行；单项超时由 `TimeoutStartSec`（StartPre/StartPost）或 `TimeoutStopSec`（StopPre/StopPost）控制，默认 5 秒，超时 SIGKILL 后再等 2 秒；运行时同步等待，不阻塞事件线程以外的新增并发面；
 - runtime 启动失败会将 `ExecStartPre/Post` 的错误写入 rollback summary；停止阶段的错误写入 cleanup summary；
 - 为实现 600 行约束，parser 的 endpoint/exec helper 拆到 `socket-config-endpoint.c`、`socket-config-exec.c`、`socket-config-internal.h`；runtime 的事件发射/hook 拆到 `runtime-event.c`。
 
@@ -115,9 +115,9 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 - netlink family 表扩展到 `sock-diag/nf-log/xfrm/selnl/ip6-fw/dnrtmsg/scsi-transport/ecmd/rdma/crypto/smc/nft`，均按内核头文件条件编译；
 - `TriggerLimitIntervalSec=/TriggerLimitBurst=`：默认 10 秒 / 200 次；runtime 用单调时钟滑动窗口计数，请求入口超限即把 socket 置 `FAILED` 并返回 `NX_ERR_IO`，错误文本带 unit、burst 和 interval。
 
-测试：`test_socket_config` 覆盖 DirectoryMode/TriggerLimit 解析与非法值；`test_socket_lifecycle` 覆盖嵌套父目录创建和权限；`test_socket_accept_source` 覆盖 burst=2 时第三个连接被 trigger limit 拒绝。
+测试：`test_socket_config` 覆盖 DirectoryMode/TriggerLimit/Exec 超时解析与非法值；`test_socket_lifecycle` 覆盖嵌套父目录创建和权限；`test_socket_accept_source` 覆盖 burst=2 时第三个连接被 trigger limit 拒绝；`test_socket_exec` 覆盖钩子超时终止。
 
-尚未完成：special 的更多设备类型、Exec 的 systemd 前缀（`@:+!` 等）与 `TimeoutStartSec` 控制、SELinux 上下文、完整 socket 选项。继续按下面原清单推进。
+尚未完成：special 的更多设备类型、Exec 的 systemd 前缀（`@:+!` 等）、SELinux 上下文、完整 socket 选项。继续按下面原清单推进。
 
 - 扩展 `.socket` parser：listen 类型、地址、选项、Exec 钩子、凭据、权限、资源字段；
 - 每个指令必须有范围校验、重复检测、冲突检测和错误行号；
@@ -157,11 +157,18 @@ Unit/Socket/Timer 生命周期，不链接 libdbus，也不把总线 watch 塞�
   异步 restart 给依赖者打 `restart_after`，直接父节点 RUNNING 后再启动；
 - `reload` 分两条路径：`reload UNIT` 仍是 service `ExecReload` helper；
   `nx ctl reload-sockets` / IPC `reload-sockets` 重新读取 `.socket` 快照：
-  未变化 unit 保留 fd 与 generation；新增/变更 listener 先绑定，提交后才关闭旧
-  listener；解析、bind 或 event 注册失败时旧 listener 继续服务。变更同一地址会
-  fail closed 并提示需要 restart，而不是先关闭旧 listener 造成空窗。
-- 故障矩阵仍以现有 seam 覆盖 bind/listen/dup/accept/event add/close；新 reload
-  测试覆盖保留、替换、bind 失败回滚和删除。
+  按 endpoint identity 逐个保留，未变化的 listener 保留 fd 与 generation；
+  同一 unit 只增删一个地址时，未触及的 listener 继续服务，只绑定新地址。
+  可在线应用的交付策略（Service、Accept、Backlog、MaxConnections、
+  MaxConnectionsPerSource、TriggerLimit、FileDescriptorName、LogDirectory、
+  Description、Exec 超时）直接刷新到保留的 fd；路径、权限、凭据、协议选项等
+  结构性变更仍 fail closed 并提示 restart。
+- 解析、bind 或 event 注册失败时旧 listener 继续服务；提交后才关闭被移除的旧
+  listener。故障矩阵仍以现有 seam 覆盖 bind/listen/dup/accept/event add/close；
+  reload 测试覆盖保留、替换、逐 endpoint 复用、bind 失败回滚和删除。
+- 重复激活不再立即 rearm：服务处于 STARTING/RUNNING 时 listener 保持 disarmed，
+  由 STOPPED/FAILED 状态统一 rearm，避免同一排队连接反复触发并耗尽 TriggerLimit；
+  Accept=no 的 dup 中途失败也会恢复已 disarm 的 listener。
 
 ## 验收原则
 

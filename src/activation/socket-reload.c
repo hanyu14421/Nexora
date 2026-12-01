@@ -20,9 +20,62 @@ static void set_error(nx_activation *act, const char *message, nx_unit_diag *dia
     }
 }
 
-static bool same_unit(const nx_socket_unit *a, const nx_socket_unit *b)
+static bool same_endpoint(const nx_socket_endpoint *a, const nx_socket_endpoint *b)
 {
-    return memcmp(a, b, sizeof(*a)) == 0;
+    return a->source == b->source && a->kind == b->kind &&
+           strcmp(a->address, b->address) == 0 &&
+           strcmp(a->provider, b->provider) == 0 &&
+           strcmp(a->provider_id, b->provider_id) == 0 &&
+           a->netlink_family == b->netlink_family &&
+           a->netlink_groups == b->netlink_groups;
+}
+
+static size_t find_endpoint(const nx_socket_unit *unit, const nx_socket_endpoint *endpoint)
+{
+    size_t j;
+
+    for (j = 0; j < unit->endpoint_count; j++) {
+        if (same_endpoint(&unit->endpoints[j], endpoint)) {
+            return j;
+        }
+    }
+    return NX_SOCKET_INDEX_NONE;
+}
+
+/* Two units whose descriptors can stay open may differ only in delivery
+ * policy that can be applied to an existing listener. Everything else
+ * (socket type, path, mode, credentials, protocol options, [Unit] edges)
+ * needs a fresh bind and therefore a restart. */
+static bool policy_only_change(const nx_socket_unit *a, const nx_socket_unit *b)
+{
+    nx_socket_unit left = *a;
+    nx_socket_unit right = *b;
+
+    memset(left.description, 0, sizeof(left.description));
+    memset(right.description, 0, sizeof(right.description));
+    memset(left.service, 0, sizeof(left.service));
+    memset(right.service, 0, sizeof(right.service));
+    left.backlog = right.backlog = 0;
+    left.accept = right.accept = false;
+    left.layout = right.layout = NX_FD_LAYOUT_SYSTEMD;
+    left.max_connections = right.max_connections = 0;
+    left.max_connections_per_source = right.max_connections_per_source = 0;
+    left.trigger_limit_interval_sec = right.trigger_limit_interval_sec = 0;
+    left.trigger_limit_burst = right.trigger_limit_burst = 0;
+    left.timeout_start_sec = right.timeout_start_sec = 0;
+    left.timeout_stop_sec = right.timeout_stop_sec = 0;
+    left.timeout_start_set = right.timeout_start_set = false;
+    left.timeout_stop_set = right.timeout_stop_set = false;
+    memset(left.fd_name, 0, sizeof(left.fd_name));
+    memset(right.fd_name, 0, sizeof(right.fd_name));
+    memset(left.log_dir, 0, sizeof(left.log_dir));
+    memset(right.log_dir, 0, sizeof(right.log_dir));
+    /* Endpoint identity is reconciled per listener above; only non-listener
+     * unit options decide whether a retained descriptor is still valid. */
+    left.endpoint_count = right.endpoint_count = 0;
+    memset(left.endpoints, 0, sizeof(left.endpoints));
+    memset(right.endpoints, 0, sizeof(right.endpoints));
+    return memcmp(&left, &right, sizeof(left)) == 0;
 }
 
 static size_t find_unit(const nx_activation *act, const char *name)
@@ -100,7 +153,8 @@ nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag 
 {
     nx_activation next;
     reload_state state;
-    bool retained[NX_SOCKET_UNIT_MAX] = {false};
+    bool retained[NX_SOCKET_UNIT_MAX][NX_SOCKET_ENDPOINT_MAX] = {{false}};
+    bool copied[NX_SOCKET_UNIT_MAX][NX_SOCKET_ENDPOINT_MAX] = {{false}};
     bool transferred[NX_SOCKET_MAX] = {false};
     nx_event_loop *loop;
     nx_activation_event_fn cb;
@@ -134,11 +188,28 @@ nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag 
         set_error(act, "socket reload rejected: listener count exceeds NX_SOCKET_MAX", diag);
         return NX_ERR_PARSE;
     }
+    /* Decide per endpoint, not per unit: a unit that adds or removes one
+     * address can keep the untouched listener while binding the new one. */
     for (i = 0; i < next.unit_count; i++) {
         size_t old_index = find_unit(act, next.units[i].name);
-        if (old_index != NX_SOCKET_INDEX_NONE &&
-            same_unit(&act->units[old_index], &next.units[i])) {
-            retained[i] = true;
+        bool reused = false;
+
+        if (old_index == NX_SOCKET_INDEX_NONE) {
+            continue;
+        }
+        for (size_t j = 0; j < next.units[i].endpoint_count; j++) {
+            size_t old_endpoint = find_endpoint(&act->units[old_index],
+                                                &next.units[i].endpoints[j]);
+
+            if (old_endpoint != NX_SOCKET_INDEX_NONE) {
+                retained[i][j] = true;
+                reused = true;
+            }
+        }
+        if (reused && !policy_only_change(&act->units[old_index], &next.units[i])) {
+            set_error(act, "socket reload rejected: a retained listener changed structural "
+                            "options; restart required", diag);
+            return NX_ERR_IO;
         }
     }
     loop = act->event_loop;
@@ -147,7 +218,7 @@ nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag 
     /* Retained endpoints keep their descriptors, so their nx-event sources
      * must be detached before the runtime structs are copied into `next`. */
     nx_activation_detach_event(act);
-    err = nx_activation_prepare_selected(&next, retained);
+    err = nx_activation_prepare_selected(&next, &retained[0][0]);
     if (err != NX_OK) {
         set_error(act, "socket reload rejected: new listener bind failed; old listeners kept",
                   diag);
@@ -168,7 +239,14 @@ nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag 
             continue;
         }
         new_unit = find_unit(&next, act->units[old_unit].name);
-        if (new_unit == NX_SOCKET_INDEX_NONE || !retained[new_unit]) {
+        if (new_unit == NX_SOCKET_INDEX_NONE ||
+            old_rt->endpoint_index >= act->units[old_unit].endpoint_count) {
+            continue;
+        }
+        size_t new_endpoint = find_endpoint(&next.units[new_unit],
+                                            &act->units[old_unit].endpoints[old_rt->endpoint_index]);
+        if (new_endpoint == NX_SOCKET_INDEX_NONE ||
+            !retained[new_unit][new_endpoint] || copied[new_unit][new_endpoint]) {
             continue;
         }
         if (next.socket_count >= NX_SOCKET_MAX) {
@@ -184,11 +262,24 @@ nx_error nx_activation_reload(nx_activation *act, const char *dir, nx_unit_diag 
         rt = &next.sockets[next.socket_count];
         *rt = *old_rt;
         rt->unit_index = new_unit;
+        rt->endpoint_index = new_endpoint;
         rt->event_source = NULL;
+        err = nx_socket_runtime_apply_policy(rt, &next.units[new_unit]);
+        if (err != NX_OK) {
+            set_error(act, "socket reload rejected: retained listener policy could not be "
+                            "applied; old listeners kept", diag);
+            restore_transfers(act, &next, &state);
+            (void)nx_activation_close(&next);
+            if (loop != NULL) {
+                (void)nx_activation_attach_event(act, loop, cb, user);
+            }
+            return err;
+        }
         if (next.socket_generation < rt->generation) {
             next.socket_generation = rt->generation;
         }
         state.origin[next.socket_count] = (ssize_t)i;
+        copied[new_unit][new_endpoint] = true;
         transferred[i] = true;
         neutralise_runtime(old_rt);
         next.socket_count++;

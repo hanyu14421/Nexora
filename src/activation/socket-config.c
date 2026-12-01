@@ -238,6 +238,24 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             }
             seen.backlog = true;
             unit->backlog = v;
+        } else if (strcmp(key, "TimeoutStartSec") == 0) {
+            unsigned v = 0;
+            if (unit->timeout_start_set ||
+                !parse_unsigned(value, 3600u, &v) || v == 0) {
+                diag_set(diag, lineno, "invalid or duplicate TimeoutStartSec (1..3600)");
+                return NX_ERR_PARSE;
+            }
+            unit->timeout_start_set = true;
+            unit->timeout_start_sec = v;
+        } else if (strcmp(key, "TimeoutStopSec") == 0) {
+            unsigned v = 0;
+            if (unit->timeout_stop_set ||
+                !parse_unsigned(value, 3600u, &v) || v == 0) {
+                diag_set(diag, lineno, "invalid or duplicate TimeoutStopSec (1..3600)");
+                return NX_ERR_PARSE;
+            }
+            unit->timeout_stop_set = true;
+            unit->timeout_stop_sec = v;
         } else if (strcmp(key, "SocketMode") == 0) {
             unsigned v = 0;
             if (seen.mode || !parse_mode(value, &v)) {
@@ -514,6 +532,8 @@ nx_error nx_socket_unit_parse_file(const char *path, nx_socket_unit *unit, nx_un
     unit->max_connections = NX_SOCKET_CONNECTION_MAX;
     unit->trigger_limit_interval_sec = NX_SOCKET_TRIGGER_DEFAULT_INTERVAL_SEC;
     unit->trigger_limit_burst = NX_SOCKET_TRIGGER_DEFAULT_BURST;
+    unit->timeout_start_sec = 5;
+    unit->timeout_stop_sec = 5;
     unit->ipv6_only = 0;
     (void)snprintf(unit->fd_name, sizeof(unit->fd_name), "%s", name);
     return parse_text(text, len, path, unit, diag);

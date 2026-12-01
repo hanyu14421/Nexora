@@ -44,6 +44,42 @@ static bool set_nonblock(int fd)
     return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 
+nx_error nx_socket_runtime_apply_policy(nx_socket_runtime *rt, const nx_socket_unit *unit)
+{
+    bool nonblock;
+
+    if (rt == NULL || unit == NULL || rt->fd < 0) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    nonblock = unit->accept && !rt->datagram &&
+               (rt->kind == NX_SOCKET_KIND_STREAM || rt->kind == NX_SOCKET_KIND_SEQPACKET);
+    if (nonblock && !rt->accept) {
+        int flags = fcntl(rt->fd, F_GETFL);
+
+        if (flags < 0 || fcntl(rt->fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+            return NX_ERR_IO;
+        }
+    }
+    if (rt->kind == NX_SOCKET_KIND_STREAM || rt->kind == NX_SOCKET_KIND_SEQPACKET) {
+        if (!rt->datagram && listen(rt->fd, (int)unit->backlog) != 0) {
+            return NX_ERR_IO;
+        }
+    }
+    (void)snprintf(rt->description, sizeof(rt->description), "%s", unit->description);
+    (void)snprintf(rt->service, sizeof(rt->service), "%s", unit->service);
+    rt->accept = unit->accept;
+    rt->layout = unit->layout;
+    rt->max_connections = unit->max_connections;
+    rt->max_connections_per_source = unit->max_connections_per_source;
+    rt->trigger_limit_interval_sec = unit->trigger_limit_interval_sec;
+    rt->trigger_limit_burst = unit->trigger_limit_burst;
+    (void)snprintf(rt->fd_name, sizeof(rt->fd_name), "%s", unit->fd_name);
+    (void)snprintf(rt->log_dir, sizeof(rt->log_dir), "%s", unit->log_dir);
+    rt->trigger_window_start_ms = 0;
+    rt->trigger_count = 0;
+    return NX_OK;
+}
+
 nx_socket_runtime *nx_socket_reserve(nx_activation *act, const nx_socket_unit *unit,
                                      size_t unit_index, size_t endpoint_index)
 {

@@ -106,7 +106,8 @@ static void nx_test_socket_options(void)
                                "DeferAcceptSec=10\nAccept=yes\n"
                                "MaxConnectionsPerSource=2\n"
                                "TriggerLimitIntervalSec=3\nTriggerLimitBurst=4\n"
-                               "DirectoryMode=0700\n", &unit, &diag));
+                               "DirectoryMode=0700\n"
+                               "TimeoutStartSec=2\nTimeoutStopSec=1\n", &unit, &diag));
     NX_CHECK_STR(unit.bind_to_device, "lo");
     NX_CHECK_INT(unit.receive_buffer, 65536);
     NX_CHECK_INT(unit.send_buffer, 131072);
@@ -124,6 +125,10 @@ static void nx_test_socket_options(void)
     NX_CHECK_INT(unit.trigger_limit_burst, 4);
     NX_CHECK_INT(unit.directory_mode, 0700);
     NX_CHECK(unit.directory_mode_set);
+    NX_CHECK(unit.timeout_start_set);
+    NX_CHECK_INT(unit.timeout_start_sec, 2);
+    NX_CHECK(unit.timeout_stop_set);
+    NX_CHECK_INT(unit.timeout_stop_sec, 1);
     NX_CHECK(parse_socket_text("unixopts",
                                "[Socket]\nListenStream=/tmp/nexora-owner.sock\n"
                                "SocketUser=root\nSocketGroup=root\n"
@@ -183,6 +188,11 @@ static void nx_test_socket_options(void)
                                 "[Socket]\nListenStream=127.0.0.1:0\n"
                                 "TriggerLimitBurst=0\n", &unit, &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "TriggerLimitBurst") != NULL);
+
+    NX_CHECK(!parse_socket_text("timeoutbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "TimeoutStartSec=0\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "TimeoutStartSec") != NULL);
 }
 static void nx_test_accept_and_socket_options(void)
 {

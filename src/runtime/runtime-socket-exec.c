@@ -31,9 +31,9 @@ static void sleep_ms(unsigned ms)
     }
 }
 
-static nx_error wait_hook(nx_proc *proc, const char *command)
+static nx_error wait_hook(nx_proc *proc, const char *command, unsigned timeout_ms)
 {
-    uint64_t deadline = now_ms() + SOCKET_EXEC_TIMEOUT_MS;
+    uint64_t deadline = now_ms() + timeout_ms;
     bool killed = false;
 
     while (!nx_proc_poll(proc)) {
@@ -63,20 +63,21 @@ static nx_error wait_hook(nx_proc *proc, const char *command)
     return NX_OK;
 }
 
-static nx_error run_one(const nx_socket_unit *unit, const char *phase, const char *command)
+static nx_error run_one(const nx_socket_unit *unit, const char *phase, const char *command,
+                        unsigned timeout_ms)
 {
     nx_proc proc;
     bool ignore = command[0] == '-';
     nx_error err;
 
     nx_proc_init(&proc);
-    err = nx_proc_spawn(ignore ? command + 1 : command, &proc, SOCKET_EXEC_TIMEOUT_MS);
+    err = nx_proc_spawn(ignore ? command + 1 : command, &proc, timeout_ms);
     if (err != NX_OK) {
         (void)fprintf(stderr, "socket %s '%s': %s\n", phase, unit->name,
                       nx_error_name(err));
         return ignore ? NX_OK : err;
     }
-    err = wait_hook(&proc, command);
+    err = wait_hook(&proc, command, timeout_ms);
     return ignore ? NX_OK : err;
 }
 
@@ -99,9 +100,14 @@ nx_error nx_runtime_run_socket_exec(nx_runtime *runtime, nx_socket_exec_phase ph
     for (i = 0; i < runtime->activation.unit_count; i++) {
         const nx_socket_unit *unit = &runtime->activation.units[i];
         unsigned index = (unsigned)phase;
+        unsigned timeout_sec =
+            (phase == NX_SOCKET_EXEC_START_PRE || phase == NX_SOCKET_EXEC_START_POST)
+                ? unit->timeout_start_sec
+                : unit->timeout_stop_sec;
+        unsigned timeout_ms = timeout_sec == 0 ? SOCKET_EXEC_TIMEOUT_MS : timeout_sec * 1000u;
 
         for (j = 0; j < unit->exec_command_count[index]; j++) {
-            nx_error err = run_one(unit, phase_name, unit->exec_commands[index][j]);
+            nx_error err = run_one(unit, phase_name, unit->exec_commands[index][j], timeout_ms);
 
             if (err != NX_OK) {
                 (void)snprintf(runtime->last_error, sizeof(runtime->last_error),
