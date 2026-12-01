@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -46,6 +47,18 @@ static int write_units(const char *root, bool failing, unsigned timeout_sec)
 static nx_error start_runtime(nx_runtime *runtime, const char *root, const char *state,
                               const char *control);
 
+static int helper_write_argv0(const char *path, const char *argv0)
+{
+    FILE *f = fopen(path, "w");
+
+    if (f == NULL) {
+        return 0;
+    }
+    (void)fprintf(f, "%s", argv0);
+    (void)fclose(f);
+    return 1;
+}
+
 static void nx_test_socket_exec_prefixes(void)
 {
     char root[256];
@@ -54,7 +67,9 @@ static void nx_test_socket_exec_prefixes(void)
     char socket_body[2048];
     char argv0[320];
     char post[320];
+    char exe[512];
     char text[128];
+    ssize_t n;
     nx_runtime runtime;
     FILE *f;
 
@@ -62,6 +77,9 @@ static void nx_test_socket_exec_prefixes(void)
         NX_CHECK(false);
         return;
     }
+    n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    NX_REQUIRE(n > 0);
+    exe[n] = '\0';
     (void)snprintf(state, sizeof(state), "%s/state", root);
     (void)snprintf(control, sizeof(control), "%s/control.sock", state);
     (void)snprintf(argv0, sizeof(argv0), "%s/argv0", root);
@@ -70,9 +88,9 @@ static void nx_test_socket_exec_prefixes(void)
                             "[Service]\nType=simple\nExecStart=/bin/true\n"));
     (void)snprintf(socket_body, sizeof(socket_body),
                    "[Socket]\nListenStream=%s/app.sock\nService=app\n"
-                   "ExecStartPre=@/bin/sh custom0 -c 'printf %%s \"$0\" > %s'\n"
+                   "ExecStartPre=@%s custom0 --write-argv0 %s\n"
                    "ExecStartPost=:printf '%%s\\n' \"$HOME\" > %s\n",
-                   root, argv0, post);
+                   root, exe, argv0, post);
     NX_REQUIRE(nx_tmp_write(root, "app.socket", socket_body));
     NX_REQUIRE_INT(start_runtime(&runtime, root, state, control), NX_OK);
     f = fopen(argv0, "r");
@@ -205,8 +223,11 @@ static void nx_test_socket_exec_timeout(void)
     nx_runtime_close(&runtime);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc >= 3 && strcmp(argv[1], "--write-argv0") == 0) {
+        return helper_write_argv0(argv[2], argv[0]) ? 0 : 1;
+    }
     NX_TEST_BEGIN();
     NX_RUN(nx_test_socket_exec_order);
     NX_RUN(nx_test_socket_exec_prefixes);
