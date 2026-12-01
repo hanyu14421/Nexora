@@ -365,6 +365,72 @@ static void nx_test_dependency_suffix_normalization(void)
     NX_CHECK_STR(unit.requires[3], "job.timer");
 }
 
+
+static void nx_test_environment_file_and_optional_cwd(void)
+{
+    char dir[256];
+    char envfile[384];
+    char text[768];
+    char unitpath[512];
+    nx_unit unit;
+    nx_unit_diag diag;
+
+    if (!nx_tmp_make(dir, sizeof(dir), "envfile")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(envfile, sizeof(envfile), "%s/service.env", dir);
+    NX_CHECK(nx_tmp_write(dir, "service.env",
+                          "# comment\n"
+                          "BASE=/srv\n"
+                          "DUP=file-first\n"
+                          "DUP=file-last\n"
+                          "EMPTY=\n"
+                          " SPACED = padded \n"));
+    (void)snprintf(text, sizeof(text),
+                   "[Service]\n"
+                   "ExecStart=/bin/true\n"
+                   "EnvironmentFile=%s\n"
+                   "Environment=EXPLICIT=1\n"
+                   "Environment=DUP=explicit\n"
+                   "WorkingDirectory=-%s/missing\n",
+                   envfile, dir);
+    NX_CHECK(nx_tmp_write(dir, "env.service", text));
+    (void)snprintf(unitpath, sizeof(unitpath), "%s/env.service", dir);
+    NX_CHECK_INT(nx_unit_parse_file(unitpath, &unit, &diag), NX_OK);
+    NX_CHECK_INT(unit.environment_file_count, 1);
+    NX_CHECK_INT(unit.environment_count, 5);
+    NX_CHECK_STR(unit.environment[0], "BASE=/srv");
+    NX_CHECK_STR(unit.environment[1], "DUP=explicit");
+    NX_CHECK_STR(unit.environment[2], "EMPTY=");
+    NX_CHECK_STR(unit.environment[3], "SPACED=padded");
+    NX_CHECK_STR(unit.environment[4], "EXPLICIT=1");
+    NX_CHECK(unit.has_working_directory);
+    NX_CHECK(unit.working_directory_optional);
+    NX_CHECK(strstr(unit.working_directory, "/missing") != NULL);
+
+    (void)snprintf(text, sizeof(text),
+                   "[Service]\nExecStart=/bin/true\nEnvironmentFile=-/definitely/not/here.env\n");
+    NX_CHECK(parse_text_as("envoptional", text, &unit, &diag));
+    NX_CHECK_INT(unit.environment_count, 0);
+
+    (void)snprintf(text, sizeof(text),
+                   "[Service]\nExecStart=/bin/true\nEnvironmentFile=/definitely/not/here.env\n");
+    NX_CHECK(!parse_text_as("envmissing", text, &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "EnvironmentFile") != NULL);
+
+    (void)snprintf(text, sizeof(text),
+                   "[Service]\nExecStart=/bin/true\nWorkingDirectory=-relative\n");
+    NX_CHECK(!parse_text_as("cwdoptionalbad", text, &unit, &diag));
+
+    (void)snprintf(envfile, sizeof(envfile), "%s/bad.env", dir);
+    NX_CHECK(nx_tmp_write(dir, "bad.env", "NO_EQUALS\n"));
+    (void)snprintf(text, sizeof(text),
+                   "[Service]\nExecStart=/bin/true\nEnvironmentFile=%s\n", envfile);
+    NX_CHECK(!parse_text_as("envbadline", text, &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "KEY=VALUE") != NULL);
+}
+
 static void nx_test_load_dir_reports_filename(void)
 {
     char dir[256];
@@ -396,6 +462,7 @@ int main(void)
     NX_RUN(nx_test_lifecycle_section);
     NX_RUN(nx_test_shared_syntax_lexer);
     NX_RUN(nx_test_dependency_suffix_normalization);
+    NX_RUN(nx_test_environment_file_and_optional_cwd);
     NX_RUN(nx_test_load_dir_reports_filename);
     NX_TEST_END();
 }

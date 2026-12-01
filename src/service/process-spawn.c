@@ -4,6 +4,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -85,7 +86,9 @@ nx_error nx_proc_apply_options(const nx_proc_spawn_options *options)
             return NX_ERR_INVALID_ARGUMENT;
         }
         if (chdir(options->working_directory) != 0) {
-            return NX_ERR_IO;
+            if (!(options->working_directory_optional && errno == ENOENT)) {
+                return NX_ERR_IO;
+            }
         }
     }
     if (options->has_umask) {

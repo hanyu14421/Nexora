@@ -29,6 +29,8 @@ extern "C" {
 #define NX_UNIT_CGROUP_MAX 256
 #define NX_UNIT_ENV_MAX 16
 #define NX_UNIT_ENV_ITEM_MAX 256
+#define NX_UNIT_ENV_FILE_MAX 4
+#define NX_UNIT_ENV_FILE_PATH_MAX 256
 #define NX_UNIT_CWD_MAX 256
 #define NX_UNIT_DEPS_MAX 8
 /* FHS-style service PATH; sbin included because unit commands often need it. */
@@ -72,8 +74,16 @@ typedef struct {
      * exec. Keys are validated; values are literal, with no shell expansion. */
     char environment[NX_UNIT_ENV_MAX][NX_UNIT_ENV_ITEM_MAX];
     size_t environment_count;
+    /* EnvironmentFile= paths are read at parse time. Values from files rank
+     * below explicit Environment= entries; a leading '-' makes a missing file
+     * optional. Paths are absolute and are never shell-expanded. */
+    char environment_file[NX_UNIT_ENV_FILE_MAX][NX_UNIT_ENV_FILE_PATH_MAX];
+    bool environment_file_optional[NX_UNIT_ENV_FILE_MAX];
+    int environment_file_line[NX_UNIT_ENV_FILE_MAX];
+    size_t environment_file_count;
     char working_directory[NX_UNIT_CWD_MAX];
     bool has_working_directory;
+    bool working_directory_optional;
     bool has_umask;
     unsigned umask;
     bool has_exec_stop;

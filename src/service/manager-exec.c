@@ -32,6 +32,7 @@ void nx_mgr_exec_options(const nx_unit *unit, nx_proc_spawn_options *options)
     }
     if (unit->has_working_directory) {
         options->working_directory = unit->working_directory;
+        options->working_directory_optional = unit->working_directory_optional;
     }
     options->has_umask = unit->has_umask;
     options->umask = unit->umask;

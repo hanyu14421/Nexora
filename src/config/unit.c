@@ -2,6 +2,7 @@
 
 #include "nexora/config/unit.h"
 #include "nexora/config/unit_syntax.h"
+#include "nexora/config/env_file.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -291,7 +292,7 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_unit *
         return NX_ERR_PARSE;
     }
     (void)source;
-    return NX_OK;
+    return nx_unit_load_environment_files(unit, diag);
 }
 
 static void name_from_path(const char *path, char *name, size_t cap)

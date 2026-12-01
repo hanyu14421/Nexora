@@ -225,6 +225,35 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
     if (strcmp(key, "Environment") == 0) {
         return add_environment(unit, value, line, diag);
     }
+    if (strcmp(key, "EnvironmentFile") == 0) {
+        const char *path = value;
+        bool optional = false;
+        size_t n;
+
+        if (unit->environment_file_count >= NX_UNIT_ENV_FILE_MAX) {
+            diag_set(diag, line, "too many EnvironmentFile= entries (limit 4)");
+            return NX_ERR_PARSE;
+        }
+        if (*path == '-') {
+            optional = true;
+            path++;
+        }
+        if (*path != '/' || strchr(path, '\n') != NULL || strchr(path, '\r') != NULL ||
+            strchr(path, '"') != NULL || strchr(path, '\'') != NULL) {
+            diag_set(diag, line, "EnvironmentFile= expects an absolute path");
+            return NX_ERR_PARSE;
+        }
+        n = strlen(path);
+        if (n == 0 || n >= NX_UNIT_ENV_FILE_PATH_MAX) {
+            diag_set(diag, line, "EnvironmentFile= path is too long");
+            return NX_ERR_PARSE;
+        }
+        memcpy(unit->environment_file[unit->environment_file_count], path, n + 1u);
+        unit->environment_file_optional[unit->environment_file_count] = optional;
+        unit->environment_file_line[unit->environment_file_count] = line;
+        unit->environment_file_count++;
+        return NX_OK;
+    }
     if (strcmp(key, "WorkingDirectory") == 0) {
         if (seen->working_directory) {
             diag_set(diag, line, "duplicate WorkingDirectory");
@@ -233,11 +262,17 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
         {
             char expanded[NX_UNIT_CWD_MAX];
             const char *entries[NX_UNIT_ENV_MAX];
+            const char *path = value;
+            bool optional = false;
             size_t i;
             for (i = 0; i < unit->environment_count; i++) {
                 entries[i] = unit->environment[i];
             }
-            if (nx_env_expand(value, expanded, sizeof(expanded), line, entries,
+            if (*path == '-') {
+                optional = true;
+                path++;
+            }
+            if (nx_env_expand(path, expanded, sizeof(expanded), line, entries,
                               unit->environment_count, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
@@ -249,6 +284,7 @@ nx_error nx_unit_handle_service_key(const char *key, const char *value, int line
             }
             seen->working_directory = true;
             unit->has_working_directory = true;
+            unit->working_directory_optional = optional;
             nx_syntax_copy_value(unit->working_directory, sizeof(unit->working_directory),
                                  expanded);
         }
