@@ -173,6 +173,7 @@ target_compile_definitions(test_socket_accept PRIVATE
                            NX_ECHO_HELPER="$<TARGET_FILE:nx_test_echo_service>"
                            NX_CONN_HELPER="$<TARGET_FILE:nx_test_conn_service>")
 add_dependencies(test_socket_accept nx_test_echo_service nx_test_conn_service)
+nx_add_test(test_socket_accept_source integration/test_socket_accept_source.c nexora_activation)
 
 # Timer parser/calendar and real-process trigger tests.
 nx_add_test(test_cgroup_mount unit/test_cgroup_mount.c nexora_environment)

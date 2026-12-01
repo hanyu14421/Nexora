@@ -103,7 +103,8 @@ static void nx_test_socket_options(void)
                                "Priority=6\nIPTOS=16\nIPTTL=64\nMark=42\n"
                                "KeepAlive=yes\nKeepAliveTimeSec=30\n"
                                "KeepAliveIntervalSec=5\nKeepAliveCount=4\n"
-                               "DeferAcceptSec=10\nAccept=yes\n", &unit, &diag));
+                               "DeferAcceptSec=10\nAccept=yes\n"
+                               "MaxConnectionsPerSource=2\n", &unit, &diag));
     NX_CHECK_STR(unit.bind_to_device, "lo");
     NX_CHECK_INT(unit.receive_buffer, 65536);
     NX_CHECK_INT(unit.send_buffer, 131072);
@@ -116,6 +117,7 @@ static void nx_test_socket_options(void)
     NX_CHECK_INT(unit.keep_alive_count, 4);
     NX_CHECK(unit.defer_accept_set);
     NX_CHECK_INT(unit.defer_accept_sec, 10);
+    NX_CHECK_INT(unit.max_connections_per_source, 2);
     NX_CHECK(parse_socket_text("unixopts",
                                "[Socket]\nListenStream=/tmp/nexora-owner.sock\n"
                                "SocketUser=root\nSocketGroup=root\n"
@@ -162,6 +164,12 @@ static void nx_test_socket_options(void)
                                 "[Socket]\nListenStream=127.0.0.1:0\n"
                                 "DeferAcceptSec=5\n", &unit, &diag));
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "requires Accept=yes") != NULL);
+
+    NX_CHECK(!parse_socket_text("sourcebad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "MaxConnectionsPerSource=2\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "MaxConnectionsPerSource= requires")
+            != NULL);
 }
 static void nx_test_accept_and_socket_options(void)
 {

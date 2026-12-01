@@ -5,7 +5,9 @@
 #include "activation-poll.h"
 #include "socket-internal.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -26,6 +28,43 @@ static int accept_connection(int fd)
         return accept_hook(fd);
     }
     return accept4(fd, NULL, NULL, SOCK_CLOEXEC);
+}
+
+static void peer_identity(int fd, char *out, size_t cap)
+{
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof(ss);
+
+    out[0] = '\0';
+    if (getpeername(fd, (struct sockaddr *)(void *)&ss, &len) != 0) {
+        return;
+    }
+    if (ss.ss_family == AF_UNIX) {
+        struct ucred cred;
+        socklen_t cred_len = sizeof(cred);
+
+        if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) == 0) {
+            (void)snprintf(out, cap, "unix:%d:%u:%u", (int)cred.pid, cred.uid, cred.gid);
+        }
+        return;
+    }
+    if (ss.ss_family == AF_INET) {
+        char address[INET_ADDRSTRLEN];
+
+        if (inet_ntop(AF_INET, &((struct sockaddr_in *)(void *)&ss)->sin_addr, address,
+                      sizeof(address)) != NULL) {
+            (void)snprintf(out, cap, "inet:%s", address);
+        }
+        return;
+    }
+    if (ss.ss_family == AF_INET6) {
+        char address[INET6_ADDRSTRLEN];
+
+        if (inet_ntop(AF_INET6, &((struct sockaddr_in6 *)(void *)&ss)->sin6_addr, address,
+                      sizeof(address)) != NULL) {
+            (void)snprintf(out, cap, "inet6:%s", address);
+        }
+    }
 }
 
 static void set_error(nx_activation *act, const char *fmt, ...)
@@ -56,6 +95,7 @@ nx_error nx_socket_endpoint_request(nx_activation *act, size_t i, nx_activation_
         return NX_ERR_INVALID_ARGUMENT;
     }
     rt = &act->sockets[i];
+    req->peer[0] = '\0';
     (void)snprintf(req->service, sizeof(req->service), "%s", rt->service);
     if (rt->accept) {
         int conn = accept_connection(rt->fd);
@@ -84,6 +124,8 @@ nx_error nx_socket_endpoint_request(nx_activation *act, size_t i, nx_activation_
         req->fds[0] = conn;
         req->fd_count = 1;
         req->max_handlers = rt->max_connections;
+        req->max_handlers_per_source = rt->max_connections_per_source;
+        peer_identity(conn, req->peer, sizeof(req->peer));
         (void)snprintf(req->log_dir, sizeof(req->log_dir), "%s", rt->log_dir);
         (void)snprintf(req->names[0], NX_SOCKET_NAME_MAX, "%s", rt->fd_name);
         act->poll_cursor = (i + 1) % act->socket_count;

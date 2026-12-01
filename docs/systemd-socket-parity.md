@@ -39,7 +39,7 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 | listen 类型 | TCP/Unix stream、TCP/Unix datagram、Unix sequential packet、FIFO、netlink、special | 补 socket 选项和特殊地址形式 |
 | 多地址 | 每 unit 最多 4 个 endpoint，全局 16 | 对齐 systemd 的多 listen 地址与动态容量 |
 | Accept=no | 同 service 的 listener `dup()` 后交付 | 保留；补齐 fd 名称、顺序和激活协议 |
-| Accept=yes | 每事件 accept 一个，交 Manager 起 handler | 补齐 per-connection 生命周期、连接对象和上限 |
+| Accept=yes | 每事件 accept 一个，交 Manager 起 handler；总连接数与 per-source 上限已生效，连接带 peer identity | 补齐连接对象、重载与连接级可观测性 |
 | 背压 | Manager handler 计数驱动端点 `PAUSED` | 保留权威计数，增加连接对象级可观测性 |
 | Socket 选项 | Backlog、SocketMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup、Symlinks | 继续补 SELinux、TriggerLimit、完整 `.socket` 指令 |
 | Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-` 前缀 | 补 `@:+!` 等 systemd 前缀与超时控制 |
@@ -115,6 +115,16 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 - 每个指令必须有范围校验、重复检测、冲突检测和错误行号；
 - 配置值进入 runtime/endpoint，不允许 parser 认识但运行时不生效的“装饰性指令”；
 - 增加指令矩阵测试：合法/非法/边界/组合冲突。
+
+### Phase E3a：per-source 连接上限（已完成）
+
+- accept 后采集连接来源：Unix 使用 `SO_PEERCRED`（pid/uid/gid），TCP/IPv4/IPv6 使用对端地址（不含端口）；
+- 来源 identity 随 `nx_activation_packet` 传入 Manager，并保存在 handler 的 connection packet 中，handler 重启后仍保留；
+- `.socket` 新增 `MaxConnectionsPerSource=`（1..1024，要求 `Accept=yes`）；
+- Manager 在起 handler 前同时检查总 `MaxConnections` 与 per-source 计数；超限返回 `NX_ERR_CONFLICT` 并关闭已 accept 的 fd；
+- 计数逻辑拆到 `manager-connection-limit.c`，`manager-instance.c` 保持 600 行内。
+
+测试：`test_socket_config` 覆盖解析与 `Accept=yes` 约束；新增 `test_socket_accept_source` 用两个同源 TCP 连接和 `/bin/sleep` handler 验证第二个 handler 被 per-source 上限拒绝。全量 97/97、ASan 97/97 通过。
 
 ### Phase E3：Accept=yes 连接对象
 

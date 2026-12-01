@@ -404,6 +404,7 @@ static void nx_test_accept_connection_limit(void)
     nx_activation_close(&act);
 }
 
+
 static void nx_test_two_accept_services_each_limit_one(void)
 {
     char root[256];

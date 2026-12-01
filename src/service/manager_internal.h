@@ -5,6 +5,10 @@
 #include "nexora/service/dependency.h"
 #include "nexora/service/manager.h"
 
+nx_instance *nx_mgr_free_instance_slot(nx_manager *mgr);
+int nx_mgr_connection_limit_reason(const nx_manager *mgr, const char *service,
+                                   const nx_activation_packet *packet, unsigned limit);
+
 uint64_t nx_mgr_now_ms(void);
 void nx_mgr_set_reason(nx_service *svc, const char *reason);
 bool nx_mgr_set_state(nx_service *svc, nx_service_state to, const char *reason);

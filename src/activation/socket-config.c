@@ -27,6 +27,7 @@ typedef struct {
     bool accept;
     bool description;
     bool max_connections;
+    bool max_connections_per_source;
     bool handoff;
     bool fd_name;
     bool reuse_port;
@@ -301,6 +302,16 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             }
             seen.max_connections = true;
             unit->max_connections = v;
+        } else if (strcmp(key, "MaxConnectionsPerSource") == 0) {
+            unsigned v = 0;
+            if (seen.max_connections_per_source ||
+                !parse_unsigned(value, NX_SOCKET_PER_SOURCE_MAX, &v) || v == 0) {
+                diag_set(diag, lineno,
+                         "invalid or duplicate MaxConnectionsPerSource (1..1024)");
+                return NX_ERR_PARSE;
+            }
+            seen.max_connections_per_source = true;
+            unit->max_connections_per_source = v;
         } else if (strcmp(key, "Handoff") == 0) {
             if (seen.handoff || (strcmp(value, "systemd") != 0 && strcmp(value, "s6") != 0)) {
                 diag_set(diag, lineno, "invalid or duplicate Handoff (systemd|s6)");
@@ -410,6 +421,10 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
     }
     if (seen.max_connections && !unit->accept) {
         diag_set(diag, 0, "MaxConnections= requires Accept=yes");
+        return NX_ERR_PARSE;
+    }
+    if (seen.max_connections_per_source && !unit->accept) {
+        diag_set(diag, 0, "MaxConnectionsPerSource= requires Accept=yes");
         return NX_ERR_PARSE;
     }
     if (unit->broadcast && count_kind(unit, NX_SOCKET_KIND_DATAGRAM) == 0) {

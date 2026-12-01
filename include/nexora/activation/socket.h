@@ -37,6 +37,7 @@ extern "C" {
 #define NX_SOCKET_MAX 16
 #define NX_SOCKET_NAME_MAX 48
 #define NX_SOCKET_CONNECTION_MAX 8
+#define NX_SOCKET_PER_SOURCE_MAX 1024
 #define NX_SOCKET_ADDR_MAX 256
 #define NX_SOCKET_INDEX_NONE ((size_t)-1)
 
@@ -135,6 +136,7 @@ typedef struct {
     bool accept;
     nx_fd_layout layout; /* descriptor layout for Accept=yes */
     unsigned max_connections;
+    unsigned max_connections_per_source; /* 0 = unlimited */
     char fd_name[NX_SOCKET_NAME_MAX];
     bool reuse_port;
     bool keep_alive;
@@ -169,6 +171,7 @@ typedef struct {
     bool accept;
     nx_fd_layout layout;
     unsigned max_connections;
+    unsigned max_connections_per_source; /* 0 = unlimited */
     char fd_name[NX_SOCKET_NAME_MAX];
     char log_dir[NX_SOCKET_ADDR_MAX];
     bool owns_path; /* BIND created the Unix path; unlink it on close */

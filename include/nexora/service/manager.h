@@ -311,6 +311,7 @@ typedef struct {
     /* Accept=yes packet: one connection descriptor plus layout/log policy.
      * The manager owns the descriptor and reuses it across restarts. */
     nx_activation_packet connection;
+    char peer[NX_ACTIVATION_PEER_MAX];
     char log_path[512];
     bool restart_pending;
     uint64_t restart_at_ms;
