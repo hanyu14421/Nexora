@@ -18,6 +18,11 @@ fuzz_specs = [
   ['nx-fuzz-recovery-requests', '../../fuzz/recovery_requests.c', dep_runtime, []],
   ['nx-fuzz-manager-tokens', '../../fuzz/manager_tokens.c', dep_service, [inc_service]],
   ['nx-fuzz-manager-policy', '../../fuzz/manager_policy.c', dep_service, [inc_service]],
+  ['nx-fuzz-env-expand', '../../fuzz/env_expand.c', dep_service, []],
+  ['nx-fuzz-unit-directory', '../../fuzz/unit_directory.c', dep_service, []],
+  ['nx-fuzz-dependency-graph', '../../fuzz/dependency_graph.c', dep_service, []],
+  ['nx-fuzz-socket-config', '../../fuzz/socket_config.c', dep_activation, []],
+  ['nx-fuzz-timer-config', '../../fuzz/timer_config.c', dep_timer, []],
 ]
 
 foreach spec : fuzz_specs

@@ -43,6 +43,19 @@ as PID 1 or performs host-level lifecycle operations.
   registry without spawning services. It covers batch-close atomicity,
   generation invalidation, pending/terminal delivery, ACK/retire gap behavior
   and final shutdown sealing.
+- nx-fuzz-env-expand: exercises `nx_env_expand()` with bounded input/output,
+  valid and empty entry tables, and the invalid `NULL` table plus non-zero
+  entry count combination, which must return `NX_ERR_INVALID_ARGUMENT`.
+- nx-fuzz-unit-directory: writes up to four `.service` files into a private
+  temporary directory and drives `nx_unit_load_dir()` with a capacity of four.
+- nx-fuzz-dependency-graph: constructs public `nx_unit` arrays and calls both
+  dependency-plan entry points. Counts 0, 1, 7, 8 and 9 are generated; count 9
+  is only stored in the count field so an overflow must be rejected before
+  the dependency array is read.
+- nx-fuzz-socket-config: parses arbitrary Socket configuration through a
+  private temporary pathname.
+- nx-fuzz-timer-config: parses arbitrary Timer configuration through a private
+  temporary pathname.
 
 The lifecycle target is deterministic model-level stateful fuzzing. The new
 manager target covers pure restart policy and start-limit accounting, not
@@ -83,6 +96,11 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/tests/fuzz/nx-fuzz-recovery-requests fuzz/corpus/recovery -max_len=4096 -timeout=5
     ./build-fuzz/tests/fuzz/nx-fuzz-manager-policy fuzz/corpus/manager-policy -max_len=4096 -timeout=5
     ./build-fuzz/tests/fuzz/nx-fuzz-manager-tokens fuzz/corpus/manager-tokens -max_len=4096 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-env-expand fuzz/corpus/env-expand -max_len=4096 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-unit-directory fuzz/corpus/unit-directory -max_len=4096 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-dependency-graph fuzz/corpus/dependency-graph -max_len=4096 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-socket-config fuzz/corpus/socket-config -max_len=8192 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-timer-config fuzz/corpus/timer-config -max_len=8192 -timeout=5
 
 The `manager-tokens` corpus carries the S1-S15 contract seeds: empty/duplicate
 close, invalid generation, terminal-unacked close, ACK on pending/terminal,

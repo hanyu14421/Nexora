@@ -1,0 +1,1 @@
+$A ${EMPTY:-fallback} $$ HOME
