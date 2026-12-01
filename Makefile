@@ -26,7 +26,7 @@ NX_CMAKE_FLAGS = -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
                  -DNEXORA_SANITIZE=$(SANITIZE) \
                  -DNEXORA_INSTALL_SHUTDOWN_ALIASES=$(INSTALL_SHUTDOWN_ALIASES)
 
-.PHONY: all release debug check check-igr check-all dev install clean distclean configure
+.PHONY: all release debug check check-igr check-scenario check-all dev install clean distclean configure
 
 all:
 	cmake -S . -B $(BUILD_DIR) $(NX_GENERATOR) $(NX_CMAKE_FLAGS)
@@ -44,6 +44,12 @@ check-igr:
 	  -DNEXORA_BUILD_TESTS=ON
 	cmake --build $(BUILD_DIR) --parallel
 	(cd $(BUILD_DIR) && ctest -L integration --output-on-failure -j"$$(nproc)")
+
+check-scenario:
+	cmake -S . -B $(BUILD_DIR) $(NX_GENERATOR) $(NX_CMAKE_FLAGS) \
+	  -DNEXORA_BUILD_TESTS=ON
+	cmake --build $(BUILD_DIR) --parallel
+	(cd $(BUILD_DIR) && ctest -L scenario --output-on-failure -j"$$(nproc)")
 
 check-all:
 	cmake -S . -B $(BUILD_DIR) $(NX_GENERATOR) $(NX_CMAKE_FLAGS) \

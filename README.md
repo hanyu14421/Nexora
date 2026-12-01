@@ -127,10 +127,11 @@ make install                # 安装 5 个发布二进制；默认不安装命�
 `nx-log`、`nx-envinfo` 四个独立包装程序，其余开发前端仍需 `--enable-dev-tools`。测试与发布
 二进制使用同一套 CMake 目标，不维护第二套编译图。
 
-测试套件的两层划分与 dinit 的 `make check` / `make check-igr` 对齐：`check` 跑 unit 标签，
-`check-igr` 跑 integration 标签。与 dinit 把多个测试文件聚合成少数几个测试二进制不同，
-Nexora 保留每个测试文件一个 CTest 可执行文件，失败能直接定位到文件和用例；这是为了适配
-当前以单元/集成边界组织测试的方式。
+测试套件按 CTest 标签分为 unit / integration / scenario 三层：`make check` 跑 unit，
+`make check-igr` 跑 integration，`make check-scenario` 跑跨模块端到端场景，`make check-all`
+跑全部标签。scenario 使用真实 runtime、控制 socket、`nx ctl` 与子进程，验证 unit/integration
+无法单独覆盖的跨模块不变量。与 dinit 把多个测试文件聚合成少数几个测试二进制不同，Nexora
+保留每个测试文件一个 CTest 可执行文件，失败能直接定位到文件和用例。
 
 ### 直接使用 CMake
 
@@ -146,6 +147,7 @@ cmake --build build --parallel
 
 (cd build && ctest -L unit --output-on-failure -j"$(nproc)")
 (cd build && ctest -L integration --output-on-failure -j"$(nproc)")
+(cd build && ctest -L scenario --output-on-failure -j"$(nproc)")
 ```
 
 > 默认 `cmake -S . -B build` 使用 `MinSizeRel` 且不构建测试；上面的 Debug 配置用于开发。
@@ -165,7 +167,7 @@ build/
 └── CMakeFiles/
 ```
 
-`scenario/` 只有出现真实测试并注册 CTest 后才会产生可执行文件。多配置生成器也使用同一套目录。
+`scenario/` 注册 L5 端到端测试。多配置生成器也使用同一套目录。
 切换布局后需删除旧构建目录重新 configure；遗留在根目录的旧二进制不会被自动清理。
 
 可选的静态规则检查：
