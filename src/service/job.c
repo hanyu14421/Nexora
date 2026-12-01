@@ -296,7 +296,7 @@ bool nx_manager_service_busy(const nx_manager *mgr, const char *name)
     if (svc == NULL || svc < mgr->services || (size_t)(svc - mgr->services) >= mgr->count) {
         return false;
     }
-    return svc->conflict_start_pending ||
+    return svc->conflict_start_pending || svc->start_queued ||
            nx_mgr_job_covers(mgr, (size_t)(svc - mgr->services));
 }
 

@@ -771,7 +771,11 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
 - `test_scenario_client_disconnect`（L5，真实 runtime + IPC + Manager）：
   `nx ctl start slow` 在 scripted 服务启动期间被 `SIGKILL`，断言 runtime 仍响应 `ping`、
   start job 继续完成并收敛到 `RUNNING`，随后 stop/shutdown 正常收尾。
-  两个场景共用 `tests/scenario/scenario_runtime.h`：`nx ctl` 等待有 15 秒上限，CTest 为 scenario
+- `test_scenario_start_failure`（L5，真实 runtime + IPC + Manager + 依赖激活）：
+  `root` Requires 的 scripted `dep` 启动即退出 1；断言 `nx ctl start root` 在 5 秒内返回非零、
+  root 从未写入 PID，依赖失败后 runtime 仍响应 `ping`。该场景捕获并固化了“start 失败后
+  `busy=0` 但状态停在 stopped 时，客户端不应继续等满 wait_ms”的行为。
+  三个场景共用 `tests/scenario/scenario_runtime.h`：`nx ctl` 等待有 15 秒上限，CTest 为 scenario
   标签设置 60 秒超时；所有 runtime 启动后的失败路径统一执行有序 shutdown、强制回收和临时目录删除。
 - `test_process`：真实子进程的退出码、进程组信号、组长 zombie 钉住 PGID、确认组消失后才 reap、reaped 后拒绝信号，以及“存活检查与信号投递之间身份丢失”的确定性 kill-hook seam；cgroup 文件契约（空/仅组长/额外成员/不可读/`cgroup.kill`/`cgroup.events`/`cgroup.threads`）、组长已回收但 retained containment 仍有成员时不返回空、`populated 1` 即使直接列表为空也返回 `UNKNOWN`、populated nested child cgroup 不会被误判为空、cgroup 被迁移出后仍用原 PGID 交叉检查、清理失败保留 containment 路径并可重试，以及 containment 下所有 SIGKILL（包括普通退出与 identity-lost）都走 `cgroup.kill`；并用 scan observer 在第一次真实 `/proc` 遍历之后 fork 一个真实组员、第二次真实遍历看到它，验证不会在首次空结果后 reap。
 - `test_restart_dependencies`：依赖失败取消、依赖健康时计划重启、依赖 deadline 晚于依赖者时的等待、依赖 budget 耗尽时取消，以及 `app -> b -> dep` 链逐级等待。
@@ -977,10 +981,11 @@ ERR start req=8 unit=web result=io msg="unit 'web' is not running"
 ```
 
 `start` / `stop` / `restart` 在 IPC 层是异步提交：响应只表示 job 已入队，不等待 Unit 到达最终
-状态。`busy=1` 表示该 Unit 仍被活跃 job 覆盖；`wait_ms` 是由 Unit 超时推导的等待预算，供
-客户端轮询 `status` 使用。`nx ctl` 会持续查询 `status <unit>`，直到 `busy=0` 且到达请求的
-终态（start/restart 为 `running`，stop 为 `stopped`），因此慢启动不会冻结 runtime 的
-socket/timer/IPC 循环。
+状态。`busy=1` 表示该 Unit 仍被活跃 job、待执行 start 或冲突停止后的排队启动覆盖；`wait_ms`
+是由 Unit 超时推导的等待预算，供客户端轮询 `status` 使用。`nx ctl` 会持续查询
+`status <unit>`，直到 `busy=0` 且到达请求的终态（start/restart 为 `running`，stop 为
+`stopped`）；start/restart 在 `busy=0` 后停在 `stopped` 会立即按失败返回，不再等满
+`wait_ms`。因此慢启动不会冻结 runtime 的 socket/timer/IPC 循环。
 
 在 Runtime poll 内启动一个与运行中 Unit 存在 `Conflicts=` 关系的目标时，同样不会同步等待：
 冲突停止先异步入队，目标标记为 `conflict_start_pending`，由后续正常 poll 在冲突释放后继续
