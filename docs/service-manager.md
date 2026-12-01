@@ -289,10 +289,10 @@ handler 保持 active 槽位和连接 fd，不做“伪停止”。
 CLI（前台监督，收到 SIGINT/SIGTERM 后停止全部服务）：
 
 ```bash
-./build/bin/nx-manager /path/to/units list
-./build/bin/nx-manager /path/to/units plan web
-./build/bin/nx-manager /path/to/units start web
-./build/bin/nx-manager /path/to/units run
+./build/tools/nx-manager /path/to/units list
+./build/tools/nx-manager /path/to/units plan web
+./build/tools/nx-manager /path/to/units start web
+./build/tools/nx-manager /path/to/units run
 ```
 
 ## 7. Socket Activation（P1）

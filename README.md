@@ -159,13 +159,14 @@ cmake --build build --parallel
 
 ```text
 build/
-├── bin/      发布二进制和 poweroff/reboot/halt/shutdown 别名
-├── tools/    模块诊断前端（仅 --enable-dev-tools）
+├── bin/      仅 install(TARGETS ...) 的 5 个发布程序和 poweroff/reboot/halt/shutdown 别名
+├── tools/    非安装的模块诊断前端与测试包装（nx-manager、nx-fdholder、nx-log、nx-envinfo 等）
 ├── tests/    unit/、integration/、scenario/、helpers/
 └── CMakeFiles/
 ```
 
 `scenario/` 只有出现真实测试并注册 CTest 后才会产生可执行文件。多配置生成器也使用同一套目录。
+切换布局后需删除旧构建目录重新 configure；遗留在根目录的旧二进制不会被自动清理。
 
 可选的静态规则检查：
 
