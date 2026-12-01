@@ -80,7 +80,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 - 这些上下文同时适用于长驻 Service、`ExecStop`、`ExecReload` 和 `Accept=yes` 的 per-connection handler；它们都走同一个 spawn 实现。
 - 所有 Exec 入口支持前缀 `@`（直接 exec + 自定义 argv[0]）、`:`（禁用 `$` 展开）、`+`/`!`/`!!`（elevated 标记）；`-` 仍只在 socket hook 中表示忽略失败。`@` 要求绝对可执行路径且 token 不含 shell 元字符；`:` 只转义单引号外未转义的 `$`，保留原有 shell 语法。
 - 当前没有 `User=`、`Group=`、namespace 或 capability 降权，普通命令已经以 Manager 权限执行，因此 `+`/`!/!!` 目前不改变实际权限；实现降权路径前不得把它们描述成新的提权保证。
-- 未实现 `User/Group=`、`Nice=`、`StandardOutput/StandardError`。`EnvironmentFile=` 只支持绝对值路径、无引号/无 shell 展开的 `KEY=VALUE` 行。
+- 未实现 `User/Group=`、`Nice=`、`StandardOutput/StandardError`。`EnvironmentFile=` 只支持绝对值路径、无引号/无 shell 展开的 `KEY=VALUE` 行。文件值按字面量保存，不参与解析期变量展开，也不能被同一 Unit 的 `Environment=` / `WorkingDirectory=` 前向引用；需要受控展开时只能直接写入 `Environment=` / `WorkingDirectory=`。
 
 ## 3. 状态机
 
@@ -122,9 +122,11 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
   停止中启动/启动中停止仍通过 `start_queued` / `stop_queued` 保留请求。
 - `nx_manager_start_async()` / `nx_manager_stop_async()` / `nx_manager_restart_async()` 只入队并
   立即返回；restart 先排队 stop，再通过 `start_queued` 在停止结算后启动。
-  `nx_manager_start()` / `nx_manager_stop()` 保留同步兼容语义，内部调用 `nx_mgr_wait_jobs()`
-  驱动同一个 job 队列直到完成。等待预算由活跃 job 中 Unit 的 `TimeoutStartSec` /
-  `TimeoutStopSec` 推导，不再使用固定 120 秒；只有预算耗尽才返回超时。
+  `nx_manager_start()` / `nx_manager_stop()` 保留同步兼容语义，内部只等待覆盖该 target 的
+  job 完成；无关的慢启动/停止仍由 poll 推进，但不会延长本次同步操作的预算。
+  `nx_manager_start_all()` 和计划级调用才使用 `nx_mgr_wait_jobs()` 等待全部活跃 job。
+  等待预算由本次 job 覆盖 Unit 的 `TimeoutStartSec` / `TimeoutStopSec` 推导，不再使用
+  固定 120 秒；只有预算耗尽才返回超时，超时本身不取消仍在推进的 job。
   job 队列上限 `NX_JOB_MAX`，同一 manager 同时活跃的转换超过上限时返回
   `NX_ERR_CONFLICT`，不会静默丢弃请求。
 - **唯一状态所有者**：`nx_service` 和 `nx_instance` 都只嵌入一个 `nx_lifecycle` 记录。
@@ -330,6 +332,10 @@ Accept=no
 - Unix 绝对路径用于 stream/datagram；端口 `0` 由内核分配，测试可用
   `nx_activation_bound_port()` 读取。
 - 每条 Listen 指令最多 4 个地址；一个 Socket Unit 最多 8 个 endpoint，运行时监听器总数最多 16。
+- **FdHolder Lease 契约**：Lease 只保证 Holder 进程运行期间的交付一致性；ACK 丢失、客户端在
+  确认前崩溃、连接断开或 lease 超时都会让条目回滚为可见。`leased/lease_token/lease_ms/lease_seq`
+  只保存在内存，不承诺 Holder 崩溃后的跨进程恢复；需要跨重启事务语义时必须另设持久化协议，
+  不能把当前 lease 当成磁盘事务日志。
 - **统一 endpoint 模型**：一个 `.socket` unit 持有一组 endpoint，每个 endpoint 由
   `source`（`bind` 或 `fdholder`）、`kind`（stream、datagram 或 any）和定位信息组成。
   `ListenStream/ListenDatagram` 产生 `bind` endpoint，`FdHolder/FdHolderId` 在解析末尾产生一个

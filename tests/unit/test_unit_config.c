@@ -386,7 +386,8 @@ static void nx_test_environment_file_and_optional_cwd(void)
                           "DUP=file-first\n"
                           "DUP=file-last\n"
                           "EMPTY=\n"
-                          " SPACED = padded \n"));
+                          " SPACED = padded \n"
+                          "LITERAL=$BASE/literal\n"));
     (void)snprintf(text, sizeof(text),
                    "[Service]\n"
                    "ExecStart=/bin/true\n"
@@ -399,12 +400,13 @@ static void nx_test_environment_file_and_optional_cwd(void)
     (void)snprintf(unitpath, sizeof(unitpath), "%s/env.service", dir);
     NX_CHECK_INT(nx_unit_parse_file(unitpath, &unit, &diag), NX_OK);
     NX_CHECK_INT(unit.environment_file_count, 1);
-    NX_CHECK_INT(unit.environment_count, 5);
+    NX_CHECK_INT(unit.environment_count, 6);
     NX_CHECK_STR(unit.environment[0], "BASE=/srv");
     NX_CHECK_STR(unit.environment[1], "DUP=explicit");
     NX_CHECK_STR(unit.environment[2], "EMPTY=");
     NX_CHECK_STR(unit.environment[3], "SPACED=padded");
-    NX_CHECK_STR(unit.environment[4], "EXPLICIT=1");
+    NX_CHECK_STR(unit.environment[4], "LITERAL=$BASE/literal");
+    NX_CHECK_STR(unit.environment[5], "EXPLICIT=1");
     NX_CHECK(unit.has_working_directory);
     NX_CHECK(unit.working_directory_optional);
     NX_CHECK(strstr(unit.working_directory, "/missing") != NULL);

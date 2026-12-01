@@ -423,6 +423,76 @@ static void nx_test_stop_all_job_full_preserves_state(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+/* A synchronous start/stop must only wait for the job that covers its own
+ * target. Unrelated slow jobs are advanced by poll but must not extend the
+ * synchronous budget or turn a completed operation into a timeout. */
+static void nx_test_sync_wait_is_target_scoped(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    uint64_t begin;
+    uint64_t elapsed;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-target-wait")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "slow.service",
+                          "[Lifecycle]\nKind=scripted\n[Service]\n"
+                          "ExecStart=/bin/sh -c 'sleep 5'\nTimeoutStartSec=6\n"));
+    NX_CHECK(nx_tmp_write(root, "fast.service",
+                          "[Service]\nExecStart=/bin/sleep 30\nTimeoutStopSec=2\n"));
+    NX_CHECK(nx_tmp_write(root, "late.service",
+                          "[Service]\nExecStart=/bin/sleep 30\nTimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&mgr, "fast"), NX_OK);
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "slow", NX_ACTIVATION_EXPLICIT), NX_OK);
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 1);
+
+    begin = now_ms();
+    NX_CHECK_INT(nx_manager_start(&mgr, "late"), NX_OK);
+    elapsed = now_ms() - begin;
+    NX_CHECK_INT(nx_manager_state(&mgr, "late"), NX_SERVICE_RUNNING);
+    NX_CHECK(elapsed < 1200);
+
+    begin = now_ms();
+    NX_CHECK_INT(nx_manager_stop(&mgr, "late"), NX_OK);
+    elapsed = now_ms() - begin;
+    NX_CHECK_INT(nx_manager_state(&mgr, "late"), NX_SERVICE_STOPPED);
+    NX_CHECK(elapsed < 1200);
+    NX_CHECK_INT(nx_manager_stop_async(&mgr, "slow"), NX_OK);
+    NX_CHECK(poll_until(&mgr, "slow", NX_SERVICE_STOPPED, 8000));
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
+/* A wait-budget timeout is an observation deadline, not a cancellation.
+ * The job must stay active and later poll must finish it. */
+static void nx_test_wait_timeout_keeps_job_alive(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-wait-timeout")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "slow.service",
+                          "[Lifecycle]\nKind=scripted\n[Service]\n"
+                          "ExecStart=/bin/sh -c 'sleep 1'\nTimeoutStartSec=3\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start_async(&mgr, "slow", NX_ACTIVATION_EXPLICIT), NX_OK);
+    NX_CHECK_INT(nx_mgr_wait_jobs(&mgr, 100), NX_ERR_TIMEOUT);
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 1);
+    NX_CHECK_INT(nx_manager_state(&mgr, "slow"), NX_SERVICE_STARTING);
+    NX_CHECK(poll_until(&mgr, "slow", NX_SERVICE_RUNNING, 3000));
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 0);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -438,5 +508,7 @@ int main(void)
     NX_RUN(nx_test_duplicate_stop_upgrades_release);
     NX_RUN(nx_test_start_all_job_full_does_not_claim_units);
     NX_RUN(nx_test_stop_all_job_full_preserves_state);
+    NX_RUN(nx_test_sync_wait_is_target_scoped);
+    NX_RUN(nx_test_wait_timeout_keeps_job_alive);
     NX_TEST_END();
 }

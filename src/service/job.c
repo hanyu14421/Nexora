@@ -253,28 +253,13 @@ unsigned nx_mgr_jobs_step(nx_manager *mgr)
 bool nx_mgr_job_covers(const nx_manager *mgr, size_t service_index)
 {
     size_t i;
-    size_t j;
 
     if (mgr == NULL) {
         return false;
     }
     for (i = 0; i < NX_JOB_MAX; i++) {
-        const nx_job *job = &mgr->jobs[i];
-        if (!job->active || job->done) {
-            continue;
-        }
-        if (job->kind == NX_JOB_START) {
-            for (j = 0; j < job->plan.count; j++) {
-                if (job->plan.entries[j].index == service_index) {
-                    return true;
-                }
-            }
-        } else {
-            for (j = 0; j < job->stop_count; j++) {
-                if (job->stop_order[j] == service_index) {
-                    return true;
-                }
-            }
+        if (nx_mgr_job_covers_service(&mgr->jobs[i], service_index)) {
+            return true;
         }
     }
     return false;
@@ -300,34 +285,75 @@ bool nx_manager_service_busy(const nx_manager *mgr, const char *name)
            nx_mgr_job_covers(mgr, (size_t)(svc - mgr->services));
 }
 
-static uint64_t active_job_budget_ms(const nx_manager *mgr)
+uint64_t nx_mgr_job_budget_ms(const nx_manager *mgr, const nx_job *job)
+{
+    uint64_t budget = 5000u;
+    size_t j;
+
+    if (job->kind == NX_JOB_START) {
+        for (j = 0; j < job->plan.count; j++) {
+            size_t idx = job->plan.entries[j].index;
+            if (idx < mgr->count) {
+                budget += (uint64_t)mgr->services[idx].unit.timeout_start_sec * 1000u;
+            }
+        }
+    } else {
+        for (j = 0; j < job->stop_count; j++) {
+            size_t idx = job->stop_order[j];
+            if (idx < mgr->count) {
+                budget += (uint64_t)mgr->services[idx].unit.timeout_stop_sec * 1000u;
+            }
+        }
+    }
+    return budget;
+}
+
+bool nx_mgr_job_covers_service(const nx_job *job, size_t service_index)
+{
+    size_t j;
+
+    if (!job->active || job->done) {
+        return false;
+    }
+    if (job->kind == NX_JOB_START) {
+        for (j = 0; j < job->plan.count; j++) {
+            if (job->plan.entries[j].index == service_index) {
+                return true;
+            }
+        }
+    } else {
+        for (j = 0; j < job->stop_count; j++) {
+            if (job->stop_order[j] == service_index) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+uint64_t nx_mgr_active_job_budget_ms(const nx_manager *mgr)
 {
     uint64_t budget = 0;
     size_t i;
 
     for (i = 0; i < NX_JOB_MAX; i++) {
         const nx_job *job = &mgr->jobs[i];
-
-        if (!job->active || job->done) {
-            continue;
+        if (job->active && !job->done) {
+            budget += nx_mgr_job_budget_ms(mgr, job);
         }
-        budget += 5000u;
-        if (job->kind == NX_JOB_START) {
-            size_t j;
-            for (j = 0; j < job->plan.count; j++) {
-                size_t idx = job->plan.entries[j].index;
-                if (idx < mgr->count) {
-                    budget += (uint64_t)mgr->services[idx].unit.timeout_start_sec * 1000u;
-                }
-            }
-        } else {
-            size_t j;
-            for (j = 0; j < job->stop_count; j++) {
-                size_t idx = job->stop_order[j];
-                if (idx < mgr->count) {
-                    budget += (uint64_t)mgr->services[idx].unit.timeout_stop_sec * 1000u;
-                }
-            }
+    }
+    return budget;
+}
+
+uint64_t nx_mgr_service_job_budget_ms(const nx_manager *mgr, size_t service_index)
+{
+    uint64_t budget = 0;
+    size_t i;
+
+    for (i = 0; i < NX_JOB_MAX; i++) {
+        const nx_job *job = &mgr->jobs[i];
+        if (nx_mgr_job_covers_service(job, service_index)) {
+            budget += nx_mgr_job_budget_ms(mgr, job);
         }
     }
     return budget;
@@ -338,7 +364,7 @@ uint64_t nx_manager_job_wait_ms(const nx_manager *mgr)
     if (mgr == NULL) {
         return 0;
     }
-    return active_job_budget_ms(mgr);
+    return nx_mgr_active_job_budget_ms(mgr);
 }
 
 size_t nx_mgr_jobs_active(const nx_manager *mgr)
@@ -537,30 +563,5 @@ nx_error nx_mgr_enqueue_stop(nx_manager *mgr, const char *name, bool release)
     (void)snprintf(job->target, sizeof(job->target), "%s", name);
     job->deadline_ms = 0;
     collect_stop(mgr, name, visited, job, name);
-    return NX_OK;
-}
-
-nx_error nx_mgr_wait_jobs(nx_manager *mgr, unsigned timeout_ms)
-{
-    uint64_t deadline;
-    uint64_t budget;
-
-    if (mgr == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    if (mgr->in_poll) {
-        return NX_OK;
-    }
-    budget = timeout_ms == 0 ? active_job_budget_ms(mgr) : (uint64_t)timeout_ms;
-    if (budget == 0) {
-        return NX_OK;
-    }
-    deadline = nx_mgr_now_ms() + budget;
-    while (nx_mgr_jobs_active(mgr) > 0) {
-        if (nx_mgr_now_ms() >= deadline) {
-            return NX_ERR_TIMEOUT;
-        }
-        (void)nx_manager_poll(mgr, 2);
-    }
     return NX_OK;
 }

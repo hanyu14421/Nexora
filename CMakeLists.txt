@@ -233,6 +233,7 @@ set(NEXORA_SERVICE_SOURCES
     src/service/scheduler.c
     src/service/manager-plan.c
     src/service/job.c
+    src/service/job-wait.c
     src/service/manager-token.c
     src/service/manager-token-ops.c
     src/service/manager-process.c
