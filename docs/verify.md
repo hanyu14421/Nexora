@@ -10,19 +10,19 @@ Service 的依赖列表可以写 `db`、`db.service`、`web.socket`、`job.timer
 
 ```bash
 # 检查一个目录：所有 *.service / *.socket / *.timer 一起检查，含跨 Unit 关系
-./build/nx verify units/
+./build/bin/nx verify units/
 
 # 检查单个文件
-./build/nx verify units/web.service
+./build/bin/nx verify units/web.service
 
 # 供 CI / 脚本使用：一条 JSON 对象一行，最后一行是 summary
-./build/nx verify units/ --json
+./build/bin/nx verify units/ --json
 
 # 把警告也视为失败
-./build/nx verify units/ --strict
+./build/bin/nx verify units/ --strict
 
 # 先做安全语法纠错，再按修正后的内容检查
-./build/nx verify units/ --fix
+./build/bin/nx verify units/ --fix
 ```
 
 `--fix` 与 `--json` 不能同时使用：JSON 报告是稳定机器接口，自动改写需要单独的人类可读日志。

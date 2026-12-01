@@ -65,7 +65,7 @@ Manager 在加载到结构化 sink 后，为每个受管服务建立两组匿名
 ## 查询日志（`nx logs`）
 
 ```text
-./build/nx logs --file /run/nexora/logs/manager.log [--unit web] [--source socket] \
+./build/bin/nx logs --file /run/nexora/logs/manager.log [--unit web] [--source socket] \
        [--level warn] [--since 2026-11-28T00:00:00] [--until ...] \
        [-n 20] [--follow] [--json]
 

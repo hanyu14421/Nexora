@@ -71,5 +71,5 @@ deadline 范围检查、SETDUMP 整帧校验）在本轮基线与测试中仍然
 
 `.github/workflows/main-ci.yml` 新增 `container-behaviour` 作业（沿用旧项目 `ci.yml` 的思路，
 按本仓库 Debug 构建与测试布局适配）：在 runner 上构建一次，随后在 `ubuntu:24.04` 容器内运行
-`test_real_environment` 与全部 `build/tests/test_*`；退出码 77 记为 notice（明确 SKIP），其它
+`test_real_environment` 与 `build/tests/{unit,integration,scenario}` 下的全部测试程序；退出码 77 记为 notice（明确 SKIP），其它
 非零失败使作业失败，并上传 `container-build.log` / `container-test.log`。

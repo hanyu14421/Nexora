@@ -155,6 +155,18 @@ cmake --build build --parallel
 > 和 `test_log_rotate` 中的权限拒绝用例会自动 skip；这不是失败。CI 还覆盖 Clang 和
 > Ubuntu 22.04/24.04；需要与 CI 一致时可安装 Ninja 并加 `-G Ninja`。
 
+构建产物按用途分目录，不再堆在构建根目录：
+
+```text
+build/
+├── bin/      发布二进制和 poweroff/reboot/halt/shutdown 别名
+├── tools/    模块诊断前端（仅 --enable-dev-tools）
+├── tests/    unit/、integration/、scenario/、helpers/
+└── CMakeFiles/
+```
+
+`scenario/` 只有出现真实测试并注册 CTest 后才会产生可执行文件。多配置生成器也使用同一套目录。
+
 可选的静态规则检查：
 
 ```bash
@@ -167,21 +179,21 @@ bash tools/check-core-boundary.sh
 发布二进制：
 
 ```bash
-./build/nx help
-./build/nx verify units/
-./build/nx verify units/ --fix
-./build/nx-check units/
+./build/bin/nx help
+./build/bin/nx verify units/
+./build/bin/nx verify units/ --fix
+./build/bin/nx-check units/
 
-./build/nx-runtime --unit-dir=units --state-dir=units/.nexora-state
+./build/bin/nx-runtime --unit-dir=units --state-dir=units/.nexora-state
 # PID 1 场景使用专用入口（要求进程 PID=1）
-./build/nx-init --unit-dir=units --state-dir=units/.nexora-state --shutdown=poweroff
-./build/nx ctl --control=units/.nexora-state/control.sock list
-./build/nx ctl --control=units/.nexora-state/control.sock start web
-./build/nx ctl --control=units/.nexora-state/control.sock shutdown poweroff
-./build/poweroff --control=units/.nexora-state/control.sock
-./build/shutdown -r --control=units/.nexora-state/control.sock
-./build/nx-monitor --state-dir=units/.nexora-state --once since=0
-./build/nx logs --unit-dir=units -n 20
+./build/bin/nx-init --unit-dir=units --state-dir=units/.nexora-state --shutdown=poweroff
+./build/bin/nx ctl --control=units/.nexora-state/control.sock list
+./build/bin/nx ctl --control=units/.nexora-state/control.sock start web
+./build/bin/nx ctl --control=units/.nexora-state/control.sock shutdown poweroff
+./build/bin/poweroff --control=units/.nexora-state/control.sock
+./build/bin/shutdown -r --control=units/.nexora-state/control.sock
+./build/bin/nx-monitor --state-dir=units/.nexora-state --once since=0
+./build/bin/nx logs --unit-dir=units -n 20
 ```
 
 `poweroff`、`reboot`、`halt`、`shutdown` 是 `nx ctl shutdown ...` 的构建别名：`shutdown` 默认 `poweroff`，可用 `-p`/`-r`/`-h` 选择动作；它们只提交 NXIPC/1 请求，由 `nx-runtime`/PID 1 完成实际关机。别名默认连 `/run/nexora/control.sock`，可用 `--control`、`--state-dir`、`--unit-dir` 或 `NEXORA_CONTROL` 覆盖。安装别名需显式 opt-in；目标路径已有非 Nexora 文件或符号链接时安装会拒绝覆盖。
@@ -195,13 +207,13 @@ bash tools/check-core-boundary.sh
 模块前端直接由 `nx` 提供，默认构建即可使用，不需要 `make dev`：
 
 ```bash
-./build/nx env --evidence
-./build/nx core
-./build/nx service units list
-./build/nx socket units
-./build/nx timer units state
-./build/nx log --file /tmp/nexora.log --unit web --level warn -n 20
-./build/nx fdholder --help
+./build/bin/nx env --evidence
+./build/bin/nx core
+./build/bin/nx service units list
+./build/bin/nx socket units
+./build/bin/nx timer units state
+./build/bin/nx log --file /tmp/nexora.log --unit web --level warn -n 20
+./build/bin/nx fdholder --help
 ```
 
 `make dev` 仍会生成 `nx-envinfo`、`nx-manager`、`nx-activate`、`nx-timer` 等独立包装程序，
@@ -274,7 +286,7 @@ Service=web
 启动：
 
 ```bash
-./build/nx socket units
+./build/bin/nx socket units
 ```
 
 当前实现覆盖 TCP/UDP、Unix stream/datagram、多个 socket 关联同一 service，以及文档所列的 connection handler、IPv6、fd handoff 和 fdholder 能力子集。
@@ -300,7 +312,7 @@ Unit=backup.service
 运行：
 
 ```bash
-./build/nx timer units ./state
+./build/bin/nx timer units ./state
 ```
 
 当前实现包括相对时间触发、多个 OnCalendar 表达式、日历范围/列表/步长、随机延迟、Persistent stamp、AccuracySec，以及时钟和时区变化处理的已实现子集。
