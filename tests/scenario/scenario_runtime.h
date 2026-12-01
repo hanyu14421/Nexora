@@ -33,7 +33,10 @@
 #define SCENARIO_RUNTIME_REAPED_ELSEWHERE 2
 #define SCENARIO_RUNTIME_FORCED 3
 #define SCENARIO_RUNTIME_WAIT_ERROR 4
-#define SCENARIO_CTL_TIMEOUT 5
+#define SCENARIO_CTL_WAIT_ERROR (-1)
+#define SCENARIO_CTL_SIGNALED (-2)
+#define SCENARIO_CTL_OTHER (-3)
+#define SCENARIO_CTL_TIMEOUT (-5)
 #define SCENARIO_CTL_TIMEOUT_MS 15000u
 
 static inline void wait_ms(unsigned ms)
@@ -83,7 +86,7 @@ static inline int run_ctl(const char *control, const char *extra, char *out, siz
                    control, extra);
     pid = fork();
     if (pid < 0) {
-        return -1;
+        return SCENARIO_CTL_WAIT_ERROR;
     }
     if (pid == 0) {
         int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -110,7 +113,7 @@ static inline int run_ctl(const char *control, const char *extra, char *out, siz
             (void)kill(pid, SIGKILL);
             (void)waitpid(pid, &status, 0);
             (void)remove(path);
-            return -1;
+            return SCENARIO_CTL_WAIT_ERROR;
         }
         wait_ms(100);
     }
@@ -131,7 +134,7 @@ static inline int run_ctl(const char *control, const char *extra, char *out, siz
     if (WIFEXITED(status)) {
         return WEXITSTATUS(status);
     }
-    return WIFSIGNALED(status) ? -2 : -3;
+    return WIFSIGNALED(status) ? SCENARIO_CTL_SIGNALED : SCENARIO_CTL_OTHER;
 }
 
 static inline pid_t run_ctl_child(const char *control, const char *verb, const char *unit)

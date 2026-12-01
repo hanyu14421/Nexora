@@ -70,8 +70,8 @@ static void test_dependency_failure_blocks_start(void)
         (void)clock_gettime(CLOCK_MONOTONIC, &after);
         elapsed_ms = (after.tv_sec - before.tv_sec) * 1000L +
                      (after.tv_nsec - before.tv_nsec) / 1000000L;
-        NX_CHECK(start_rc != 0);
-        NX_CHECK(start_rc != SCENARIO_CTL_TIMEOUT);
+        NX_CHECK_INT(start_rc, 1);
+        NX_CHECK(strstr(out, "unit stopped before reaching running") != NULL);
         NX_CHECK(elapsed_ms < 5000);
     }
     wait_ms(200);
