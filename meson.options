@@ -1,0 +1,10 @@
+option('nx_werror', type: 'boolean', value: true,
+       description: 'Treat compiler warnings as errors')
+option('tests', type: 'boolean', value: false,
+       description: 'Build the unit, integration and scenario test suites')
+option('dev_tools', type: 'boolean', value: false,
+       description: 'Build module-specific diagnostic front ends')
+option('install_shutdown_aliases', type: 'boolean', value: false,
+       description: 'Install poweroff/reboot/halt/shutdown symlinks to nx')
+option('fuzzers', type: 'boolean', value: false,
+       description: 'Build opt-in libFuzzer targets (Clang only)')

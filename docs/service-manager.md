@@ -80,7 +80,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 - 这些上下文同时适用于长驻 Service、`ExecStop`、`ExecReload` 和 `Accept=yes` 的 per-connection handler；它们都走同一个 spawn 实现。
 - 所有 Exec 入口支持前缀 `@`（直接 exec + 自定义 argv[0]）、`:`（禁用 `$` 展开）、`+`/`!`/`!!`（elevated 标记）；`-` 仍只在 socket hook 中表示忽略失败。`@` 要求绝对可执行路径且 token 不含 shell 元字符；`:` 只转义单引号外未转义的 `$`，保留原有 shell 语法。
 - 当前没有 `User=`、`Group=`、namespace 或 capability 降权，普通命令已经以 Manager 权限执行，因此 `+`/`!/!!` 目前不改变实际权限；实现降权路径前不得把它们描述成新的提权保证。
-- 未实现 `User/Group=`、`Nice=`、`StandardOutput/StandardError`。`EnvironmentFile=` 只支持绝对值路径、无引号/无 shell 展开的 `KEY=VALUE` 行。
+- 未实现 `User/Group=`、`Nice=`、`StandardOutput/StandardError`。`EnvironmentFile=` 只支持绝对值路径、无引号/无 shell 展开的 `KEY=VALUE` 行。文件值按字面量保存，不参与解析期变量展开，也不能被同一 Unit 的 `Environment=` / `WorkingDirectory=` 前向引用；需要受控展开时只能直接写入 `Environment=` / `WorkingDirectory=`。
 
 ## 3. 状态机
 
@@ -122,9 +122,11 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
   停止中启动/启动中停止仍通过 `start_queued` / `stop_queued` 保留请求。
 - `nx_manager_start_async()` / `nx_manager_stop_async()` / `nx_manager_restart_async()` 只入队并
   立即返回；restart 先排队 stop，再通过 `start_queued` 在停止结算后启动。
-  `nx_manager_start()` / `nx_manager_stop()` 保留同步兼容语义，内部调用 `nx_mgr_wait_jobs()`
-  驱动同一个 job 队列直到完成。等待预算由活跃 job 中 Unit 的 `TimeoutStartSec` /
-  `TimeoutStopSec` 推导，不再使用固定 120 秒；只有预算耗尽才返回超时。
+  `nx_manager_start()` / `nx_manager_stop()` 保留同步兼容语义，内部只等待覆盖该 target 的
+  job 完成；无关的慢启动/停止仍由 poll 推进，但不会延长本次同步操作的预算。
+  `nx_manager_start_all()` 和计划级调用才使用 `nx_mgr_wait_jobs()` 等待全部活跃 job。
+  等待预算由本次 job 覆盖 Unit 的 `TimeoutStartSec` / `TimeoutStopSec` 推导，不再使用
+  固定 120 秒；只有预算耗尽才返回超时，超时本身不取消仍在推进的 job。
   job 队列上限 `NX_JOB_MAX`，同一 manager 同时活跃的转换超过上限时返回
   `NX_ERR_CONFLICT`，不会静默丢弃请求。
 - **唯一状态所有者**：`nx_service` 和 `nx_instance` 都只嵌入一个 `nx_lifecycle` 记录。
@@ -181,7 +183,7 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
   等待期间忙转。SIGKILL 发送失败时不设置 `exec_stop_kill_sent`，保留待重试状态并记录
   `ExecStop SIGKILL failed; will retry`，后续 poll 重新尝试；只有确认 helper 退出并完成
   reap/containment 清理后才释放监督并进入原服务异步停止。清理失败路径的测试在无可用
-  cgroup 的环境明确返回 `SKIP`（CTest `SKIP_RETURN_CODE 77`），不把未执行分支计为 PASS；
+  cgroup 的环境明确返回 `SKIP`（Meson test 识别的退出码 77），不把未执行分支计为 PASS；
   该用例单独成 test target，不遮蔽其他 ExecStop 用例的正常通过结果。cleanup hook 与
   其 context 由同一把 `atomic_flag` 保护后成对读取，避免并发 setter 下 hook/context 配对
   不一致；该 setter 仍只存在于私有测试接口。
@@ -330,6 +332,10 @@ Accept=no
 - Unix 绝对路径用于 stream/datagram；端口 `0` 由内核分配，测试可用
   `nx_activation_bound_port()` 读取。
 - 每条 Listen 指令最多 4 个地址；一个 Socket Unit 最多 8 个 endpoint，运行时监听器总数最多 16。
+- **FdHolder Lease 契约**：Lease 只保证 Holder 进程运行期间的交付一致性；ACK 丢失、客户端在
+  确认前崩溃、连接断开或 lease 超时都会让条目回滚为可见。`leased/lease_token/lease_ms/lease_seq`
+  只保存在内存，不承诺 Holder 崩溃后的跨进程恢复；需要跨重启事务语义时必须另设持久化协议，
+  不能把当前 lease 当成磁盘事务日志。
 - **统一 endpoint 模型**：一个 `.socket` unit 持有一组 endpoint，每个 endpoint 由
   `source`（`bind` 或 `fdholder`）、`kind`（stream、datagram 或 any）和定位信息组成。
   `ListenStream/ListenDatagram` 产生 `bind` endpoint，`FdHolder/FdHolderId` 在解析末尾产生一个
@@ -780,7 +786,7 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
     触发服务；停止服务后再连接新 `b.sock`，确认新地址触发一次全新的启动并进入 `RUNNING`。
   - 失败回滚：把新地址的父路径改成普通文件，使 bind 失败；断言 `reload-sockets` 返回
     `ERR reload-sockets`，旧 `a.sock` 仍可连接并正常触发服务。
-  四个场景共用 `tests/scenario/scenario_runtime.h`：`nx ctl` 等待有 15 秒上限，CTest 为 scenario
+  四个场景共用 `tests/scenario/scenario_runtime.h`：`nx ctl` 等待有 15 秒上限，Meson 为 scenario
   标签设置 60 秒超时；所有 runtime 启动后的失败路径统一执行有序 shutdown、强制回收和临时目录删除。
 - `test_process`：真实子进程的退出码、进程组信号、组长 zombie 钉住 PGID、确认组消失后才 reap、reaped 后拒绝信号，以及“存活检查与信号投递之间身份丢失”的确定性 kill-hook seam；cgroup 文件契约（空/仅组长/额外成员/不可读/`cgroup.kill`/`cgroup.events`/`cgroup.threads`）、组长已回收但 retained containment 仍有成员时不返回空、`populated 1` 即使直接列表为空也返回 `UNKNOWN`、populated nested child cgroup 不会被误判为空、cgroup 被迁移出后仍用原 PGID 交叉检查、清理失败保留 containment 路径并可重试，以及 containment 下所有 SIGKILL（包括普通退出与 identity-lost）都走 `cgroup.kill`；并用 scan observer 在第一次真实 `/proc` 遍历之后 fork 一个真实组员、第二次真实遍历看到它，验证不会在首次空结果后 reap。
 - `test_restart_dependencies`：依赖失败取消、依赖健康时计划重启、依赖 deadline 晚于依赖者时的等待、依赖 budget 耗尽时取消，以及 `app -> b -> dep` 链逐级等待。

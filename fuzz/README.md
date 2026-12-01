@@ -60,29 +60,29 @@ not an acceptable substitute.
 Use a dedicated Clang build directory. Fuzzing instruments project libraries
 with coverage, ASan and UBSan; do not reuse a normal build tree.
 
-    CC=clang cmake -S . -B build-fuzz -G Ninja \
-      -DCMAKE_BUILD_TYPE=Debug \
-      -DNEXORA_BUILD_TESTS=OFF \
-      -DNEXORA_BUILD_FUZZERS=ON \
-      -DNEXORA_LTO=OFF \
-      -DNEXORA_WERROR=ON
-    cmake --build build-fuzz --target nx-fuzz-unit nx-fuzz-mountinfo nx-fuzz-lifecycle nx-fuzz-timer-transitions nx-fuzz-event-bus nx-fuzz-cgroup nx-fuzz-calendar nx-fuzz-fdholder-wire nx-fuzz-ipc-command nx-fuzz-socket-import nx-fuzz-recovery-requests nx-fuzz-manager-policy nx-fuzz-manager-tokens
+    CC=clang meson setup build-fuzz \
+      --buildtype=debug \
+      -Dtests=false \
+      -Dfuzzers=true \
+      -Db_lto=false \
+      -Dnx_werror=true
+    meson compile -C build-fuzz
 
 ## Run
 
-    ./build-fuzz/nx-fuzz-unit fuzz/corpus/unit -max_len=32768 -timeout=5
-    ./build-fuzz/nx-fuzz-mountinfo fuzz/corpus/mountinfo -max_len=65536 -timeout=5
-    ./build-fuzz/nx-fuzz-lifecycle fuzz/corpus/lifecycle -max_len=4096 -timeout=5
-    ./build-fuzz/nx-fuzz-timer-transitions fuzz/corpus/timer-transitions -max_len=512 -timeout=5
-    ./build-fuzz/nx-fuzz-event-bus fuzz/corpus/event-bus -max_len=4096 -timeout=5
-    ./build-fuzz/nx-fuzz-cgroup fuzz/corpus/cgroup -max_len=65536 -timeout=5
-    ./build-fuzz/nx-fuzz-calendar fuzz/corpus/calendar -max_len=191 -timeout=5
-    ./build-fuzz/nx-fuzz-fdholder-wire fuzz/corpus/fdholder-wire -max_len=4102 -timeout=5
-    ./build-fuzz/nx-fuzz-ipc-command fuzz/corpus/ipc -max_len=511 -timeout=5
-    ./build-fuzz/nx-fuzz-socket-import fuzz/corpus/socket-import -max_len=128 -timeout=5
-    ./build-fuzz/nx-fuzz-recovery-requests fuzz/corpus/recovery -max_len=4096 -timeout=5
-    ./build-fuzz/nx-fuzz-manager-policy fuzz/corpus/manager-policy -max_len=4096 -timeout=5
-    ./build-fuzz/nx-fuzz-manager-tokens fuzz/corpus/manager-tokens -max_len=4096 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-unit fuzz/corpus/unit -max_len=32768 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-mountinfo fuzz/corpus/mountinfo -max_len=65536 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-lifecycle fuzz/corpus/lifecycle -max_len=4096 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-timer-transitions fuzz/corpus/timer-transitions -max_len=512 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-event-bus fuzz/corpus/event-bus -max_len=4096 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-cgroup fuzz/corpus/cgroup -max_len=65536 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-calendar fuzz/corpus/calendar -max_len=191 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-fdholder-wire fuzz/corpus/fdholder-wire -max_len=4102 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-ipc-command fuzz/corpus/ipc -max_len=511 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-socket-import fuzz/corpus/socket-import -max_len=128 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-recovery-requests fuzz/corpus/recovery -max_len=4096 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-manager-policy fuzz/corpus/manager-policy -max_len=4096 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-manager-tokens fuzz/corpus/manager-tokens -max_len=4096 -timeout=5
 
 The `manager-tokens` corpus carries the S1-S15 contract seeds: empty/duplicate
 close, invalid generation, terminal-unacked close, ACK on pending/terminal,

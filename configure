@@ -1,6 +1,6 @@
 #!/bin/sh
 # Nexora's small configure front end, modelled on dinit's ./configure.
-# It writes config.mk; the actual compile graph remains CMake.
+# It writes config.mk; the actual compile graph is Meson.
 set -eu
 
 prefix=/usr/local
@@ -11,7 +11,7 @@ build_dev_tools=OFF
 lto=ON
 sanitize=""
 install_shutdown_aliases=OFF
-generator=
+build_fuzzers=OFF
 
 usage() {
     cat <<'USAGE'
@@ -35,7 +35,8 @@ Generates config.mk for the Nexora Makefile.
                              opt in to installing poweroff/reboot/halt/shutdown symlinks
       --disable-install-shutdown-aliases
                              do not install shutdown aliases [default]
-      --generator=NAME       CMake generator, for example Ninja
+      --enable-fuzzers       build opt-in libFuzzer targets (Clang only)
+      --disable-fuzzers      do not build fuzzers [default]
 USAGE
 }
 
@@ -55,7 +56,8 @@ for arg in "$@"; do
         --sanitize=*) sanitize=${arg#*=} ;;
         --enable-install-shutdown-aliases) install_shutdown_aliases=ON ;;
         --disable-install-shutdown-aliases) install_shutdown_aliases=OFF ;;
-        --generator=*) generator=${arg#*=} ;;
+        --enable-fuzzers) build_fuzzers=ON ;;
+        --disable-fuzzers) build_fuzzers=OFF ;;
         *) echo "configure: unknown option '$arg'" >&2; usage >&2; exit 2 ;;
     esac
 done
@@ -69,7 +71,7 @@ BUILD_DEV_TOOLS := $build_dev_tools
 LTO := $lto
 SANITIZE := $sanitize
 INSTALL_SHUTDOWN_ALIASES := $install_shutdown_aliases
-GENERATOR := $generator
+BUILD_FUZZERS := $build_fuzzers
 MK
 
 echo "configure: wrote config.mk"
