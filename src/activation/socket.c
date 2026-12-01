@@ -200,7 +200,7 @@ static nx_error create_inet(nx_activation *act, const nx_socket_unit *unit, cons
         return NX_ERR_IO;
     }
     {
-        struct sockaddr_storage bound;
+        struct sockaddr_storage bound = {0};
         socklen_t slen = sizeof(bound);
         if (getsockname(fd, (struct sockaddr *)&bound, &slen) != 0) {
             set_error(act, "getsockname failed for %s: %s", addr, strerror(errno));

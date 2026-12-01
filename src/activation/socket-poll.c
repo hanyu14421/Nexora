@@ -32,7 +32,7 @@ static int accept_connection(int fd)
 
 static void peer_identity(int fd, char *out, size_t cap)
 {
-    struct sockaddr_storage ss;
+    struct sockaddr_storage ss = {0};
     socklen_t len = sizeof(ss);
 
     out[0] = '\0';
@@ -139,7 +139,9 @@ nx_error nx_socket_endpoint_request(nx_activation *act, size_t i, nx_activation_
         peer_identity(conn, req->peer, sizeof(req->peer));
         (void)snprintf(req->log_dir, sizeof(req->log_dir), "%s", rt->log_dir);
         (void)snprintf(req->names[0], NX_SOCKET_NAME_MAX, "%s", rt->fd_name);
-        act->poll_cursor = (i + 1) % act->socket_count;
+        if (act->socket_count > 0) {
+            act->poll_cursor = (i + 1) % act->socket_count;
+        }
         *ready = true;
         return NX_OK;
     }

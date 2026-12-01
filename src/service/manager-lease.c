@@ -57,7 +57,6 @@ void nx_mgr_acquire_instance_leases(nx_manager *mgr, nx_instance *inst,
 void nx_mgr_release_instance_leases(nx_manager *mgr, nx_instance *inst)
 {
     size_t i;
-    nx_error first_err = NX_OK;
 
     if (mgr == NULL || inst == NULL || inst->lease_count == 0) {
         return;
@@ -108,12 +107,9 @@ void nx_mgr_release_instance_leases(nx_manager *mgr, nx_instance *inst)
             break;
         }
         if (err != NX_OK) {
-            if (first_err == NX_OK) {
-                first_err = err;
-                (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
-                               "cannot release dependency '%s': stop failed",
-                               dep->unit.name);
-            }
+            (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
+                           "cannot release dependency '%s': stop failed",
+                           dep->unit.name);
             dep->release_pending = true;
             for (size_t j = i; j > 0; j--) {
                 size_t lower = inst->lease_deps[j - 1];

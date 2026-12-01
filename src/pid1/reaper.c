@@ -22,16 +22,20 @@ static size_t reap_other_children(nx_error *result)
     FILE *f;
     long pid;
     size_t count = 0;
-    int rc;
 
     f = fopen("/proc/1/task/1/children", "r");
     if (f == NULL) {
         *result = NX_ERR_IO;
         return 0;
     }
-    while ((rc = fscanf(f, "%ld", &pid)) == 1) {
+    for (;;) {
         int status;
         pid_t reaped;
+        int rc = fscanf(f, "%ld", &pid);
+
+        if (rc != 1) {
+            break;
+        }
 
         if (pid <= 1 || reaper_owned((pid_t)pid, reaper_ctx)) {
             continue;
