@@ -448,7 +448,6 @@ static int follow_file(const nx_log_query *query)
     FILE *file = NULL;
     char *line = NULL;
     size_t cap = 0;
-    ssize_t n;
 
     install_handlers(&old_int, &old_term);
     while (!g_stop) {
@@ -472,7 +471,11 @@ static int follow_file(const nx_log_query *query)
         /* A stdio stream that already hit EOF keeps returning EOF until the
          * indicator is cleared; without this, appends would never appear. */
         clearerr(file);
-        while ((n = getline(&line, &cap, file)) >= 0) {
+        for (;;) {
+            ssize_t got = getline(&line, &cap, file);
+            if (got < 0) {
+                break;
+            }
             if (nx_log_line_matches(query, line)) {
                 emit_line(query, line);
             }

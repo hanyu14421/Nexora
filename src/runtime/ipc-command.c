@@ -212,7 +212,7 @@ static void cmd_control(nx_ipc_server *ipc, nx_ipc_client *client, const char *c
                         const char *name, uint64_t req)
 {
     nx_error err;
-    const char *verb = "unknown";
+    const char *verb;
     bool async = true;
     char key[128];
 
