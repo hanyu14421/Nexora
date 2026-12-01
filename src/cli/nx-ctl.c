@@ -98,15 +98,11 @@ static int wait_fd(int fd, short events, int timeout_ms)
     pfd.revents = 0;
     for (;;) {
         int rc = poll(&pfd, 1, timeout_ms);
-        if (rc > 0) {
-            return pfd.revents;
-        }
+        if (rc > 0) return pfd.revents;
         if (rc == 0 || errno != EINTR) {
             return rc == 0 ? 0 : -1;
         }
-        if (g_stop) {
-            return -1;
-        }
+        if (g_stop) return -1;
     }
 }
 
@@ -376,12 +372,9 @@ static bool wait_async_result(int fd, nx_line_reader *reader, const char *comman
         if (done && busy == 0) {
             return true;
         }
-        if (strcmp(state, "failed") == 0 && busy == 0) {
-            return false;
-        }
-        /* A start/restart that ends in STOPPED without work left has failed:
-         * waiting for RUNNING until the command deadline only hides it. */
-        if (strcmp(command, "stop") != 0 && strcmp(state, "stopped") == 0 && busy == 0) {
+        if (busy == 0 &&
+            (strcmp(state, "failed") == 0 ||
+             (strcmp(command, "stop") != 0 && strcmp(state, "stopped") == 0))) {
             (void)snprintf(err, err_cap, "unit stopped before reaching running");
             return false;
         }
