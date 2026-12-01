@@ -765,6 +765,12 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
   `status` 的 `busy`/终态后再断言；事件序列包含 app；订阅后断连不破坏下一客户端；
   Unix socket 首次连接触发服务、第二次连接在 RUNNING 时去重且 listener 继续；OnActiveSec
   到期时已运行服务 PID 不变；`tmpl@` 模板 Socket 的交叉校验。
+- `test_scenario_runtime_dependency_restart`（L5，真实 runtime + `nx ctl` + IPC + Manager）：
+  `root.service` 通过 `Requires=dep.service` 拉起真实进程；断言 `restart root` 改变 root PID 但保留 dep PID，
+  显式 `stop root` 后不再被需要的 dep 被释放，最后 `shutdown` 让 runtime 退出并删除 control socket。
+- `test_scenario_client_disconnect`（L5，真实 runtime + IPC + Manager）：
+  `nx ctl start slow` 在 scripted 服务启动期间被 `SIGKILL`，断言 runtime 仍响应 `ping`、
+  start job 继续完成并收敛到 `RUNNING`，随后 stop/shutdown 正常收尾。
 - `test_process`：真实子进程的退出码、进程组信号、组长 zombie 钉住 PGID、确认组消失后才 reap、reaped 后拒绝信号，以及“存活检查与信号投递之间身份丢失”的确定性 kill-hook seam；cgroup 文件契约（空/仅组长/额外成员/不可读/`cgroup.kill`/`cgroup.events`/`cgroup.threads`）、组长已回收但 retained containment 仍有成员时不返回空、`populated 1` 即使直接列表为空也返回 `UNKNOWN`、populated nested child cgroup 不会被误判为空、cgroup 被迁移出后仍用原 PGID 交叉检查、清理失败保留 containment 路径并可重试，以及 containment 下所有 SIGKILL（包括普通退出与 identity-lost）都走 `cgroup.kill`；并用 scan observer 在第一次真实 `/proc` 遍历之后 fork 一个真实组员、第二次真实遍历看到它，验证不会在首次空结果后 reap。
 - `test_restart_dependencies`：依赖失败取消、依赖健康时计划重启、依赖 deadline 晚于依赖者时的等待、依赖 budget 耗尽时取消，以及 `app -> b -> dep` 链逐级等待。
 - `test_process_identity`：显式关闭 cgroup，真实 Service 在 `SIGCHLD=SIG_IGN`、`SA_NOCLDWAIT` 与外部 `waitpid` 抢先回收组长时，验证 fallback 下 `identity_lost`、组内后代仍存活、拒绝信号、保持 `has_proc`/非 `STOPPED`，并在后代退出后才释放监督。另用扫描 hook 注入“首次扫描为空、二次扫描出现成员”和“条目不可读”，验证 manager 不在首次空扫描后 reap 或 `STOPPED`。`test_connection_template` 同样在 fallback 下对真实 Handler 做外部抢收和“首次空、二次出现成员”验证，确保实例槽位与连接 fd 不被提前释放；`test_process` 覆盖 `waitpid(EINTR)` 重试、外部回收身份丢失、cgroup 文件契约、真实 fork/`/proc` 二次遍历，以及两次扫描/UNKNOWN 保守判定。

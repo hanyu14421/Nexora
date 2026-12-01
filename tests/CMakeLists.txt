@@ -206,6 +206,19 @@ nx_add_test(test_timer_runtime integration/test_timer_runtime.c nexora_timer)
 nx_add_test(test_timer_runtime_extra integration/test_timer_runtime_extra.c nexora_timer)
 nx_add_test(test_timer_persist_recovery integration/test_timer_persist_recovery.c nexora_timer)
 nx_add_test(test_runtime integration/test_runtime.c nexora_runtime)
+nx_add_test(test_scenario_runtime_dependency_restart
+            scenario/test_scenario_runtime_dependency_restart.c nexora_common)
+target_compile_definitions(test_scenario_runtime_dependency_restart PRIVATE
+    NX_CLI="$<TARGET_FILE:nx>"
+    NX_RUNTIME="$<TARGET_FILE:nx-runtime>")
+add_dependencies(test_scenario_runtime_dependency_restart nx nx-runtime)
+nx_add_test(test_scenario_client_disconnect
+            scenario/test_scenario_client_disconnect.c nexora_common)
+target_compile_definitions(test_scenario_client_disconnect PRIVATE
+    NX_CLI="$<TARGET_FILE:nx>"
+    NX_RUNTIME="$<TARGET_FILE:nx-runtime>")
+add_dependencies(test_scenario_client_disconnect nx nx-runtime)
+
 nx_add_test(test_runtime_recovery integration/test_runtime_recovery.c nexora_runtime)
 nx_add_test(test_runtime_activation_async integration/test_runtime_activation_async.c nexora_runtime)
 nx_add_test(test_socket_connection_object integration/test_socket_connection_object.c nexora_runtime)
