@@ -73,8 +73,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          case "${{ matrix.build_type }}" in
+            Debug) buildtype=debug ;;
+            Release) buildtype=release ;;
+            *) echo "unknown build type: ${{ matrix.build_type }}" >&2; exit 1 ;;
+          esac
           CC=${{ matrix.cc }} meson setup build \
-            --buildtype=${{ matrix.build_type }} \
+            --buildtype=$buildtype \
             -Dnx_werror=true \
             -Db_lto=false \
             -Dtests=true \
