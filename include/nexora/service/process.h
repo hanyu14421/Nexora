@@ -82,9 +82,9 @@ typedef struct {
 
 void nx_proc_init(nx_proc *proc);
 
-/* Run `command` through /bin/sh -c in a new process group. This is the
- * documented ExecStart subset: one shell command line, no shell prefix
- * modifiers. */
+/* Run `command` in a new process group. Ordinary commands use /bin/sh -c;
+ * Exec prefixes '@', ':', '+', '!' and '!!' are parsed before execution.
+ * '@' switches to direct exec with a custom argv[0]. */
 /* Embedding contract: Nexora tracks children by exact PID and prefers a
  * waitable SIGCHLD disposition. If the host uses SIG_IGN/SA_NOCLDWAIT or a
  * broad waitpid(-1), an ECHILD leader is treated as lost identity, never as

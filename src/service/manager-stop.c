@@ -363,6 +363,9 @@ nx_error nx_mgr_stop_with_release_async(nx_manager *mgr, const char *name, bool 
     svc->release_pending = release;
     svc->release_retry_at_ms = 0;
     svc->start_queued = false;
+    /* An explicit stop cancels a pending restart-propagation request for this
+     * unit; restart itself re-marks dependents after this call returns. */
+    svc->restart_after[0] = '\0';
     nx_lifecycle_set_target(&svc->life, NX_TARGET_STOPPED);
     if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
         svc->stop_queued = true;
@@ -438,54 +441,6 @@ nx_error nx_manager_stop(nx_manager *mgr, const char *name)
 nx_error nx_manager_stop_async(nx_manager *mgr, const char *name)
 {
     return nx_mgr_stop_with_release_async(mgr, name, true);
-}
-
-nx_error nx_manager_restart_async(nx_manager *mgr, const char *name)
-{
-    nx_service *svc;
-    nx_error err;
-
-    if (mgr == NULL || name == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    svc = nx_mgr_find_service(mgr, name);
-    if (svc == NULL) {
-        (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "unknown unit '%s'", name);
-        return NX_ERR_NOT_FOUND;
-    }
-    if (nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPED ||
-        (nx_lifecycle_state(&svc->life) == NX_SERVICE_FAILED && !svc->has_proc &&
-         !svc->exec_stop_active && !svc->restart_pending)) {
-        err = nx_manager_start_async(mgr, name, NX_ACTIVATION_EXPLICIT);
-    } else {
-        err = nx_mgr_stop_with_release_async(mgr, name, false);
-        if (err == NX_OK) {
-            svc = nx_mgr_find_service(mgr, name);
-            if (svc != NULL) {
-                svc->start_queued = true;
-                svc->explicit_active = true;
-                svc->release_pending = false;
-                svc->activation_sources |= NX_ACTIVATION_EXPLICIT;
-                nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
-            }
-            nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK, "restart queued");
-        }
-    }
-    return err;
-}
-
-nx_error nx_manager_restart(nx_manager *mgr, const char *name)
-{
-    nx_error err = nx_mgr_stop_with_release(mgr, name, false);
-    nx_error start_err;
-
-    if (err != NX_OK) {
-        return err;
-    }
-    start_err = nx_manager_start(mgr, name);
-    nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, start_err,
-                          start_err == NX_OK ? "restarted" : mgr->last_error);
-    return start_err;
 }
 
 nx_error nx_manager_shutdown(nx_manager *mgr)

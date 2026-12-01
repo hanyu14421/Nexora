@@ -26,7 +26,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 | | `Wants` | 弱依赖，缺失忽略，失败不传播 |
 | | `After` / `Before` | 仅排序，不隐含启动或失败传播 |
 | | `Conflicts` | 同一启动计划内互斥；冲突服务必须先停止并释放全部资源，否则整个启动计划失败 |
-依赖列表中的裸名按 Service 解析：`db` 与 `db.service` 等价，存为 `db`；`web.socket` / `job.timer` 保留后缀，由 `nx-runtime` 注册的 prepared internal 节点满足，作为启动排序屏障。独立 Manager 没有外部激活引擎，遇到这类依赖会在计划阶段报缺失。正式词法见 [Unit 语法规范](unit-syntax.md)。
+依赖列表中的裸名按 Service 解析：`db` 与 `db.service` 等价，存为 `db`；`web.socket` / `job.timer` / `basic.target` 保留后缀，由 `nx-runtime` 注册的 prepared internal（`.target` 为 group）节点满足。`.socket`/`.timer` 的 `[Unit]` 依赖会复制到各自的 prepared 节点；`.target` 自身的 Requires/Wants 进入同一依赖闭包。独立 Manager 没有外部激活引擎，遇到这类依赖会在计划阶段报缺失。正式词法见 [Unit 语法规范](unit-syntax.md)。
 
 | `[Lifecycle]` | `Kind=process` | 一个受监督的长驻进程；exec 握手成功即 ready |
 | | `Kind=scripted` | ExecStart 是有限启动事务；退出 0 即 ready，之后无进程但保持 active，停止时执行 ExecStop（可选） |
@@ -34,9 +34,10 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 | | `Kind=group` | 无进程的聚合单元；启动其依赖闭包，自身 active 到 stop；停止后按 owner 规则释放依赖 |
 | | `Ready=exec\|exit\|immediate` | 可选；必须与 Kind 匹配，错误组合直接解析失败 |
 | `[Service]` | `Type=simple` | 历史等价写法，等价于 `Kind=process`；不能与 `[Lifecycle] Kind=` 同时出现 |
-| | `ExecStart` | 必填，仅一条；经 `/bin/sh -c` 执行 |
+| | `ExecStart` | 必填，仅一条；普通命令经 `/bin/sh -c` 执行，支持 `@` 直接 exec 与 `:+!` 前缀 |
 | | `ExecStop` | 可选，停止前执行；与默认信号共享 `TimeoutStopSec` 预算 |
 | | `ExecReload` | 可选，由 manager 异步监督；不改变生命周期状态，仅进入 `reloading` 相位 |
+| | `restart` 传播 | 停止前捕获活跃 `Requires` 闭包；同步重启逐层恢复，异步重启在直接父节点 RUNNING 后恢复依赖者 |
 | | `Restart` | `no` / `on-failure` / `always` |
 | | `RestartSec` | 重启延迟秒数，默认 1 |
 | | `TimeoutStartSec` | 限制 fork→exec 成功握手的时间，默认 10 |
@@ -50,7 +51,7 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 语法约束：
 
 - 只识别整行注释（`#`、`;`），不支持行内注释；不支持反斜杠续行。
-- 命令原样交给 `/bin/sh -c`，因此 shell 的引号、管道、分号可用；不支持 systemd 的多 `ExecStart` 与 `;` 命令列表语义。
+- 普通命令原样交给 `/bin/sh -c`，因此 shell 的引号、管道、分号可用；`@` 前缀改为直接 exec，不经过 shell，只按 systemd 风格拆分 argv。不支持 systemd 的多 `ExecStart` 与 `;` 命令列表语义。
 - 每个依赖列表最多 8 项，重复项报错；同名 Unit 文件报错。
 - 文件必须是 `*.service`，名字限定为字母、数字、`_ - . @`；`Kind=group` 目前也放在 `*.service` 文件中，作为聚合单元。
 - `Kind=scripted/internal/group` 不允许 `Restart=` 或 `RunInCgroup=`；`internal/group` 不允许任何 `Exec*`。
@@ -76,6 +77,8 @@ Type=notify 就绪协议仍未实现。containment 不是无条件的内核成�
 - `WorkingDirectory=` 支持变量展开，展开结果必须是绝对路径，并且在 exec 前 `chdir` 成功；不存在的目录直接失败。当前不支持 `-` 前缀的“可缺失”语义。
 - `Umask=` 只接受八进制数字，范围 `0000..0777`，在 exec 前应用。
 - 这些上下文同时适用于长驻 Service、`ExecStop`、`ExecReload` 和 `Accept=yes` 的 per-connection handler；它们都走同一个 spawn 实现。
+- 所有 Exec 入口支持前缀 `@`（直接 exec + 自定义 argv[0]）、`:`（禁用 `$` 展开）、`+`/`!`/`!!`（elevated 标记）；`-` 仍只在 socket hook 中表示忽略失败。`@` 要求绝对可执行路径且 token 不含 shell 元字符；`:` 只转义单引号外未转义的 `$`，保留原有 shell 语法。
+- 当前没有 `User=`、`Group=`、namespace 或 capability 降权，普通命令已经以 Manager 权限执行，因此 `+`/`!/!!` 目前不改变实际权限；实现降权路径前不得把它们描述成新的提权保证。
 - 未实现 `EnvironmentFile=`、`User/Group=`、`Nice=`、`StandardOutput/StandardError` 和 `WorkingDirectory=-`。
 
 ## 3. 状态机
@@ -318,7 +321,8 @@ Accept=no
 # LogDirectory=/var/log/nexora/connections
 ```
 
-- `[Unit] Description` 可选；其他 `[Unit]` 指令报错。
+- `[Unit]` 支持 `Description`、`Requires`、`Wants`、`After`、`Before`、`Conflicts`；依赖随
+  prepared `.socket` 节点进入 Manager 依赖图。
 - `ListenStream`：TCP（IPv4/IPv6）或 Unix stream；`ListenDatagram`：UDP（IPv4/IPv6）或 Unix datagram。
 - IPv4 地址形式：`host:port`、`*:port`、裸端口（`INADDR_ANY`）、`localhost:port`；IPv6 必须写成
   `[address]:port`（例如 `[::1]:0`、`[::]:8080`），裸 `::1:80` 会被拒绝并提示需要方括号。
@@ -514,7 +518,7 @@ Runtime 把“等待重新 arm”的 service 存成一个集合，而不是单�
 仍有活动 job 的目标 listener 保持暂停，其他 service 的 listener 继续参与 `poll()`。因此一个
 慢启动不会对无关 Socket 形成队头阻塞，也不会重复消费同一目标已排队的连接。
 
-**不设置 `LISTEN_PID`**：`ExecStart` 统一经 `/bin/sh -c` 执行，真正读取 fd 的可能是 shell 的子进程；
+**不设置 `LISTEN_PID`**：普通 `ExecStart` 经 `/bin/sh -c` 执行，真正读取 fd 的可能是 shell 的子进程；`@` 直接 exec 也不设置，保持统一语义；
 按 systemd 的 PID 校验会拒绝合法的 handoff。本实现的约定是“服务必须直接使用 fd 3 起的环境”，
 需要 PID 级校验的客户端应自行比较而不是依赖 `LISTEN_PID`。
 
@@ -740,6 +744,7 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
 - `test_process`：退出码、信号、进程组存活与非法参数；`test_process_cleanup` 另覆盖 spawn timeout 真实 abort 路径、`cgroup.kill` 失败后进程组 kill、进程组 `ESRCH`/`EPERM` 回退直接子 PID、两种 kill 都 EPERM 时 pending 重试、orphan 记录回收，以及 kill 成功但回收窗口耗尽时保留监督。
 - `test_unit_config`：完整合法 Unit、未知指令拒绝、重复键、缺失 `ExecStart`、非 simple 类型、非法 section、目录加载错误定位；`RunInCgroup` 的空组件、`.`、`..`、尾随 `/` 和控制字符在解析期拒绝；`/` 作为显式 cgroup 根保留，是否唯一可映射由运行时 discovery 决定；`Environment` 的 KEY/VALUE、保留 `LISTEN_*`、大于 63 字节的变量名、PATH 的默认值/显式空值/禁止前向引用、`WorkingDirectory` 绝对路径和 `Umask` 八进制校验。
 - `test_exec_context`（真实子进程）：在 exec 前注入 `FOO/BAR`、切换 `WorkingDirectory`、设置 `Umask=0027`，由子 shell 回读环境、`PWD` 和 `umask`；不存在的 cwd 和保留变量在 handshake 阶段失败且不产生 `RUNNING`；显式空 `PATH` 原样到达子进程；父进程伪造的 `LISTEN_PID` 在有/无 activation fd 时都不会泄漏；NULL options 保持旧的纯继承行为。
+- `test_exec_prefix`（真实子进程与 manager）：parser 覆盖普通命令、`:` 的 `$` 转义/单引号保留、`@` 自定义 argv[0]、拒绝相对路径/缺少 argv0/元字符、`+`/`!`/`!!` 冲突；直接 spawn 验证 argv0 落盘、`:` 不展开环境变量、`+`/`!!` 可执行；manager 级验证 `ExecStart=@...` 与 `ExecStop=:...` 都经过同一入口；socket hook 同样覆盖 `@` 与 `:`。
 - `test_run_in_cgroup`（共享 mountinfo fixture）：v2 绝对路径与相对 single hierarchy 的真实 PID 写入、v1 controller-prefixed 与 controller-alias 绝对路径、关联 mount 相对路径、hybrid 绝对路径优先 v1 namespace 且 v1 mount-root 不匹配或无 v1 mount 时 fail-closed、非默认 mountpoint/mount root、mount root 外路径拒绝、多 hierarchy 相对路径拒绝、截断 self 拒绝、目标缺失、`..`/`.`/目录及 `cgroup.procs` symlink 逃逸拒绝、真实 handshake abort 且初始 kill 未确认时保留 orphan 并由 pending 链回收；所有 fixture 都是合成 cgroup 目录，不声明真实 cgroup 设备验证。
 - `test_dependency`：`Requires` 闭包与层级、`Wants` 缺失忽略、缺失强依赖、环、冲突、`Before/After` 层级。
 - `test_graph`：持久节点/Requires/反向 dependents、图查询 plan、同名 Unit 拒绝、环仍拒绝。
@@ -762,7 +767,7 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
 - `test_process`：真实子进程的退出码、进程组信号、组长 zombie 钉住 PGID、确认组消失后才 reap、reaped 后拒绝信号，以及“存活检查与信号投递之间身份丢失”的确定性 kill-hook seam；cgroup 文件契约（空/仅组长/额外成员/不可读/`cgroup.kill`/`cgroup.events`/`cgroup.threads`）、组长已回收但 retained containment 仍有成员时不返回空、`populated 1` 即使直接列表为空也返回 `UNKNOWN`、populated nested child cgroup 不会被误判为空、cgroup 被迁移出后仍用原 PGID 交叉检查、清理失败保留 containment 路径并可重试，以及 containment 下所有 SIGKILL（包括普通退出与 identity-lost）都走 `cgroup.kill`；并用 scan observer 在第一次真实 `/proc` 遍历之后 fork 一个真实组员、第二次真实遍历看到它，验证不会在首次空结果后 reap。
 - `test_restart_dependencies`：依赖失败取消、依赖健康时计划重启、依赖 deadline 晚于依赖者时的等待、依赖 budget 耗尽时取消，以及 `app -> b -> dep` 链逐级等待。
 - `test_process_identity`：显式关闭 cgroup，真实 Service 在 `SIGCHLD=SIG_IGN`、`SA_NOCLDWAIT` 与外部 `waitpid` 抢先回收组长时，验证 fallback 下 `identity_lost`、组内后代仍存活、拒绝信号、保持 `has_proc`/非 `STOPPED`，并在后代退出后才释放监督。另用扫描 hook 注入“首次扫描为空、二次扫描出现成员”和“条目不可读”，验证 manager 不在首次空扫描后 reap 或 `STOPPED`。`test_connection_template` 同样在 fallback 下对真实 Handler 做外部抢收和“首次空、二次出现成员”验证，确保实例槽位与连接 fd 不被提前释放；`test_process` 覆盖 `waitpid(EINTR)` 重试、外部回收身份丢失、cgroup 文件契约、真实 fork/`/proc` 二次遍历，以及两次扫描/UNKNOWN 保守判定。
-- `test_socket_config`：`.socket` 合法子集、默认值、`[Unit] Description`、`Accept`/`Handoff`/
+- `test_socket_config`：`.socket` 合法子集、默认值、`[Unit]` 依赖、`Accept`/`Handoff`/
   `MaxConnections`/`FileDescriptorName`/socket 选项、`FdHolder`/`FdHolderId`/`LogDirectory`、
   未知指令/section、重复键、非法模式、缺失 Listen、`Accept=yes` 与 datagram/`Handoff` 的冲突。
 - `test_socket_activation`（真实监听器/子进程）：TCP 临时端口、UDP、Unix stream、Unix datagram、
@@ -833,8 +838,9 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
 - `Type=exec/forking/oneshot/notify/dbus`，`RemainAfterExit`，`PIDFile`。
 - systemd 式 job id、generation、事务 merge/replace/isolate/整体回滚；当前只合并同一目标的
   重复 start，并有有界 FIFO job 队列，不提供 `systemctl` 级 job 查询。
-- systemd 的 `MaxConnectionsPerSource`、`PassCredentials`、`SocketUser/SocketGroup`、
-  `DirectoryMode`、`BindDevice`、SELinux 标签。
+- systemd 的 SELinux socket 标签、`Writable`、`SocketProtocol`、USB/message queue/POSIX MQ listener；
+  `MaxConnectionsPerSource`、`PassCredentials/PassSecurity`、`SocketUser/SocketGroup`、
+  `DirectoryMode`、`BindToDevice` 和结构化文件轮转已实现，见支持矩阵。
 - getdump/setdump 受 16 个 fd
   的存储上限约束，不实现原生 daemon 的 1000 fd 规模与多 chunk 大 dump。
 - systemd 完整 unit 模板：持久化的 `foo@<id>.service` unit 文件、`systemctl` 级实例查询、
@@ -888,16 +894,16 @@ IPC 读写/事件下推 → 日志 drain → 有界睡眠。Socket 和 Timer 最
 | --- | --- | --- |
 | Service | SUPPORTED | `[Lifecycle] Kind=process/scripted/internal/group`、Ready 匹配校验、ExecStart/Stop/Reload、Restart、超时、RunInCgroup、启动限额、Environment/WorkingDirectory/Umask |
 | Service | UNSUPPORTED | `Type=notify/forking/oneshot/exec/dbus`、`PIDFile`、`RemainAfterExit`、外部 readiness 协议 |
-| Socket | SUPPORTED | Stream/Datagram、TCP IPv4/IPv6、Unix、多 socket 共享 service、Accept=no/yes、systemd/s6 fd 布局、FdHolder |
-| Socket | UNSUPPORTED | `SocketUser/SocketGroup`、`MaxConnectionsPerSource`、SELinux 标签、原生大 dump |
-| Timer | SUPPORTED | monotonic/realtime 子集、OnBoot/Startup/Active/UnitActive/UnitInactive、Calendar 子集、Persistent、Accuracy、RandomizedDelay、时钟/时区变化 |
+| Socket | SUPPORTED | Stream/Datagram/seqpacket/FIFO/netlink/special、TCP IPv4/IPv6、Unix、Accept=no/yes、连接上限/per-source 上限、systemd/s6 fd 布局、FdHolder、SocketUser/Group、DirectoryMode、PassCredentials/PassSecurity、网络 socket 选项、TriggerLimit、Symlinks |
+| Socket | UNSUPPORTED | SELinux 标签、`Writable`、`SocketProtocol`、USB/message queue/POSIX MQ listener、原生大 dump |
+| Timer | SUPPORTED | monotonic/realtime 子集、OnBoot/Startup/Active/UnitActive/UnitInactive、Calendar 子集、Persistent、Accuracy、RandomizedDelay、时钟/时区变化、`[Unit]` 依赖 |
 | Timer | UNSUPPORTED | `WakeSystem=yes`、命名时区（仅 UTC）、完整 unit remain-active |
-| 依赖 | SUPPORTED | Requires/Wants/After/Before/Conflicts、环检测、层级、失败传播、自动重启、共享依赖 lease/release |
-| 依赖 | UNSUPPORTED | target/isolate、跨 manager 引用、动态新增 Unit |
+| 依赖 | SUPPORTED | Requires/Wants/After/Before/Conflicts、环检测、层级、失败传播、自动重启、共享依赖 lease/release、prepared Socket/Timer/Target 节点 |
+| 依赖 | UNSUPPORTED | isolate、跨 manager 引用、动态新增 Unit |
 | IPC | SUPPORTED | 状态查询、start/stop/restart/reload、事件订阅/重放、SO_PEERCRED、版本、Request ID、长度上限、断连、背压丢弃 |
 | IPC | PARTIAL | 取消只覆盖“尚未执行的客户端请求”；同步 fork/exec 握手期间不能从同一事件循环中断 |
-| 日志 | SUPPORTED | 时间/级别/模块/Unit/PID/事件/结果/Request ID、级别/Unit/模块过滤、实时 drain、丢弃计数 |
-| 日志 | PARTIAL | 文件轮转、外部查询 API、跨进程日志聚合未实现 |
+| 日志 | SUPPORTED | 时间/级别/模块/Unit/PID/事件/结果/Request ID、级别/Unit/模块过滤、实时 drain、丢弃计数、按大小轮转与保留份数 |
+| 日志 | PARTIAL | 外部查询 API、跨进程日志聚合未实现 |
 
 ### 11.3 结构化事件与日志
 
@@ -1062,10 +1068,6 @@ Socket Activation 和 Timer 到期也走运行时异步入口：FD/packet 所有
 `subscribe [since=N]` 持续输出 `EVENT ...`（以及 `EVENT gap`），Ctrl-C/SIGTERM 结束并返回 0；
 `--once` 只输出下一条事件后退出，适合脚本。`since=N` 可重放事件环内的记录，`since=0` 从环中
 最旧一条开始。客户端只消费欢迎帧和事件行，不把事件写回 Manager。
-
-未支持：日志查询（用 `nx logs`）、从客户端启动 runtime 本身、认证代理（仍由 runtime 的
-`SO_PEERCRED` 与 `0600` socket 负责）。`nx ctl` 不格式化或重写 Unit 状态，只透传控制面响应，
-避免在客户端引入第二套状态解释。
 
 ### 11.7 `nx logs` 与 runtime 默认日志
 

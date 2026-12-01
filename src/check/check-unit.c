@@ -13,9 +13,11 @@
 #include "nexora/activation/socket.h"
 #include "nexora/common/io.h"
 #include "nexora/config/unit.h"
+#include "nexora/service/target.h"
 #include "nexora/timer/timer.h"
 
-enum { NX_UNIT_KIND_NONE = 0, NX_UNIT_KIND_SERVICE, NX_UNIT_KIND_SOCKET, NX_UNIT_KIND_TIMER };
+enum { NX_UNIT_KIND_NONE = 0, NX_UNIT_KIND_SERVICE, NX_UNIT_KIND_SOCKET,
+       NX_UNIT_KIND_TIMER, NX_UNIT_KIND_TARGET };
 
 static int unit_kind(const char *path)
 {
@@ -33,6 +35,9 @@ static int unit_kind(const char *path)
     }
     if (n > 6 && strcmp(path + n - 6, ".timer") == 0) {
         return NX_UNIT_KIND_TIMER;
+    }
+    if (n > 7 && strcmp(path + n - 7, ".target") == 0) {
+        return NX_UNIT_KIND_TARGET;
     }
     return NX_UNIT_KIND_NONE;
 }
@@ -87,19 +92,16 @@ static void check_exec_program(nx_check_report *report, const char *file, const 
     }
 }
 
-/* Dependency names may carry a unit type suffix; compare on the stem. */
-static void dep_stem(const char *in, char *out, size_t cap)
+/* Dependency identities keep their type suffix. A bare name means a service;
+ * stripping every suffix would make `foo` depending on `foo.socket` look like
+ * a self-reference even though they are different units. */
+static void dep_identity(const char *in, char *out, size_t cap)
 {
-    size_t n;
+    size_t n = strlen(in);
     size_t cut = 0;
 
-    n = strlen(in);
     if (n > 8 && strcmp(in + n - 8, ".service") == 0) {
         cut = 8;
-    } else if (n > 7 && strcmp(in + n - 7, ".socket") == 0) {
-        cut = 7;
-    } else if (n > 6 && strcmp(in + n - 6, ".timer") == 0) {
-        cut = 6;
     }
     n -= cut;
     if (n >= cap) {
@@ -109,17 +111,36 @@ static void dep_stem(const char *in, char *out, size_t cap)
     out[n] = '\0';
 }
 
-static void check_dep_list(nx_check_report *report, const char *file, const char *unit,
-                           const char *key, const char *flat, size_t count)
+static void unit_identity(int kind, const char *name, char *out, size_t cap)
 {
+    const char *suffix = "";
+
+    if (kind == NX_UNIT_KIND_SOCKET) {
+        suffix = ".socket";
+    } else if (kind == NX_UNIT_KIND_TIMER) {
+        suffix = ".timer";
+    }
+    if (kind == NX_UNIT_KIND_TARGET) {
+        (void)snprintf(out, cap, "%s", name);
+    } else {
+        (void)snprintf(out, cap, "%s%s", name, suffix);
+    }
+}
+
+static void check_dep_list(nx_check_report *report, const char *file, int kind,
+                           const char *unit, const char *key, const char *flat,
+                           size_t count)
+{
+    char self[NX_CHECK_NAME_MAX];
     size_t i;
 
+    unit_identity(kind, unit, self, sizeof(self));
     for (i = 0; i < count; i++) {
-        char stem[NX_CHECK_NAME_MAX];
+        char dep[NX_CHECK_NAME_MAX];
         const char *name = flat + i * (size_t)NX_UNIT_NAME_MAX;
 
-        dep_stem(name, stem, sizeof(stem));
-        if (strcmp(stem, unit) == 0) {
+        dep_identity(name, dep, sizeof(dep));
+        if (strcmp(dep, self) == 0) {
             (void)nx_check_add(report, NX_CHECK_ERROR, file, 0, unit, "Unit", key,
                                "unit references itself in a dependency list",
                                "删除该条目；自依赖无意义且会干扰调度");
@@ -127,28 +148,30 @@ static void check_dep_list(nx_check_report *report, const char *file, const char
     }
 }
 
+static void check_unit_dependencies(nx_check_report *report, const char *file, int kind,
+                                    const char *unit, const char (*requires)[NX_UNIT_NAME_MAX],
+                                    size_t requires_count,
+                                    const char (*wants)[NX_UNIT_NAME_MAX], size_t wants_count,
+                                    const char (*after)[NX_UNIT_NAME_MAX], size_t after_count,
+                                    const char (*before)[NX_UNIT_NAME_MAX], size_t before_count,
+                                    const char (*conflicts)[NX_UNIT_NAME_MAX],
+                                    size_t conflicts_count)
+{
+    check_dep_list(report, file, kind, unit, "Requires", &requires[0][0], requires_count);
+    check_dep_list(report, file, kind, unit, "Wants", &wants[0][0], wants_count);
+    check_dep_list(report, file, kind, unit, "After", &after[0][0], after_count);
+    check_dep_list(report, file, kind, unit, "Before", &before[0][0], before_count);
+    check_dep_list(report, file, kind, unit, "Conflicts", &conflicts[0][0], conflicts_count);
+}
+
 static void check_service(nx_check_report *report, const char *file, const nx_unit *unit)
 {
-    if (unit->requires_count > 0) {
-        check_dep_list(report, file, unit->name, "Requires", &unit->requires[0][0],
-                       unit->requires_count);
-    }
-    if (unit->wants_count > 0) {
-        check_dep_list(report, file, unit->name, "Wants", &unit->wants[0][0],
-                       unit->wants_count);
-    }
-    if (unit->after_count > 0) {
-        check_dep_list(report, file, unit->name, "After", &unit->after[0][0],
-                       unit->after_count);
-    }
-    if (unit->before_count > 0) {
-        check_dep_list(report, file, unit->name, "Before", &unit->before[0][0],
-                       unit->before_count);
-    }
-    if (unit->conflicts_count > 0) {
-        check_dep_list(report, file, unit->name, "Conflicts", &unit->conflicts[0][0],
-                       unit->conflicts_count);
-    }
+    check_unit_dependencies(report, file, NX_UNIT_KIND_SERVICE, unit->name,
+                            unit->requires, unit->requires_count,
+                            unit->wants, unit->wants_count,
+                            unit->after, unit->after_count,
+                            unit->before, unit->before_count,
+                            unit->conflicts, unit->conflicts_count);
     if (unit->kind == NX_UNIT_KIND_PROCESS || unit->kind == NX_UNIT_KIND_SCRIPTED) {
         check_exec_program(report, file, unit->name, "ExecStart", unit->exec_start);
     }
@@ -188,6 +211,12 @@ static void check_socket(nx_check_report *report, const char *file, const nx_soc
     size_t i;
     size_t j;
 
+    check_unit_dependencies(report, file, NX_UNIT_KIND_SOCKET, unit->name,
+                            unit->requires, unit->requires_count,
+                            unit->wants, unit->wants_count,
+                            unit->after, unit->after_count,
+                            unit->before, unit->before_count,
+                            unit->conflicts, unit->conflicts_count);
     if (unit->endpoint_count == 0) {
         (void)nx_check_add(report, NX_CHECK_ERROR, file, 0, unit->name, "Socket", "",
                            "socket unit has no Listen directive",
@@ -217,6 +246,12 @@ static void check_timer(nx_check_report *report, const char *file, const nx_time
                        unit->has_startup || unit->has_active || unit->has_unit_active ||
                        unit->has_unit_inactive || unit->trigger_count > 0;
 
+    check_unit_dependencies(report, file, NX_UNIT_KIND_TIMER, unit->name,
+                            unit->requires, unit->requires_count,
+                            unit->wants, unit->wants_count,
+                            unit->after, unit->after_count,
+                            unit->before, unit->before_count,
+                            unit->conflicts, unit->conflicts_count);
     if (!has_trigger) {
         (void)nx_check_add(report, NX_CHECK_ERROR, file, 0, unit->name, "Timer", "",
                            "timer unit has no trigger",
@@ -233,6 +268,16 @@ static void check_timer(nx_check_report *report, const char *file, const nx_time
                            "Persistent=yes has no effect without an OnCalendar trigger",
                            "删除 Persistent，或补充 OnCalendar");
     }
+}
+
+static void check_target(nx_check_report *report, const char *file, const nx_unit *unit)
+{
+    check_unit_dependencies(report, file, NX_UNIT_KIND_TARGET, unit->name,
+                            unit->requires, unit->requires_count,
+                            unit->wants, unit->wants_count,
+                            unit->after, unit->after_count,
+                            unit->before, unit->before_count,
+                            unit->conflicts, unit->conflicts_count);
 }
 
 void nx_check_service_unit(const nx_unit *unit, const char *file, nx_check_report *report)
@@ -253,6 +298,13 @@ void nx_check_timer_unit(const nx_timer_unit *unit, const char *file, nx_check_r
 {
     if (unit != NULL) {
         check_timer(report, file, unit);
+    }
+}
+
+void nx_check_target_unit(const nx_unit *unit, const char *file, nx_check_report *report)
+{
+    if (unit != NULL) {
+        check_target(report, file, unit);
     }
 }
 
@@ -300,10 +352,21 @@ void nx_check_file(nx_check_report *report, const char *path)
         check_timer(report, path, &unit);
         break;
     }
+    case NX_UNIT_KIND_TARGET: {
+        nx_unit unit;
+        nx_unit_init(&unit);
+        if (nx_target_parse_file(path, &unit, &diag) != NX_OK) {
+            (void)nx_check_add(report, NX_CHECK_ERROR, path, diag.line, unit.name, "", "",
+                               nx_unit_diag_message(&diag), "按报错行修正该 Unit 文件");
+            return;
+        }
+        check_target(report, path, &unit);
+        break;
+    }
     default:
         (void)nx_check_add(report, NX_CHECK_ERROR, path, 0, "", "", "",
-                           "unsupported unit type (expected .service, .socket or .timer)",
-                           "nx verify 只接受上述三种 Unit 文件");
+                           "unsupported unit type (expected .service, .socket, .timer or .target)",
+                           "nx verify 只接受上述四种 Unit 文件");
         break;
     }
 }

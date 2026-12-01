@@ -57,9 +57,19 @@ static void release_from(nx_manager *mgr, const char *name, bool *visited,
             (void)snprintf(msg, sizeof(msg), "releasing dependency '%s'", dep->unit.name);
             nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, dep->unit.name, NX_OK, msg);
         }
-        if (nx_mgr_stop_with_release(mgr, dep->unit.name, false) == NX_OK &&
-            nx_lifecycle_state(&dep->life) == NX_SERVICE_STOPPED) {
+        (void)nx_mgr_stop_with_release(mgr, dep->unit.name, false);
+        if (nx_lifecycle_state(&dep->life) == NX_SERVICE_STOPPED) {
+            /* The stop may have completed but reported an unrelated error
+             * (for example output drain); a STOPPED node no longer owns its
+             * lower dependencies, so release them regardless of that code. */
             release_from(mgr, dep->unit.name, visited, false);
+        } else {
+            /* Internal prepared nodes can reach STOPPED asynchronously after
+             * the synchronous wait returns. Keep the manager-level release
+             * obligation so poll_once() walks this node's lower dependencies
+             * once it actually stops. */
+            dep->release_pending = true;
+            dep->release_retry_at_ms = 0;
         }
     }
     /* Wants edges are weak activation hints. They do not keep a unit alive
@@ -75,9 +85,14 @@ static void release_from(nx_manager *mgr, const char *name, bool *visited,
         if (still_needed(mgr, dep)) {
             continue;
         }
-        if (nx_mgr_stop_with_release(mgr, dep->unit.name, false) == NX_OK &&
-            nx_lifecycle_state(&dep->life) == NX_SERVICE_STOPPED) {
+        (void)nx_mgr_stop_with_release(mgr, dep->unit.name, false);
+        if (nx_lifecycle_state(&dep->life) == NX_SERVICE_STOPPED) {
+            /* See the Requires branch: a completed stop can still return a
+             * non-fatal error after the state has already reached STOPPED. */
             release_from(mgr, dep->unit.name, visited, false);
+        } else {
+            dep->release_pending = true;
+            dep->release_retry_at_ms = 0;
         }
     }
 }

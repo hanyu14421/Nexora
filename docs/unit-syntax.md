@@ -45,9 +45,11 @@ value       = { printable-utf8 | "\t" } ;
 |---|---|---|
 | `*.service` | `[Unit]`、`[Service]`、`[Lifecycle]` | `[Lifecycle]` 是 Nexora 原生生命周期声明 |
 | `*.socket` | `[Unit]`、`[Socket]` | Socket Activation |
-| `*.timer` | `[Unit]`、`[Timer]` | Timer |
+| `*.timer` | `[Unit]`、`[Timer]` | Timer；`[Unit]` 支持 Description 与五种依赖列表 |
+| `*.target` | `[Unit]`、`[Target]`、`[Install]` | 分组节点；`[Target]` 不允许指令，`[Install]` 仅兼容解析、不生成 enable 链接 |
 
-文件后缀与 Unit 类型必须一致。`*.service` 目录加载只接受 service；Socket/Timer 由各自的加载器读取，并共享同一套词法层。
+文件后缀与 Unit 类型必须一致。`*.service` 目录加载只接受 service；Socket/Timer/Target 由各自的加载器读取，并共享同一套词法层。Service、Socket、Timer、Target 的 `[Unit]` 都支持
+`Description`、`Requires`、`Wants`、`After`、`Before`、`Conflicts`；Timer 的依赖会随 prepared 节点进入 Manager 依赖图。
 
 ## 4. 值的语义
 
@@ -70,7 +72,7 @@ section 名和指令名区分大小写：`[Service]`、`ExecStart` 是规范写�
 - 标量指令（`Description`、`ExecStart`、`Restart`、`Service`、`Backlog` 等）重复出现即错误；不会“后者覆盖前者”。
 - 列表指令（`Requires`、`Wants`、`After`、`Before`、`Conflicts`）可以重复出现，条目累加；单个列表最多 8 项，同一列表内重复条目错误。
 - `ListenStream` / `ListenDatagram` 可以重复；同一 Unit 内同一类型、同一地址重复错误；每类最多 4 条。
-- Timer 的触发指令可以重复；总触发数受 `NX_TIMER_TRIGGER_MAX` 限制。
+- Timer 的触发指令可以重复，总触发数最多 16 个，其中 `OnCalendar` 最多 8 个。
 - 未写出的指令使用类型默认值；显式写出的值与默认值相同，仍算“显式出现”，语义检查可以据此发出警告（例如 `Restart=no` + `RestartSec=`）。
 
 ## 7. 跨 Unit 引用与联动
@@ -78,14 +80,16 @@ section 名和指令名区分大小写：`[Service]`、`ExecStart` 是规范写�
 Unit 名称有两种写法：
 
 - 不带后缀的 `db` 总是表示 `db.service`。
-- 带后缀的 `web.socket`、`job.timer` 保留后缀，不会退化成同名 Service。
+- 带后缀的 `web.socket`、`job.timer`、`bundle.target` 保留后缀，不会退化成同名 Service。
+- Service、Socket、Timer、Target 的 `[Unit]` 依赖列表都可以指向这四种 Unit；Timer 的依赖随其 prepared 节点生效，而不是只在 `nx verify` 中做静态检查。
 
 在 `nx-runtime` 中，Socket 和 Timer 先于任何 Service 由 `nx_activation_prepare()` / `nx_timers_start()` 准备：listener 已绑定，timer 已装载。Manager 把这些外部 Unit 注册为 **prepared internal 节点**，因此依赖图可以承载它们，而不需要 Manager 自己 bind socket 或 arm timer。
 
-- Service 的 `Requires` / `Wants` / `After` / `Before` / `Conflicts` 可以指向 Service、Socket 或 Timer：
+- Service 的 `Requires` / `Wants` / `After` / `Before` / `Conflicts` 可以指向 Service、Socket、Timer 或 Target：
   - `Requires=db` / `Requires=db.service` → `db`
   - `Requires=web.socket` → `web.socket`
   - `Requires=job.timer` → `job.timer`
+  - `Requires=bundle.target` → `bundle.target`
 - 对 Socket/Timer 的依赖是**就绪屏障**：prepared 节点在依赖层中先达到 `RUNNING`，然后依赖方 Service 才启动。Socket 的实际 listener 在 runtime 启动时已经准备好，不是在这条依赖触发时才 bind。
 - 停止 Service 时，prepared 节点按普通内部 Unit 释放：节点回到 `STOPPED`，但 Socket/Timer 的 runtime 所有权不变，listener 仍由 `nx_activation` 持有，timer 仍由 `nx_timers` 调度。它们是 runtime 级资源，不会因为某个 Service 停止而关闭。
 - 只有 `nx-runtime` 注册 prepared 节点。直接用 `nx_manager_load_dir()` 的独立 Manager/`nx service` 场景没有外部激活引擎，`Requires=web.socket` 会在启动计划里报缺失目标；`nx verify` 只验证文件存在性，不声称独立 Manager 能拉起 Socket。
@@ -100,7 +104,8 @@ Unit 名称有两种写法：
 
 - 语法层拒绝的配置，`nx verify` 报 `error`，运行时同样拒绝。
 - `nx verify` 的目录级检查使用与运行时相同的名称规范化规则；所以 `Requires=db.service` 在检查器和 Manager 中都解析为 `db`。
-- `nx verify` 的跨类型检查验证两个方向：Service 依赖里的 `.socket`/`.timer` 目标存在，以及 Socket/Timer 的 `Service=`/`Unit=` 目标 Service 存在；运行时 `validate_links()` 再次验证 Socket/Timer → Service，Service → prepared 节点则在启动计划中验证。
+- `nx verify` 的目录级检查验证两个方向：Service/Socket/Timer/Target 依赖里的显式 `.socket`/`.timer`/`.target` 目标存在，以及 Socket/Timer 的 `Service=`/`Unit=` 目标 Service 存在；运行时 `validate_links()` 再次验证 Socket/Timer → Service，Service → prepared 节点则在启动计划中验证。
+- `nx verify` 支持 `.service`、`.socket`、`.timer`、`.target` 单文件与目录检查；依赖身份保留类型后缀，`foo` 依赖 `foo.socket` 不会被误判为自依赖。
 - 语法检查只读：不创建状态目录、不绑定 socket、不启动进程。
 
 ## 9. 版本演进

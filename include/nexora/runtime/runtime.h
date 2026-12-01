@@ -37,6 +37,10 @@ typedef int (*nx_recovery_prompt_fn)(void *ctx, const char *reason, bool recover
 typedef struct {
     nx_manager manager;
     nx_activation activation;
+    nx_event_loop *event_loop;
+    nx_event_source *timer_source;
+    nx_activation_request pending_activation;
+    bool pending_activation_valid;
     nx_timers timers;
     nx_event_bus events;      /* retained for IPC subscribers */
     nx_event_bus log_events;  /* drained by the log sink */
@@ -103,6 +107,14 @@ nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *
 
 /* Bind listeners, start timers and enter the control socket. */
 nx_error nx_runtime_start(nx_runtime *runtime);
+
+/* Transactionally reload the .socket snapshot in `unit_dir` while every other
+ * runtime component keeps running. Unchanged listeners keep their fd, new or
+ * reconfigured listeners are bound before the old set is closed, and any
+ * failure leaves the previous listener set serving. The dependency graph of
+ * already-registered prepared nodes is not rewritten by this call; dependency
+ * edits take effect on the next runtime lifetime. */
+nx_error nx_runtime_reload_sockets(nx_runtime *runtime);
 
 /* One non-blocking turn; sleeps at most `timeout_ms` when nothing is ready. */
 nx_error nx_runtime_step(nx_runtime *runtime, unsigned timeout_ms);

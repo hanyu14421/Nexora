@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -165,8 +166,19 @@ int nx_fdh_handle_setdump_data(nx_fdholder *holder, int client, const char *p, s
             }
         }
         for (i = 0; i < count; i++) {
-            if (!skip[i] && nx_fdh_find_entry(holder, ids[i]) == NULL) {
+            nx_fdholder_entry *existing;
+
+            if (skip[i]) {
+                continue;
+            }
+            existing = nx_fdh_find_entry(holder, ids[i]);
+            if (existing == NULL) {
                 need++;
+            } else if (existing->leased) {
+                /* Replacing a leased entry would invalidate a live client's
+                 * confirmation. Reject the whole frame before any commit. */
+                nx_fdh_close_fds(fds, nfds);
+                return EBUSY;
             }
         }
         if (need > free_slots) {
@@ -174,23 +186,63 @@ int nx_fdh_handle_setdump_data(nx_fdholder *holder, int client, const char *p, s
             return ENFILE;
         }
     }
-    /* Pass 2: commit everything validated above. */
-    for (i = 0; i < count; i++) {
-        int rc;
+    /* Pass 2: build the complete post-state off to the side. Nothing can fail
+     * after the checks above, so the holder is swapped atomically and never
+     * left with only the first half of a dump applied. */
+    {
+        nx_fdholder_entry next[NX_FDHOLDER_MAX];
+        int old_fds[NX_FDHOLDER_MAX];
+        size_t old_count = 0;
 
-        if (skip[i]) {
-            close(fds[i]);
-            fds[i] = -1;
+        memcpy(next, holder->entries, sizeof(next));
+        for (i = 0; i < count; i++) {
+            nx_fdholder_entry *slot = NULL;
+            size_t j;
+
+            if (skip[i]) {
+                close(fds[i]);
+                fds[i] = -1;
+                (*remaining)--;
+                continue;
+            }
+            for (j = 0; j < NX_FDHOLDER_MAX; j++) {
+                if (next[j].used && strcmp(next[j].id, ids[i]) == 0) {
+                    slot = &next[j];
+                    break;
+                }
+            }
+            if (slot == NULL) {
+                for (j = 0; j < NX_FDHOLDER_MAX; j++) {
+                    if (!next[j].used) {
+                        slot = &next[j];
+                        break;
+                    }
+                }
+            }
+            if (slot == NULL) {
+                /* Unreachable after the free-slot check; fail closed without
+                 * touching the current holder if the invariant ever breaks. */
+                nx_fdh_close_fds(fds, nfds);
+                return ENFILE;
+            }
+            if (slot->used) {
+                old_fds[old_count++] = slot->fd;
+            }
+            memset(slot, 0, sizeof(*slot));
+            slot->used = true;
+            slot->generation = nx_fdh_next_generation(holder);
+            slot->fd = fds[i];
+            slot->expires_ms = expires[i];
+            (void)snprintf(slot->id, sizeof(slot->id), "%s", ids[i]);
             (*remaining)--;
-            continue;
         }
-        rc = nx_fdh_put_entry(holder, ids[i], fds[i], expires[i], true);
-        if (rc != 0) {
-            nx_fdh_close_fds(fds, nfds);
-            return rc;
+        for (i = 0; i < old_count; i++) {
+            close(old_fds[i]);
         }
-        fds[i] = -1;
-        (*remaining)--;
+        for (i = 0; i < count; i++) {
+            fds[i] = -1;
+        }
+        memcpy(holder->entries, next, sizeof(next));
     }
     if (*remaining > 0) {
         (void)nx_fdh_reply(client, EAGAIN);

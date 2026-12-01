@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,6 +16,7 @@ extern "C" {
 #define NX_ACTIVATION_NAME_MAX 48
 #define NX_ACTIVATION_SERVICE_MAX 48
 #define NX_ACTIVATION_LOG_MAX 256
+#define NX_ACTIVATION_PEER_MAX 64
 
 typedef enum {
     NX_ACTIVATION_SERVICE = 0,   /* listener set handed to a long-running unit */
@@ -34,7 +36,12 @@ typedef struct {
     size_t fd_count;
     nx_fd_layout layout;
     unsigned max_handlers; /* Accept=yes concurrency limit, 0 = default */
+    unsigned max_handlers_per_source; /* MaxConnectionsPerSource, 0 = unlimited */
+    char peer[NX_ACTIVATION_PEER_MAX]; /* stable source identity, empty if unavailable */
     char log_dir[NX_ACTIVATION_LOG_MAX];
+    /* Origin endpoint for observability. Empty for direct manager callers. */
+    char socket_name[NX_ACTIVATION_NAME_MAX];
+    uint64_t socket_generation;
 } nx_activation_packet;
 
 /* A resolved descriptor delivery plan: source fd -> target fd in the child,

@@ -40,6 +40,9 @@ extern "C" {
 
 typedef struct {
     bool used;
+    /* Fresh on every FREE->STORED transition (including replace). Kept across
+     * lease rollback and never zero, so a reused slot has a new identity. */
+    uint64_t generation;
     char id[NX_FDHOLDER_ID_MAX];
     int fd;
     uint64_t expires_ms; /* 0 = never */
@@ -69,7 +72,8 @@ typedef struct {
     bool rules_enabled;
     char rules_path[NX_FDHOLDER_PATH_MAX];
     nx_fdholder_entry entries[NX_FDHOLDER_MAX];
-    uint32_t lease_seq;
+    uint32_t lease_seq; /* never wraps: exhaustion fails closed */
+    uint64_t entry_generation;
     char last_error[160];
 } nx_fdholder;
 
@@ -80,6 +84,13 @@ nx_error nx_fdholder_open(nx_fdholder *holder, const char *path);
 /* Same, with s6 access rules. rules may be a rules directory (-i) or a CDB
  * rules file (-x); it must exist. NULL keeps the permissive local-only mode. */
 nx_error nx_fdholder_open_rules(nx_fdholder *holder, const char *path, const char *rules);
+/* Graceful shutdown: stop accepting new clients and remove the owned socket
+ * path, but keep stored descriptors and in-flight leases servable through
+ * already accepted connections. Idempotent. */
+nx_error nx_fdholder_drain(nx_fdholder *holder);
+/* True once the listener is drained and no unacknowledged lease remains.
+ * Expires due leases before answering. */
+bool nx_fdholder_drained(nx_fdholder *holder);
 void nx_fdholder_close(nx_fdholder *holder);
 
 /* Accept and serve at most one request. timeout_ms=0 polls once. served is

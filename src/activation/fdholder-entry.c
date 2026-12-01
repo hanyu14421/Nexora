@@ -6,6 +6,15 @@
 #include <string.h>
 #include <unistd.h>
 
+uint64_t nx_fdh_next_generation(nx_fdholder *holder)
+{
+    holder->entry_generation++;
+    if (holder->entry_generation == 0) {
+        holder->entry_generation = 1; /* 0 is "no entry" */
+    }
+    return holder->entry_generation;
+}
+
 static nx_fdholder_entry *free_entry(nx_fdholder *holder)
 {
     size_t i;
@@ -52,6 +61,7 @@ int nx_fdh_put_entry_n(nx_fdholder *holder, const char *id, size_t id_len, int f
         }
     }
     e->used = true;
+    e->generation = nx_fdh_next_generation(holder);
     e->fd = fd;
     e->expires_ms = expires_ms;
     memcpy(e->id, id, id_len);

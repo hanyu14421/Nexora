@@ -283,7 +283,6 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, nx_activation_packet *p
     char lookup[NX_UNIT_NAME_MAX];
     char instance_id[32];
     char instance_name[128];
-    size_t i;
     nx_error err;
     unsigned limit;
 
@@ -322,18 +321,19 @@ nx_error nx_mgr_start_connection_packet(nx_manager *mgr, nx_activation_packet *p
                            packet->service);
         return NX_ERR_NOT_FOUND;
     }
-    if (nx_manager_instance_count_service(mgr, base->unit.name) >= limit ||
-        nx_manager_instance_count(mgr) >= NX_INSTANCE_MAX) {
-        nx_activation_packet_close(packet);
-        instance_set_error(mgr, "connection limit reached for '%s'", packet->service);
-        return NX_ERR_CONFLICT;
-    }
-    for (i = 0; i < NX_INSTANCE_MAX; i++) {
-        if (!mgr->instances[i].active) {
-            slot = &mgr->instances[i];
-            break;
+    {
+        int reason = nx_mgr_connection_limit_reason(mgr, base->unit.name, packet, limit);
+
+        if (reason != 0) {
+            nx_activation_packet_close(packet);
+            instance_set_error(mgr, reason == 2
+                                       ? "per-source connection limit reached for '%s'"
+                                       : "connection limit reached for '%s'",
+                               packet->service);
+            return NX_ERR_CONFLICT;
         }
     }
+    slot = nx_mgr_free_instance_slot(mgr);
     if (slot == NULL) {
         nx_activation_packet_close(packet);
         instance_set_error(mgr, "no free connection handler slot for '%s'", packet->service);

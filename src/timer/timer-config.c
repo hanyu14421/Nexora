@@ -9,7 +9,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 #include "nexora/common/io.h"
 
 #define NX_TIMER_TEXT_MAX 32768
@@ -59,6 +58,55 @@ static bool normalize_service_ref(const char *in, char *out, size_t cap)
     return nx_unit_stem_valid(out);
 }
 
+static bool append_dependency(char (*list)[NX_TIMER_NAME_MAX], size_t *count,
+                              const char *value, const char *key, int line,
+                              nx_unit_diag *diag)
+{
+    char work[256];
+    char *save = NULL;
+    char *tok;
+
+    if (strlen(value) >= sizeof(work)) {
+        diag_set(diag, line, "dependency list too long");
+        return false;
+    }
+    nx_syntax_copy_value(work, sizeof(work), value);
+    for (tok = strtok_r(work, " \t", &save); tok != NULL;
+         tok = strtok_r(NULL, " \t", &save)) {
+        char normalized[NX_TIMER_NAME_MAX];
+        size_t n = strlen(tok);
+        size_t i;
+
+        if (!nx_unit_stem_valid(tok)) {
+            diag_set(diag, line, "invalid dependency name");
+            return false;
+        }
+        /* Bare names mean .service; explicit .socket/.timer/.target keep their suffix. */
+        if (n > 8 && strcmp(tok + n - 8, ".service") == 0) {
+            n -= 8;
+        }
+        if (n == 0 || n >= sizeof(normalized)) {
+            diag_set(diag, line, "invalid dependency name length");
+            return false;
+        }
+        memcpy(normalized, tok, n);
+        normalized[n] = '\0';
+        if (*count >= NX_TIMER_DEPS_MAX) {
+            diag_set(diag, line, "too many dependencies (limit 8 per directive)");
+            return false;
+        }
+        for (i = 0; i < *count; i++) {
+            if (strcmp(list[i], normalized) == 0) {
+                diag_set(diag, line, "duplicate dependency entry");
+                return false;
+            }
+        }
+        (void)snprintf(list[*count], NX_TIMER_NAME_MAX, "%s", normalized);
+        (*count)++;
+    }
+    (void)key;
+    return true;
+}
 static bool parse_duration(const char *s, uint64_t *out)
 {
     char *end = NULL;
@@ -191,6 +239,41 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_timer_
                 }
                 seen.description = true;
                 nx_syntax_copy_value(unit->description, sizeof(unit->description), value);
+                continue;
+            }
+            if (strcmp(key, "Requires") == 0) {
+                if (!append_dependency(unit->requires, &unit->requires_count, value, key,
+                                       lineno, diag)) {
+                    return NX_ERR_PARSE;
+                }
+                continue;
+            }
+            if (strcmp(key, "Wants") == 0) {
+                if (!append_dependency(unit->wants, &unit->wants_count, value, key,
+                                       lineno, diag)) {
+                    return NX_ERR_PARSE;
+                }
+                continue;
+            }
+            if (strcmp(key, "After") == 0) {
+                if (!append_dependency(unit->after, &unit->after_count, value, key,
+                                       lineno, diag)) {
+                    return NX_ERR_PARSE;
+                }
+                continue;
+            }
+            if (strcmp(key, "Before") == 0) {
+                if (!append_dependency(unit->before, &unit->before_count, value, key,
+                                       lineno, diag)) {
+                    return NX_ERR_PARSE;
+                }
+                continue;
+            }
+            if (strcmp(key, "Conflicts") == 0) {
+                if (!append_dependency(unit->conflicts, &unit->conflicts_count, value, key,
+                                       lineno, diag)) {
+                    return NX_ERR_PARSE;
+                }
                 continue;
             }
             {

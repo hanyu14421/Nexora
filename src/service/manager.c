@@ -469,6 +469,24 @@ static unsigned poll_once(nx_manager *mgr)
                                         (nx_activation_reason)svc->activation_sources);
             changed++;
         }
+        if (svc->restart_after[0] != '\0' &&
+            nx_lifecycle_state(&svc->life) == NX_SERVICE_STOPPED && !svc->stop_queued) {
+            nx_service *parent = nx_mgr_find_service(mgr, svc->restart_after);
+
+            if (parent == NULL || nx_lifecycle_state(&parent->life) == NX_SERVICE_FAILED ||
+                (nx_lifecycle_state(&parent->life) == NX_SERVICE_STOPPED &&
+                 !parent->start_queued)) {
+                /* The restart root failed or was explicitly stopped; do not
+                 * resurrect a dependent behind the user's back. */
+                svc->restart_after[0] = '\0';
+            } else if (nx_lifecycle_state(&parent->life) == NX_SERVICE_RUNNING) {
+                svc->restart_after[0] = '\0';
+                svc->explicit_active = true;
+                svc->activation_sources |= NX_ACTIVATION_EXPLICIT;
+                (void)nx_manager_start_from(mgr, svc->unit.name, NX_ACTIVATION_EXPLICIT);
+                changed++;
+            }
+        }
         if (svc->release_pending) {
             nx_service_state state = nx_lifecycle_state(&svc->life);
 

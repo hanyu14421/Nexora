@@ -16,7 +16,7 @@ static nx_error import_runtime(nx_activation *act, const nx_socket_unit *unit,
     if (act == NULL || unit == NULL || fd < 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
-    rt = nx_socket_reserve(act, unit);
+    rt = nx_socket_reserve(act, unit, NX_SOCKET_INDEX_NONE, NX_SOCKET_INDEX_NONE);
     if (rt == NULL) {
         return NX_ERR_PARSE;
     }

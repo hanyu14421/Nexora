@@ -5,6 +5,8 @@
 
 #include "nexora/activation/socket.h"
 
+#include <linux/netlink.h>
+
 static int parse_socket_text(const char *name, const char *text, nx_socket_unit *unit,
                              nx_unit_diag *diag)
 {
@@ -60,6 +62,138 @@ static void nx_test_good_socket_unit(void)
     NX_CHECK_INT(unit.ipv6_only, 0);
 }
 
+
+static void nx_test_exec_hooks(void)
+{
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_socket_text("hooks",
+                               "[Socket]\nListenStream=127.0.0.1:0\n"
+                               "ExecStartPre=/bin/true\n"
+                               "ExecStartPre=-/bin/false\n"
+                               "ExecStartPost=/bin/echo start\n"
+                               "ExecStopPre=/bin/echo pre-stop\n"
+                               "ExecStopPost=/bin/echo post-stop\n", &unit, &diag));
+    NX_CHECK_INT(unit.exec_command_count[NX_SOCKET_EXEC_START_PRE], 2);
+    NX_CHECK_STR(unit.exec_commands[NX_SOCKET_EXEC_START_PRE][0], "/bin/true");
+    NX_CHECK_STR(unit.exec_commands[NX_SOCKET_EXEC_START_PRE][1], "-/bin/false");
+    NX_CHECK_INT(unit.exec_command_count[NX_SOCKET_EXEC_START_POST], 1);
+    NX_CHECK_INT(unit.exec_command_count[NX_SOCKET_EXEC_STOP_PRE], 1);
+    NX_CHECK_INT(unit.exec_command_count[NX_SOCKET_EXEC_STOP_POST], 1);
+    NX_CHECK_STR(unit.exec_commands[NX_SOCKET_EXEC_START_POST][0], "/bin/echo start");
+    NX_CHECK_STR(unit.exec_commands[NX_SOCKET_EXEC_STOP_POST][0], "/bin/echo post-stop");
+
+    NX_CHECK(!parse_socket_text("too-many",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "ExecStartPre=/bin/true\nExecStartPre=/bin/true\n"
+                                "ExecStartPre=/bin/true\nExecStartPre=/bin/true\n"
+                                "ExecStartPre=/bin/true\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "too many Exec commands") != NULL);
+}
+
+static void nx_test_socket_options(void)
+{
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(parse_socket_text("opts",
+                               "[Socket]\nListenStream=127.0.0.1:0\n"
+                               "BindToDevice=lo\nReceiveBuffer=65536\nSendBuffer=131072\n"
+                               "Priority=6\nIPTOS=16\nIPTTL=64\nMark=42\n"
+                               "KeepAlive=yes\nKeepAliveTimeSec=30\n"
+                               "KeepAliveIntervalSec=5\nKeepAliveCount=4\n"
+                               "DeferAcceptSec=10\nAccept=yes\n"
+                               "MaxConnectionsPerSource=2\n"
+                               "TriggerLimitIntervalSec=3\nTriggerLimitBurst=4\n"
+                               "DirectoryMode=0700\n"
+                               "TimeoutStartSec=2\nTimeoutStopSec=1\n", &unit, &diag));
+    NX_CHECK_STR(unit.bind_to_device, "lo");
+    NX_CHECK_INT(unit.receive_buffer, 65536);
+    NX_CHECK_INT(unit.send_buffer, 131072);
+    NX_CHECK_INT(unit.priority, 6);
+    NX_CHECK_INT(unit.ip_tos, 16);
+    NX_CHECK_INT(unit.ip_ttl, 64);
+    NX_CHECK_INT(unit.mark, 42);
+    NX_CHECK_INT(unit.keep_alive_time_sec, 30);
+    NX_CHECK_INT(unit.keep_alive_interval_sec, 5);
+    NX_CHECK_INT(unit.keep_alive_count, 4);
+    NX_CHECK(unit.defer_accept_set);
+    NX_CHECK_INT(unit.defer_accept_sec, 10);
+    NX_CHECK_INT(unit.max_connections_per_source, 2);
+    NX_CHECK_INT(unit.trigger_limit_interval_sec, 3);
+    NX_CHECK_INT(unit.trigger_limit_burst, 4);
+    NX_CHECK_INT(unit.directory_mode, 0700);
+    NX_CHECK(unit.directory_mode_set);
+    NX_CHECK(unit.timeout_start_set);
+    NX_CHECK_INT(unit.timeout_start_sec, 2);
+    NX_CHECK(unit.timeout_stop_set);
+    NX_CHECK_INT(unit.timeout_stop_sec, 1);
+    NX_CHECK(parse_socket_text("unixopts",
+                               "[Socket]\nListenStream=/tmp/nexora-owner.sock\n"
+                               "SocketUser=root\nSocketGroup=root\n"
+                               "PassCredentials=yes\nPassSecurity=yes\n", &unit, &diag));
+    NX_CHECK_STR(unit.socket_user, "root");
+    NX_CHECK_STR(unit.socket_group, "root");
+    NX_CHECK(unit.pass_credentials);
+    NX_CHECK(unit.pass_security);
+    NX_CHECK(parse_socket_text("symlinks",
+                               "[Socket]\nListenStream=/tmp/nexora-link.sock\n"
+                               "Symlinks=/tmp/nexora-a.link /tmp/nexora-b.link\n",
+                               &unit, &diag));
+    NX_CHECK_INT(unit.symlink_count, 2);
+    NX_CHECK_STR(unit.symlinks[0], "/tmp/nexora-a.link");
+    NX_CHECK_STR(unit.symlinks[1], "/tmp/nexora-b.link");
+    NX_CHECK(!parse_socket_text("symlinkdup",
+                                "[Socket]\nListenStream=/tmp/nexora-link.sock\n"
+                                "Symlinks=/tmp/a /tmp/a\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "duplicate Symlinks") != NULL);
+    NX_CHECK(!parse_socket_text("symlinkrel",
+                                "[Socket]\nListenStream=/tmp/nexora-link.sock\n"
+                                "Symlinks=relative.link\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "requires absolute paths") != NULL);
+    NX_CHECK(!parse_socket_text("passbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "PassCredentials=yes\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "require a Unix path") != NULL);
+    NX_CHECK(!parse_socket_text("userbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "SocketUser=root\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "require a Unix path") != NULL);
+
+    NX_CHECK(!parse_socket_text("dupopt",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "ReceiveBuffer=1024\nReceiveBuffer=2048\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "duplicate ReceiveBuffer") != NULL);
+
+    NX_CHECK(!parse_socket_text("keepbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "KeepAliveTimeSec=30\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "require KeepAlive=yes") != NULL);
+
+    NX_CHECK(!parse_socket_text("deferbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "DeferAcceptSec=5\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "requires Accept=yes") != NULL);
+
+    NX_CHECK(!parse_socket_text("sourcebad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "MaxConnectionsPerSource=2\n"
+                               "TriggerLimitIntervalSec=3\nTriggerLimitBurst=4\n"
+                               "DirectoryMode=0700\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "MaxConnectionsPerSource= requires")
+            != NULL);
+
+    NX_CHECK(!parse_socket_text("triggerbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "TriggerLimitBurst=0\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "TriggerLimitBurst") != NULL);
+
+    NX_CHECK(!parse_socket_text("timeoutbad",
+                                "[Socket]\nListenStream=127.0.0.1:0\n"
+                                "TimeoutStartSec=0\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "TimeoutStartSec") != NULL);
+}
 static void nx_test_accept_and_socket_options(void)
 {
     static const char *text =
@@ -134,8 +268,23 @@ static void nx_test_rejections(void)
     nx_socket_unit unit;
     nx_unit_diag diag;
 
-    NX_CHECK(!parse_socket_text("bad1", "[Socket]\nListenFIFO=/tmp/x\n", &unit, &diag));
-    NX_CHECK(strstr(nx_unit_diag_message(&diag), "unsupported") != NULL);
+    NX_CHECK(parse_socket_text("fifo", "[Socket]\nListenFIFO=/tmp/nx-fifo\n", &unit, &diag));
+    NX_CHECK_INT(unit.endpoints[0].kind, NX_SOCKET_KIND_FIFO);
+    NX_CHECK(parse_socket_text("seq", "[Socket]\nListenSequentialPacket=/tmp/nx-seq\n",
+                               &unit, &diag));
+    NX_CHECK_INT(unit.endpoints[0].kind, NX_SOCKET_KIND_SEQPACKET);
+    NX_CHECK(parse_socket_text("nl", "[Socket]\nListenNetlink=usersock 0\n", &unit, &diag));
+    NX_CHECK_INT(unit.endpoints[0].kind, NX_SOCKET_KIND_NETLINK);
+    NX_CHECK_INT(unit.endpoints[0].netlink_family, NETLINK_USERSOCK);
+    NX_CHECK_INT(unit.endpoints[0].netlink_groups, 0);
+    NX_CHECK(parse_socket_text("special", "[Socket]\nListenSpecial=/dev/null\n", &unit,
+                               &diag));
+    NX_CHECK_INT(unit.endpoints[0].kind, NX_SOCKET_KIND_SPECIAL);
+    NX_CHECK(!parse_socket_text("bad-nl", "[Socket]\nListenNetlink=nope 0\n", &unit, &diag));
+    NX_CHECK(!parse_socket_text("bad-special", "[Socket]\nListenSpecial=relative\n", &unit,
+                                &diag));
+    NX_CHECK(!parse_socket_text("bad-fifo", "[Socket]\nListenFIFO=relative\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "absolute path") != NULL);
 
     NX_CHECK(!parse_socket_text("bad2", "[Socket]\nListenDatagram=127.0.0.1:0\nAccept=yes\n",
                                 &unit, &diag));
@@ -242,6 +391,8 @@ int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_good_socket_unit);
+    NX_RUN(nx_test_exec_hooks);
+    NX_RUN(nx_test_socket_options);
     NX_RUN(nx_test_defaults_and_name);
     NX_RUN(nx_test_accept_and_socket_options);
     NX_RUN(nx_test_fdholder_and_log_options);

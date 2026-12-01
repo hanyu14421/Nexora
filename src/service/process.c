@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/service/process.h"
+#include "nexora/service/exec-prefix.h"
 #include "process_internal.h"
 
 #include <dirent.h>
@@ -59,9 +60,7 @@ static int child_apply_plan(const nx_fd_plan *plan)
     if (plan->count > NX_ACTIVATION_FD_MAX) {
         return EINVAL;
     }
-    /* Nexora never synthesizes LISTEN_PID, but the Manager may itself have
-     * inherited a stale one. Clear it unconditionally so a service cannot
-     * mistake that unrelated PID for its own activation identity. */
+    /* Clear a stale inherited LISTEN_PID so it cannot be mistaken for ours. */
     (void)unsetenv("LISTEN_PID");
     for (i = 0; i < plan->count; i++) {
         if (plan->bindings[i].source_fd < 0) {
@@ -133,9 +132,13 @@ nx_error nx_proc_spawn_internal(const char *command, nx_proc *proc, unsigned tim
     int pipe_fds[2];
     int err = 0;
     struct nx_proc_containment *containment;
+    nx_exec_command exec_command;
 
     if (proc == NULL || command == NULL || command[0] == '\0' || plan == NULL ||
         plan->count > NX_ACTIVATION_FD_MAX) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    if (nx_exec_command_parse(command, &exec_command) != NX_OK) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     nx_proc_init(proc);
@@ -207,8 +210,7 @@ nx_error nx_proc_spawn_internal(const char *command, nx_proc *proc, unsigned tim
         if (handoff != 0) {
             err = handoff;
         } else if (err == 0) {
-            execl("/bin/sh", "sh", "-c", command, (char *)NULL);
-            err = errno;
+            err = nx_exec_child_exec(&exec_command);
         }
         {
             ssize_t written = write(pipe_fds[1], &err, sizeof(err));

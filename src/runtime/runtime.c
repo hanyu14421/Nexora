@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nexora/runtime/runtime.h"
+#include "runtime-internal.h"
 #include "recovery-internal.h"
 #include "shutdown-internal.h"
 #include <errno.h>
@@ -30,23 +31,6 @@ static void append_cleanup_error(char *summary, size_t cap, const char *name,
     }
     (void)snprintf(summary + used, cap - used, "%s%s: %s", used == 0 ? "" : "; ",
                    name, message == NULL || message[0] == '\0' ? "failed" : message);
-}
-static void name_with_suffix(char *dst, size_t cap, const char *stem, const char *suffix)
-{
-    size_t stem_len = strlen(stem);
-    size_t suffix_len = strlen(suffix);
-
-    if (cap == 0) {
-        return;
-    }
-    if (stem_len + suffix_len >= cap) {
-        stem_len = cap - 1u - suffix_len;
-    }
-    if (stem_len > 0) {
-        memcpy(dst, stem, stem_len);
-    }
-    memcpy(dst + stem_len, suffix, suffix_len);
-    dst[stem_len + suffix_len] = '\0';
 }
 static void normalize_service_name(char *name)
 {
@@ -107,34 +91,6 @@ static nx_error validate_links(nx_runtime *runtime)
     }
     return NX_OK;
 }
-static void runtime_event_hook(void *ctx, const nx_event *event)
-{
-    nx_runtime *runtime = ctx;
-
-    if (runtime == NULL || event == NULL) {
-        return;
-    }
-    (void)nx_event_bus_publish(&runtime->events, *event);
-    (void)nx_event_bus_publish(&runtime->log_events, *event);
-}
-static void runtime_emit(nx_runtime *runtime, nx_event_type type, const char *module,
-                         const char *unit, nx_error result, const char *message)
-{
-    nx_event event;
-
-    memset(&event, 0, sizeof(event));
-    event.type = type;
-    (void)snprintf(event.module, sizeof(event.module), "%s", module);
-    (void)snprintf(event.unit, sizeof(event.unit), "%s", unit == NULL ? "" : unit);
-    event.result = result;
-    event.request_id = nx_manager_request_id(&runtime->manager);
-    if (message != NULL) {
-        (void)snprintf(event.message, sizeof(event.message), "%s", message);
-    }
-    (void)nx_event_bus_publish(&runtime->events, event);
-    (void)nx_event_bus_publish(&runtime->log_events, event);
-}
-
 nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *state_dir,
                          const char *log_path, const char *control_path)
 {
@@ -179,41 +135,11 @@ nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *
     if (err != NX_OK) {
         return err;
     }
-    {
-        char names[NX_SOCKET_UNIT_MAX + NX_TIMER_MAX][NX_UNIT_NAME_MAX];
-        const char *refs[NX_SOCKET_UNIT_MAX + NX_TIMER_MAX];
-        size_t name_count = 0;
-        size_t i;
-
-        /* Parsed units store the filename stem; the dependency graph uses the
-         * full unit name so a socket and service with the same stem stay
-         * distinct. */
-        for (i = 0; i < runtime->activation.unit_count &&
-                    name_count < sizeof(refs) / sizeof(refs[0]); i++) {
-            name_with_suffix(names[name_count], sizeof(names[name_count]),
-                             runtime->activation.units[i].name, ".socket");
-            refs[name_count] = names[name_count];
-            name_count++;
-        }
-        for (i = 0; i < runtime->timers.unit_count &&
-                    name_count < sizeof(refs) / sizeof(refs[0]); i++) {
-            name_with_suffix(names[name_count], sizeof(names[name_count]),
-                             runtime->timers.units[i].name, ".timer");
-            refs[name_count] = names[name_count];
-            name_count++;
-        }
-        /* Sockets are bound and timers are armed by nx_runtime_start() before
-         * any service can be started. Registering them as prepared internal
-         * nodes lets a service Require= a .socket/.timer and get correct
-         * ordering/release semantics without the manager spawning anything. */
-        err = nx_manager_register_prepared_units(&runtime->manager, refs, name_count,
-                                                 &runtime->last_diag);
-        if (err != NX_OK) {
-            set_error(runtime, nx_unit_diag_message(&runtime->last_diag));
-            return err;
-        }
+    err = nx_runtime_register_prepared(runtime);
+    if (err != NX_OK) {
+        return err;
     }
-    nx_manager_set_event_hook(&runtime->manager, runtime_event_hook, runtime);
+    nx_manager_set_event_hook(&runtime->manager, nx_runtime_event_hook, runtime);
     if (runtime->state_dir[0] != '\0') {
         nx_timers_set_state_dir(&runtime->timers, runtime->state_dir);
     }
@@ -228,6 +154,13 @@ nx_error nx_runtime_load(nx_runtime *runtime, const char *unit_dir, const char *
     runtime->loaded = true;
     return NX_OK;
 }
+static int runtime_timer_cb(nx_event_source *source, void *user)
+{
+    (void)source;
+    (void)user;
+    return NX_EVENT_CONTINUE;
+}
+
 static nx_error rollback_start(nx_runtime *runtime, const char *stage, nx_error cause,
                                const char *cause_message)
 {
@@ -253,6 +186,11 @@ static nx_error rollback_start(nx_runtime *runtime, const char *stage, nx_error 
                        nx_timers_error(&runtime->timers));
     }
     activation_err = nx_activation_close(&runtime->activation);
+    if (runtime->event_loop != NULL) {
+        nx_event_free(runtime->event_loop);
+        runtime->event_loop = NULL;
+        runtime->timer_source = NULL;
+    }
     if (activation_err != NX_OK) {
         (void)snprintf(rollback + strlen(rollback), sizeof(rollback) - strlen(rollback),
                        "%sactivation: %s", rollback[0] == '\0' ? "" : "; ",
@@ -292,16 +230,38 @@ nx_error nx_runtime_start(nx_runtime *runtime)
             return NX_ERR_IO;
         }
     }
+    err = nx_runtime_run_socket_exec(runtime, NX_SOCKET_EXEC_START_PRE);
+
+    if (err != NX_OK) {
+        return rollback_start(runtime, "socket ExecStartPre", err, runtime->last_error);
+    }
     err = nx_activation_prepare(&runtime->activation);
 
     if (err != NX_OK) {
         return rollback_start(runtime, "activation prepare", err,
                               nx_activation_error(&runtime->activation));
     }
+    runtime->event_loop = nx_event_new();
+    if (runtime->event_loop == NULL) {
+        return rollback_start(runtime, "event loop", NX_ERR_IO, "cannot create event loop");
+    }
+    err = nx_activation_attach_event(&runtime->activation, runtime->event_loop,
+                                     runtime_activation_cb, runtime);
+
+    if (err != NX_OK) {
+        return rollback_start(runtime, "activation event attach", err,
+                              nx_activation_error(&runtime->activation));
+    }
     err = nx_timers_start(&runtime->timers, &runtime->manager);
 
     if (err != NX_OK) {
         return rollback_start(runtime, "timer start", err, nx_timers_error(&runtime->timers));
+    }
+    runtime->timer_source = nx_event_add_timer(runtime->event_loop, 1000, 0, 0,
+                                               runtime_timer_cb, runtime);
+    if (runtime->timer_source == NULL) {
+        return rollback_start(runtime, "timer event source", NX_ERR_IO,
+                              "cannot register timer source");
     }
     if (runtime->control_path[0] != '\0') {
         err = nx_ipc_start(&runtime->ipc, runtime->control_path, &runtime->manager,
@@ -314,92 +274,19 @@ nx_error nx_runtime_start(nx_runtime *runtime)
         runtime->ipc.shutdown_ctx = runtime;
         runtime->ipc.recovery_request = nx_runtime_ipc_recovery_request;
         runtime->ipc.recovery_ctx = runtime;
+        runtime->ipc.reload_sockets_request = nx_runtime_ipc_reload_sockets_request;
+        runtime->ipc.reload_sockets_ctx = runtime;
+    }
+    err = nx_runtime_run_socket_exec(runtime, NX_SOCKET_EXEC_START_POST);
+
+    if (err != NX_OK) {
+        return rollback_start(runtime, "socket ExecStartPost", err, runtime->last_error);
     }
     runtime->started = true;
-    runtime_emit(runtime, NX_EVENT_OPERATION, "runtime", NULL, NX_OK,
+    nx_runtime_emit(runtime, NX_EVENT_OPERATION, "runtime", NULL, NX_OK,
                  "runtime started");
     return NX_OK;
 }
-static void activation_rearm_add(nx_runtime *runtime, const char *service)
-{
-    for (unsigned i = 0; i < runtime->activation_rearm_count; i++) {
-        if (strcmp(runtime->activation_rearm_services[i], service) == 0) {
-            return;
-        }
-    }
-    if (runtime->activation_rearm_count >= NX_SOCKET_UNIT_MAX) {
-        /* The socket unit cap bounds the number of distinct services too. */
-        return;
-    }
-    (void)snprintf(runtime->activation_rearm_services[runtime->activation_rearm_count],
-                   NX_UNIT_NAME_MAX, "%s", service);
-    runtime->activation_rearm_count++;
-}
-static void activation_rearm_step(nx_runtime *runtime)
-{
-    unsigned i = 0;
-    while (i < runtime->activation_rearm_count) {
-        const char *service = runtime->activation_rearm_services[i];
-        nx_service_state state = nx_manager_state(&runtime->manager, service);
-
-        if (state == NX_SERVICE_STARTING || nx_manager_service_busy(&runtime->manager, service)) {
-            i++;
-            continue;
-        }
-        nx_activation_rearm(&runtime->activation, service);
-        for (unsigned j = i + 1; j < runtime->activation_rearm_count; j++) {
-            memcpy(runtime->activation_rearm_services[j - 1],
-                   runtime->activation_rearm_services[j], NX_UNIT_NAME_MAX);
-        }
-        runtime->activation_rearm_count--;
-        runtime->activation_rearm_services[runtime->activation_rearm_count][0] = '\0';
-    }
-}
-
-static void dispatch_activation(nx_runtime *runtime)
-{
-    nx_activation_request request;
-    bool ready = false;
-    nx_error err;
-
-    activation_rearm_step(runtime);
-    nx_manager_set_request_id(&runtime->manager, 0);
-    err = nx_activation_wait(&runtime->activation, 0, &request, &ready);
-    if (err != NX_OK) {
-        runtime_emit(runtime, NX_EVENT_ACTIVATION, "socket", NULL, err,
-                     nx_activation_error(&runtime->activation));
-        return;
-    }
-    if (!ready) {
-        return;
-    }
-    {
-        char service[NX_UNIT_NAME_MAX];
-        nx_service_state state;
-        (void)snprintf(service, sizeof(service), "%s", request.service);
-        state = nx_manager_state(&runtime->manager, service);
-        if (state == NX_SERVICE_RUNNING || state == NX_SERVICE_STARTING) {
-            runtime->duplicate_suppressed++;
-            nx_activation_packet_close(&request);
-            nx_activation_rearm(&runtime->activation, service);
-            runtime_emit(runtime, NX_EVENT_ACTIVATION, "socket", service, NX_OK,
-                         "activation suppressed: unit already active");
-            return;
-        }
-        runtime->socket_activations++;
-        err = nx_manager_start_activation_async(&runtime->manager, &request);
-        runtime_emit(runtime, NX_EVENT_ACTIVATION, "socket", service, err,
-                     err == NX_OK ? "socket activation accepted"
-                                  : nx_manager_error_message(&runtime->manager));
-        if (err == NX_OK &&
-            nx_manager_state(&runtime->manager, service) != NX_SERVICE_RUNNING) {
-            activation_rearm_add(runtime, service);
-        } else {
-            nx_activation_rearm(&runtime->activation, service);
-        }
-    }
-}
-
 static void dispatch_timer(nx_runtime *runtime)
 {
     nx_timer_event event;
@@ -408,7 +295,7 @@ static void dispatch_timer(nx_runtime *runtime)
     nx_manager_set_request_id(&runtime->manager, 0);
     err = nx_timers_poll_async(&runtime->timers, &runtime->manager, 0, &event);
     if (err != NX_OK) {
-        runtime_emit(runtime, NX_EVENT_TIMER, "timer", NULL, err,
+        nx_runtime_emit(runtime, NX_EVENT_TIMER, "timer", NULL, err,
                      nx_timers_error(&runtime->timers));
         return;
     }
@@ -416,7 +303,7 @@ static void dispatch_timer(nx_runtime *runtime)
         return;
     }
     runtime->timer_fires++;
-    runtime_emit(runtime, NX_EVENT_TIMER, "timer", event.service, event.error,
+    nx_runtime_emit(runtime, NX_EVENT_TIMER, "timer", event.service, event.error,
                  event.error == NX_OK ? "timer expired and submitted to manager"
                                       : nx_manager_error_message(&runtime->manager));
 }
@@ -449,22 +336,41 @@ unsigned nx_runtime_poll(nx_runtime *runtime, unsigned timeout_ms)
         return 0;
     }
     changed += nx_manager_poll(&runtime->manager, 0);
+    nx_runtime_update_accept_backpressure(runtime);
     nx_runtime_recovery_step(runtime);
     /* A failed boot transaction permits only the recovery service; queued
      * socket/timer activations must not pull normal units back in. */
-    if (!runtime->recovery_attempted) {
-        dispatch_activation(runtime);
-        dispatch_timer(runtime);
+    nx_runtime_activation_step(runtime);
+    if (runtime->timer_source != NULL) {
+        unsigned delay = nx_timers_next_delay_ms(&runtime->timers, 1000u);
+
+        if (delay == 0) {
+            delay = 1;
+        }
+        (void)nx_event_set_timer(runtime->timer_source, delay, 0);
     }
-    rearm_exited_services(runtime);
-    changed += nx_ipc_poll(&runtime->ipc, 0);
-    (void)nx_event_bus_drain_log(&runtime->log_events, &runtime->log, 64);
-    if (timeout_ms > 0) {
+    if (runtime->event_loop != NULL &&
+        nx_event_has_waitable_sources(runtime->event_loop)) {
+        (void)nx_event_run(runtime->event_loop, timeout_ms);
+    } else if (timeout_ms > 0) {
         struct timespec ts;
+
         ts.tv_sec = (time_t)(timeout_ms / 1000u);
         ts.tv_nsec = (long)(timeout_ms % 1000u) * 1000000L;
         (void)nanosleep(&ts, NULL);
     }
+    if (!runtime->recovery_attempted) {
+        changed += nx_runtime_process_activation(runtime);
+        dispatch_timer(runtime);
+    } else if (runtime->pending_activation_valid) {
+        nx_activation_packet_close(&runtime->pending_activation);
+        memset(&runtime->pending_activation, 0, sizeof(runtime->pending_activation));
+        runtime->pending_activation_valid = false;
+    }
+    rearm_exited_services(runtime);
+    nx_runtime_update_accept_backpressure(runtime);
+    changed += nx_ipc_poll(&runtime->ipc, 0);
+    (void)nx_event_bus_drain_log(&runtime->log_events, &runtime->log, 64);
     return changed;
 }
 
@@ -527,6 +433,17 @@ nx_error nx_runtime_stop(nx_runtime *runtime)
                              nx_manager_error_message(&runtime->manager));
     }
     {
+        nx_error pre_err = nx_runtime_run_socket_exec(runtime, NX_SOCKET_EXEC_STOP_PRE);
+
+        if (pre_err != NX_OK) {
+            if (err == NX_OK) {
+                err = pre_err;
+            }
+            append_cleanup_error(summary, sizeof(summary), "socket ExecStopPre",
+                                 runtime->last_error);
+        }
+    }
+    {
         nx_error stop_err = nx_activation_close(&runtime->activation);
         if (stop_err != NX_OK) {
             if (err == NX_OK) {
@@ -536,15 +453,36 @@ nx_error nx_runtime_stop(nx_runtime *runtime)
                                  nx_activation_error(&runtime->activation));
         }
     }
+    {
+        nx_error post_err = nx_runtime_run_socket_exec(runtime, NX_SOCKET_EXEC_STOP_POST);
+
+        if (post_err != NX_OK) {
+            if (err == NX_OK) {
+                err = post_err;
+            }
+            append_cleanup_error(summary, sizeof(summary), "socket ExecStopPost",
+                                 runtime->last_error);
+        }
+    }
+    if (runtime->event_loop != NULL) {
+        nx_event_free(runtime->event_loop);
+        runtime->event_loop = NULL;
+        runtime->timer_source = NULL;
+    }
+    if (runtime->pending_activation_valid) {
+        nx_activation_packet_close(&runtime->pending_activation);
+        memset(&runtime->pending_activation, 0, sizeof(runtime->pending_activation));
+        runtime->pending_activation_valid = false;
+    }
     runtime->started = false;
     runtime->stopping = err != NX_OK;
     if (err == NX_OK) {
         set_error(runtime, "runtime stopped");
-        runtime_emit(runtime, NX_EVENT_OPERATION, "runtime", NULL, NX_OK,
+        nx_runtime_emit(runtime, NX_EVENT_OPERATION, "runtime", NULL, NX_OK,
                      "runtime stopped");
     } else {
         set_error(runtime, summary);
-        runtime_emit(runtime, NX_EVENT_OPERATION, "runtime", NULL, err, summary);
+        nx_runtime_emit(runtime, NX_EVENT_OPERATION, "runtime", NULL, err, summary);
     }
     (void)nx_event_bus_drain_log(&runtime->log_events, &runtime->log, 64);
     return err;
@@ -577,6 +515,16 @@ void nx_runtime_close(nx_runtime *runtime)
         if (stop_err != NX_OK) {
             set_error(runtime, nx_activation_error(&runtime->activation));
         }
+    }
+    if (runtime->event_loop != NULL) {
+        nx_event_free(runtime->event_loop);
+        runtime->event_loop = NULL;
+        runtime->timer_source = NULL;
+    }
+    if (runtime->pending_activation_valid) {
+        nx_activation_packet_close(&runtime->pending_activation);
+        memset(&runtime->pending_activation, 0, sizeof(runtime->pending_activation));
+        runtime->pending_activation_valid = false;
     }
 
     manager_err = nx_manager_shutdown(&runtime->manager);

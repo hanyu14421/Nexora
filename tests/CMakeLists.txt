@@ -66,6 +66,7 @@ endforeach()
 
 # Core tests link only the core facade: they prove the interface works without
 # any detection implementation behind it.
+nx_add_test(test_nx_event unit/test_nx_event.c nexora_event)
 nx_add_test(test_core_environment unit/test_core_environment.c nexora_smcore)
 nx_add_test(test_core_policy unit/test_core_policy.c nexora_smcore)
 nx_add_test(test_manager_pid_ownership unit/test_manager_pid_ownership.c nexora_service)
@@ -79,6 +80,7 @@ nx_add_test(test_core_adapter integration/test_core_adapter.c nexora_smcore_adap
 # Service manager: pure units first, then real child processes.
 nx_add_test(test_activation_plan unit/test_activation_plan.c nexora_common)
 nx_add_test(test_process unit/test_process.c nexora_service)
+nx_add_test(test_exec_prefix unit/test_exec_prefix.c nexora_service)
 nx_add_test(test_process_cleanup unit/test_process_cleanup.c nexora_service)
 nx_add_test(test_run_in_cgroup unit/test_run_in_cgroup.c nexora_service)
 nx_add_test(test_service_state unit/test_service_state.c nexora_service)
@@ -86,6 +88,8 @@ nx_add_test(test_unit_config unit/test_unit_config.c nexora_service)
 nx_add_test(test_unit_syntax_edges unit/test_unit_syntax_edges.c nexora_service)
 target_link_libraries(test_unit_syntax_edges PRIVATE nexora_activation nexora_timer nexora_check)
 nx_add_test(test_exec_context unit/test_exec_context.c nexora_service)
+nx_add_test(test_exec_prefix_spawn integration/test_exec_prefix_spawn.c nexora_service)
+nx_add_test(test_exec_prefix_service integration/test_exec_prefix_service.c nexora_service)
 nx_add_test(test_dependency unit/test_dependency.c nexora_service)
 nx_add_test(test_graph unit/test_graph.c nexora_service)
 nx_add_test(test_event unit/test_event.c nexora_service)
@@ -119,6 +123,10 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 nx_add_test(test_socket_config unit/test_socket_config.c nexora_activation)
+nx_add_test(test_socket_lifecycle unit/test_socket_lifecycle.c nexora_activation)
+target_include_directories(test_socket_lifecycle PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}/../src/activation)
+nx_add_test(test_socket_endpoint unit/test_socket_endpoint.c nexora_activation)
 nx_add_test(test_socket_activation integration/test_socket_activation.c nexora_activation)
 target_compile_definitions(test_socket_activation PRIVATE
                            NX_ECHO_HELPER="$<TARGET_FILE:nx_test_echo_service>")
@@ -154,16 +162,22 @@ target_include_directories(test_fdholder_lease PRIVATE
 nx_add_test(test_fdholder_wire unit/test_fdholder_wire.c nexora_activation)
 target_include_directories(test_fdholder_wire PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}/../src/activation)
+nx_add_test(test_fdholder_atomic unit/test_fdholder_atomic.c nexora_activation)
+target_include_directories(test_fdholder_atomic PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}/../src/activation)
 target_compile_definitions(test_fdholder_access PRIVATE
                            NX_FDHOLDER_CLI="$<TARGET_FILE:nx-fdholder>")
 add_dependencies(test_fdholder_access nx-fdholder)
 nx_add_test(test_socket_faults integration/test_socket_faults.c nexora_activation)
 nx_add_test(test_path_ownership unit/test_path_ownership.c nexora_activation)
+nx_add_test(test_socket_options unit/test_socket_options.c nexora_activation)
 nx_add_test(test_socket_accept integration/test_socket_accept.c nexora_activation)
 target_compile_definitions(test_socket_accept PRIVATE
                            NX_ECHO_HELPER="$<TARGET_FILE:nx_test_echo_service>"
                            NX_CONN_HELPER="$<TARGET_FILE:nx_test_conn_service>")
 add_dependencies(test_socket_accept nx_test_echo_service nx_test_conn_service)
+nx_add_test(test_socket_accept_source integration/test_socket_accept_source.c nexora_activation)
+
 
 # Timer parser/calendar and real-process trigger tests.
 nx_add_test(test_cgroup_mount unit/test_cgroup_mount.c nexora_environment)
@@ -172,6 +186,7 @@ add_dependencies(test_service_reload nx-manager)
 target_include_directories(test_service_reload PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}/../src/service)
 nx_add_test(test_timer_config unit/test_timer_config.c nexora_timer)
+nx_add_test(test_timer_unit_deps unit/test_timer_unit_deps.c nexora_timer)
 nx_add_test(test_timer_calendar_edges unit/test_timer_calendar_edges.c nexora_timer)
 nx_add_test(test_timer_transitions unit/test_timer_transitions.c nexora_timer)
 nx_add_test(test_timer_snapshots unit/test_timer_snapshots.c nexora_timer)
@@ -181,9 +196,12 @@ nx_add_test(test_timer_persist_recovery integration/test_timer_persist_recovery.
 nx_add_test(test_runtime integration/test_runtime.c nexora_runtime)
 nx_add_test(test_runtime_recovery integration/test_runtime_recovery.c nexora_runtime)
 nx_add_test(test_runtime_activation_async integration/test_runtime_activation_async.c nexora_runtime)
+nx_add_test(test_socket_connection_object integration/test_socket_connection_object.c nexora_runtime)
 nx_add_test(test_manager_activation_api integration/test_manager_activation_api.c nexora_service)
 nx_add_test(test_ipc_credentials integration/test_ipc_credentials.c nexora_runtime)
 nx_add_test(test_runtime_faults integration/test_runtime_faults.c nexora_runtime)
+nx_add_test(test_phase_e5 integration/test_phase_e5.c nexora_runtime)
+nx_add_test(test_socket_exec integration/test_socket_exec.c nexora_runtime)
 nx_add_test(test_cleanup_retry integration/test_cleanup_retry.c nexora_runtime)
 nx_add_test(test_ipc_protocol integration/test_ipc_protocol.c nexora_runtime)
 

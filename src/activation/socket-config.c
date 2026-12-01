@@ -2,9 +2,11 @@
 
 #include "nexora/activation/socket.h"
 #include "nexora/config/unit_syntax.h"
+#include "socket-config-internal.h"
 
 #include <ctype.h>
 #include <dirent.h>
+#include <linux/netlink.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +27,7 @@ typedef struct {
     bool accept;
     bool description;
     bool max_connections;
+    bool max_connections_per_source;
     bool handoff;
     bool fd_name;
     bool reuse_port;
@@ -117,48 +120,6 @@ static bool parse_mode(const char *s, unsigned *out)
     return true;
 }
 
-static nx_error add_endpoint(nx_socket_unit *unit, nx_socket_source source, nx_socket_kind kind,
-                             const char *address, const char *provider, const char *provider_id,
-                             int line, nx_unit_diag *diag)
-{
-    size_t i;
-    size_t same_kind = 0;
-    const char *address_text = address == NULL ? "" : address;
-    const char *provider_text = provider == NULL ? "" : provider;
-    const char *provider_id_text = provider_id == NULL ? "" : provider_id;
-
-    if (unit->endpoint_count >= NX_SOCKET_ENDPOINT_MAX) {
-        diag_set(diag, line, "too many socket endpoints (limit 8 per unit)");
-        return NX_ERR_PARSE;
-    }
-    for (i = 0; i < unit->endpoint_count; i++) {
-        nx_socket_endpoint *e = &unit->endpoints[i];
-        if (e->kind == kind) {
-            same_kind++;
-        }
-        if (e->source == source && e->kind == kind && e->kind != NX_SOCKET_KIND_ANY &&
-            strcmp(e->address, address_text) == 0 && strcmp(e->provider, provider_text) == 0 &&
-            strcmp(e->provider_id, provider_id_text) == 0) {
-            diag_set(diag, line, "duplicate socket endpoint");
-            return NX_ERR_PARSE;
-        }
-    }
-    if (kind != NX_SOCKET_KIND_ANY && same_kind >= NX_SOCKET_LISTEN_MAX) {
-        diag_set(diag, line, "too many listen addresses of one kind (limit 4)");
-        return NX_ERR_PARSE;
-    }
-    unit->endpoints[unit->endpoint_count].source = source;
-    unit->endpoints[unit->endpoint_count].kind = kind;
-    (void)snprintf(unit->endpoints[unit->endpoint_count].address, NX_SOCKET_ADDR_MAX, "%s",
-                   address_text);
-    (void)snprintf(unit->endpoints[unit->endpoint_count].provider, NX_SOCKET_ADDR_MAX, "%s",
-                   provider_text);
-    (void)snprintf(unit->endpoints[unit->endpoint_count].provider_id, NX_SOCKET_NAME_MAX, "%s",
-                   provider_id_text);
-    unit->endpoint_count++;
-    return NX_OK;
-}
-
 static size_t count_kind(const nx_socket_unit *unit, nx_socket_kind kind)
 {
     size_t i;
@@ -204,17 +165,8 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             continue;
         }
         if (section == SECTION_UNIT) {
-            if (strcmp(key, "Description") == 0) {
-                if (seen.description || value[0] == '\0' || strlen(value) >= sizeof(unit->description)) {
-                    diag_set(diag, lineno, "invalid or duplicate Description");
-                    return NX_ERR_PARSE;
-                }
-                seen.description = true;
-                nx_syntax_copy_value(unit->description, sizeof(unit->description), value);
-            } else {
-                char msg[160];
-                (void)snprintf(msg, sizeof(msg), "unsupported [Unit] directive '%s'", key);
-                diag_set(diag, lineno, msg);
+            if (nx_socket_parse_unit_directive(unit, key, value, lineno,
+                                              &seen.description, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
             continue;
@@ -224,13 +176,58 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             return NX_ERR_PARSE;
         }
         if (strcmp(key, "ListenStream") == 0) {
-            if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_STREAM, value, NULL, NULL,
+            if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_STREAM, value, NULL, NULL,
                              lineno, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
         } else if (strcmp(key, "ListenDatagram") == 0) {
-            if (add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_DATAGRAM, value, NULL,
+            if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_DATAGRAM, value, NULL,
                              NULL, lineno, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
+        } else if (strcmp(key, "ListenSequentialPacket") == 0) {
+            if (value[0] != '/') {
+                diag_set(diag, lineno, "ListenSequentialPacket requires a Unix path");
+                return NX_ERR_PARSE;
+            }
+            if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_SEQPACKET, value, NULL,
+                             NULL, lineno, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
+        } else if (strcmp(key, "ListenFIFO") == 0) {
+            if (value[0] != '/') {
+                diag_set(diag, lineno, "ListenFIFO requires an absolute path");
+                return NX_ERR_PARSE;
+            }
+            if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_FIFO, value, NULL,
+                             NULL, lineno, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
+        } else if (strcmp(key, "ListenNetlink") == 0) {
+            if (nx_socket_config_add_netlink(unit, value, lineno, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
+        } else if (strcmp(key, "ListenSpecial") == 0) {
+            if (value[0] != '/') {
+                diag_set(diag, lineno, "ListenSpecial requires an absolute path");
+                return NX_ERR_PARSE;
+            }
+            if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_BIND, NX_SOCKET_KIND_SPECIAL, value, NULL,
+                             NULL, lineno, diag) != NX_OK) {
+                return NX_ERR_PARSE;
+            }
+        } else if (strcmp(key, "ExecStartPre") == 0 || strcmp(key, "ExecStartPost") == 0 ||
+                   strcmp(key, "ExecStopPre") == 0 || strcmp(key, "ExecStopPost") == 0) {
+            nx_socket_exec_phase phase = NX_SOCKET_EXEC_START_PRE;
+
+            if (strcmp(key, "ExecStartPost") == 0) {
+                phase = NX_SOCKET_EXEC_START_POST;
+            } else if (strcmp(key, "ExecStopPre") == 0) {
+                phase = NX_SOCKET_EXEC_STOP_PRE;
+            } else if (strcmp(key, "ExecStopPost") == 0) {
+                phase = NX_SOCKET_EXEC_STOP_POST;
+            }
+            if (nx_socket_config_add_exec(unit, phase, value, lineno, diag) != NX_OK) {
                 return NX_ERR_PARSE;
             }
         } else if (strcmp(key, "Backlog") == 0) {
@@ -241,6 +238,24 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             }
             seen.backlog = true;
             unit->backlog = v;
+        } else if (strcmp(key, "TimeoutStartSec") == 0) {
+            unsigned v = 0;
+            if (unit->timeout_start_set ||
+                !parse_unsigned(value, 3600u, &v) || v == 0) {
+                diag_set(diag, lineno, "invalid or duplicate TimeoutStartSec (1..3600)");
+                return NX_ERR_PARSE;
+            }
+            unit->timeout_start_set = true;
+            unit->timeout_start_sec = v;
+        } else if (strcmp(key, "TimeoutStopSec") == 0) {
+            unsigned v = 0;
+            if (unit->timeout_stop_set ||
+                !parse_unsigned(value, 3600u, &v) || v == 0) {
+                diag_set(diag, lineno, "invalid or duplicate TimeoutStopSec (1..3600)");
+                return NX_ERR_PARSE;
+            }
+            unit->timeout_stop_set = true;
+            unit->timeout_stop_sec = v;
         } else if (strcmp(key, "SocketMode") == 0) {
             unsigned v = 0;
             if (seen.mode || !parse_mode(value, &v)) {
@@ -296,6 +311,16 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             }
             seen.max_connections = true;
             unit->max_connections = v;
+        } else if (strcmp(key, "MaxConnectionsPerSource") == 0) {
+            unsigned v = 0;
+            if (seen.max_connections_per_source ||
+                !parse_unsigned(value, NX_SOCKET_PER_SOURCE_MAX, &v) || v == 0) {
+                diag_set(diag, lineno,
+                         "invalid or duplicate MaxConnectionsPerSource (1..1024)");
+                return NX_ERR_PARSE;
+            }
+            seen.max_connections_per_source = true;
+            unit->max_connections_per_source = v;
         } else if (strcmp(key, "Handoff") == 0) {
             if (seen.handoff || (strcmp(value, "systemd") != 0 && strcmp(value, "s6") != 0)) {
                 diag_set(diag, lineno, "invalid or duplicate Handoff (systemd|s6)");
@@ -357,11 +382,22 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
             }
             seen.ipv6_only = true;
             unit->ipv6_only = v;
+        } else if (strcmp(key, "Symlinks") == 0) {
+            if (nx_socket_config_add_symlinks(unit, value, lineno, diag) != 0) {
+                return NX_ERR_PARSE;
+            }
         } else {
-            char msg[160];
-            (void)snprintf(msg, sizeof(msg), "unsupported [Socket] directive '%s'", key);
-            diag_set(diag, lineno, msg);
-            return NX_ERR_PARSE;
+            int handled = nx_socket_config_parse_option(unit, key, value, lineno, diag);
+
+            if (handled < 0) {
+                return NX_ERR_PARSE;
+            }
+            if (handled == 0) {
+                char msg[160];
+                (void)snprintf(msg, sizeof(msg), "unsupported [Socket] directive '%s'", key);
+                diag_set(diag, lineno, msg);
+                return NX_ERR_PARSE;
+            }
         }
     }
     if (syntax_err != NX_OK) {
@@ -372,17 +408,20 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
         return NX_ERR_PARSE;
     }
     if (fdholder_provider[0] != '\0') {
-        if (add_endpoint(unit, NX_SOCKET_SOURCE_FDHOLDER, NX_SOCKET_KIND_ANY, "", fdholder_provider,
+        if (nx_socket_config_add_endpoint(unit, NX_SOCKET_SOURCE_FDHOLDER, NX_SOCKET_KIND_ANY, "", fdholder_provider,
                          fdholder_id, 0, diag) != NX_OK) {
             return NX_ERR_PARSE;
         }
     }
     if (unit->endpoint_count == 0) {
-        diag_set(diag, 0, "socket unit needs ListenStream/ListenDatagram or FdHolder/FdHolderId");
+        diag_set(diag, 0, "socket unit needs ListenStream/ListenDatagram/ListenSequentialPacket/ListenFIFO/ListenNetlink/ListenSpecial or FdHolder/FdHolderId");
         return NX_ERR_PARSE;
     }
-    if (unit->accept && count_kind(unit, NX_SOCKET_KIND_DATAGRAM) > 0) {
-        diag_set(diag, 0, "Accept=yes is only valid with stream endpoints");
+    if (unit->accept && (count_kind(unit, NX_SOCKET_KIND_DATAGRAM) > 0 ||
+                         count_kind(unit, NX_SOCKET_KIND_FIFO) > 0 ||
+                         count_kind(unit, NX_SOCKET_KIND_NETLINK) > 0 ||
+                         count_kind(unit, NX_SOCKET_KIND_SPECIAL) > 0)) {
+        diag_set(diag, 0, "Accept=yes is only valid with stream/sequential packet endpoints");
         return NX_ERR_PARSE;
     }
     if (seen.handoff && !unit->accept) {
@@ -393,8 +432,38 @@ static nx_error parse_text(char *text, size_t len, const char *source, nx_socket
         diag_set(diag, 0, "MaxConnections= requires Accept=yes");
         return NX_ERR_PARSE;
     }
+    if (seen.max_connections_per_source && !unit->accept) {
+        diag_set(diag, 0, "MaxConnectionsPerSource= requires Accept=yes");
+        return NX_ERR_PARSE;
+    }
     if (unit->broadcast && count_kind(unit, NX_SOCKET_KIND_DATAGRAM) == 0) {
         diag_set(diag, 0, "Broadcast=yes requires ListenDatagram");
+        return NX_ERR_PARSE;
+    }
+    if ((unit->keep_alive_time_sec != 0 || unit->keep_alive_interval_sec != 0 ||
+         unit->keep_alive_count != 0) && !unit->keep_alive) {
+        diag_set(diag, 0, "KeepAliveTimeSec/IntervalSec/Count require KeepAlive=yes");
+        return NX_ERR_PARSE;
+    }
+    if (unit->defer_accept_set &&
+        (!unit->accept || count_kind(unit, NX_SOCKET_KIND_STREAM) == 0 ||
+         has_unix_stream_endpoint(unit))) {
+        diag_set(diag, 0, "DeferAcceptSec requires Accept=yes and a TCP stream endpoint");
+        return NX_ERR_PARSE;
+    }
+    if ((unit->pass_credentials || unit->pass_security) && !has_unix_path_endpoint(unit)) {
+        diag_set(diag, 0, "PassCredentials/PassSecurity require a Unix path endpoint");
+        return NX_ERR_PARSE;
+    }
+    if ((unit->socket_user[0] != '\0' || unit->socket_group[0] != '\0') &&
+        !has_unix_path_endpoint(unit)) {
+        diag_set(diag, 0, "SocketUser/SocketGroup require a Unix path endpoint");
+        return NX_ERR_PARSE;
+    }
+    if ((unit->bind_to_device[0] != '\0' || unit->receive_buffer != 0 ||
+         unit->send_buffer != 0 || unit->priority_set || unit->ip_tos_set ||
+         unit->ip_ttl_set || unit->mark_set) && !has_socket_endpoint(unit)) {
+        diag_set(diag, 0, "socket options require a stream/datagram/seqpacket/netlink endpoint");
         return NX_ERR_PARSE;
     }
     (void)source;
@@ -459,7 +528,12 @@ nx_error nx_socket_unit_parse_file(const char *path, nx_socket_unit *unit, nx_un
     (void)snprintf(unit->service, sizeof(unit->service), "%s", name);
     unit->backlog = 128;
     unit->mode = 0660;
+    unit->directory_mode = 0755;
     unit->max_connections = NX_SOCKET_CONNECTION_MAX;
+    unit->trigger_limit_interval_sec = NX_SOCKET_TRIGGER_DEFAULT_INTERVAL_SEC;
+    unit->trigger_limit_burst = NX_SOCKET_TRIGGER_DEFAULT_BURST;
+    unit->timeout_start_sec = 5;
+    unit->timeout_stop_sec = 5;
     unit->ipv6_only = 0;
     (void)snprintf(unit->fd_name, sizeof(unit->fd_name), "%s", name);
     return parse_text(text, len, path, unit, diag);

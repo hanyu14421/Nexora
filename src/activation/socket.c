@@ -10,7 +10,6 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -145,36 +144,11 @@ static nx_error parse_inet_address(nx_activation *act, const char *addr, int *fa
 static nx_error apply_socket_options(nx_activation *act, const nx_socket_unit *unit, int fd,
                                      int family, int type, const char *addr)
 {
-    int one = 1;
+    char message[160];
 
-    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-    if (unit->reuse_port && setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one)) != 0) {
-        set_error(act, "SO_REUSEPORT failed for %s: %s", addr, strerror(errno));
+    if (nx_socket_apply_options(unit, fd, family, type, addr, message, sizeof(message)) != NX_OK) {
+        set_error(act, "%s", message);
         return NX_ERR_IO;
-    }
-    if (unit->keep_alive && setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one)) != 0) {
-        set_error(act, "SO_KEEPALIVE failed for %s: %s", addr, strerror(errno));
-        return NX_ERR_IO;
-    }
-    if (unit->no_delay && type == SOCK_STREAM &&
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) != 0) {
-        set_error(act, "TCP_NODELAY failed for %s: %s", addr, strerror(errno));
-        return NX_ERR_IO;
-    }
-    if (unit->free_bind && setsockopt(fd, IPPROTO_IP, IP_FREEBIND, &one, sizeof(one)) != 0) {
-        set_error(act, "IP_FREEBIND failed for %s: %s", addr, strerror(errno));
-        return NX_ERR_IO;
-    }
-    if (unit->broadcast && setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof(one)) != 0) {
-        set_error(act, "SO_BROADCAST failed for %s: %s", addr, strerror(errno));
-        return NX_ERR_IO;
-    }
-    if (family == AF_INET6) {
-        int v6only = unit->ipv6_only ? 1 : 0;
-        if (setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only)) != 0) {
-            set_error(act, "IPV6_V6ONLY failed for %s: %s", addr, strerror(errno));
-            return NX_ERR_IO;
-        }
     }
     return NX_OK;
 }
@@ -214,6 +188,7 @@ static nx_error create_inet(nx_activation *act, const nx_socket_unit *unit, cons
         close(fd);
         return NX_ERR_IO;
     }
+    out->state = NX_SOCKET_STATE_BOUND;
     if (!datagram && listen(fd, (int)unit->backlog) != 0) {
         set_error(act, "listen failed for %s: %s", addr, strerror(errno));
         close(fd);
@@ -244,19 +219,32 @@ static nx_error create_inet(nx_activation *act, const nx_socket_unit *unit, cons
     out->datagram = datagram;
     out->armed = true;
     out->owns_path = false;
+    out->state = NX_SOCKET_STATE_LISTENING;
     return NX_OK;
 }
 
 static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, const char *addr,
-                            bool datagram, nx_socket_runtime *out)
+                            nx_socket_kind kind, nx_socket_runtime *out)
 {
     int fd;
-    int type = datagram ? SOCK_DGRAM : SOCK_STREAM;
+    int type = kind == NX_SOCKET_KIND_DATAGRAM ? SOCK_DGRAM
+               : kind == NX_SOCKET_KIND_SEQPACKET ? SOCK_SEQPACKET
+                                                  : SOCK_STREAM;
+    bool datagram = kind == NX_SOCKET_KIND_DATAGRAM;
     struct sockaddr_un sa;
 
     if (strlen(addr) >= sizeof(sa.sun_path)) {
         set_error(act, "Unix socket path too long: %s", addr);
         return NX_ERR_PARSE;
+    }
+    {
+        char message[160];
+
+        if (nx_socket_ensure_parent_dirs(addr, unit->directory_mode, message,
+                                         sizeof(message)) != 0) {
+            set_error(act, "%s", message);
+            return NX_ERR_IO;
+        }
     }
     fd = socket(AF_UNIX, type, 0);
     if (fd < 0) {
@@ -268,6 +256,10 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         close(fd);
         return NX_ERR_IO;
     }
+    if (apply_socket_options(act, unit, fd, AF_UNIX, type, addr) != NX_OK) {
+        close(fd);
+        return NX_ERR_IO;
+    }
     memset(&sa, 0, sizeof(sa));
     sa.sun_family = AF_UNIX;
     (void)snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", addr);
@@ -276,6 +268,7 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         close(fd);
         return NX_ERR_IO;
     }
+    out->state = NX_SOCKET_STATE_BOUND;
     {
         struct stat st;
 
@@ -295,6 +288,22 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         (void)nx_socket_unlink_owned(addr, out);
         return NX_ERR_IO;
     }
+    {
+        char message[160];
+
+        if (nx_socket_chown_owned(addr, unit, out, message, sizeof(message)) != 0) {
+            set_error(act, "%s", message);
+            close(fd);
+            (void)nx_socket_unlink_owned(addr, out);
+            return NX_ERR_IO;
+        }
+        if (nx_socket_symlinks_create(unit, addr, out, message, sizeof(message)) != 0) {
+            set_error(act, "%s", message);
+            close(fd);
+            (void)nx_socket_unlink_owned(addr, out);
+            return NX_ERR_IO;
+        }
+    }
     if (!datagram && listen(fd, (int)unit->backlog) != 0) {
         set_error(act, "listen failed for %s: %s", addr, strerror(errno));
         close(fd);
@@ -308,29 +317,45 @@ static nx_error create_unix(nx_activation *act, const nx_socket_unit *unit, cons
         return NX_ERR_IO;
     }
     out->source = NX_SOCKET_SOURCE_BIND;
-    out->kind = datagram ? NX_SOCKET_KIND_DATAGRAM : NX_SOCKET_KIND_STREAM;
+    out->kind = kind;
     out->fd = fd;
     out->datagram = datagram;
     out->armed = true;
     out->owns_path = true;
     (void)snprintf(out->unix_path, sizeof(out->unix_path), "%s", addr);
     out->port = 0;
+    out->state = NX_SOCKET_STATE_LISTENING;
     return NX_OK;
 }
 
-static nx_error add_runtime(nx_activation *act, const nx_socket_unit *unit,
-                            const nx_socket_endpoint *endpoint)
+static nx_error add_runtime(nx_activation *act, size_t unit_index, const nx_socket_unit *unit,
+                            size_t endpoint_index, const nx_socket_endpoint *endpoint)
 {
-    nx_socket_runtime *rt = nx_socket_reserve(act, unit);
+    nx_socket_runtime *rt = nx_socket_reserve(act, unit, unit_index, endpoint_index);
     if (rt == NULL) {
         return NX_ERR_PARSE;
     }
     if (endpoint->source == NX_SOCKET_SOURCE_BIND) {
-        if (endpoint->address[0] == '/') {
-            if (create_unix(act, unit, endpoint->address,
-                            endpoint->kind == NX_SOCKET_KIND_DATAGRAM, rt) != NX_OK) {
+        if (endpoint->kind == NX_SOCKET_KIND_FIFO) {
+            if (nx_socket_create_fifo(act, unit, endpoint->address, rt) != NX_OK) {
                 return NX_ERR_IO;
             }
+        } else if (endpoint->kind == NX_SOCKET_KIND_NETLINK) {
+            if (nx_socket_create_netlink(act, unit, endpoint, rt) != NX_OK) {
+                return NX_ERR_IO;
+            }
+        } else if (endpoint->kind == NX_SOCKET_KIND_SPECIAL) {
+            if (nx_socket_create_special(act, unit, endpoint->address, rt) != NX_OK) {
+                return NX_ERR_IO;
+            }
+        } else if (endpoint->address[0] == '/') {
+            if (create_unix(act, unit, endpoint->address, endpoint->kind, rt) != NX_OK) {
+                return NX_ERR_IO;
+            }
+        } else if (endpoint->kind == NX_SOCKET_KIND_SEQPACKET) {
+            set_error(act, "sequential packet endpoint '%s' requires a Unix path",
+                      endpoint->address);
+            return NX_ERR_PARSE;
         } else {
             if (create_inet(act, unit, endpoint->address,
                             endpoint->kind == NX_SOCKET_KIND_DATAGRAM, rt) != NX_OK) {
@@ -358,7 +383,7 @@ static nx_error add_runtime(nx_activation *act, const nx_socket_unit *unit,
     return NX_OK;
 }
 
-nx_error nx_activation_prepare(nx_activation *act)
+nx_error nx_activation_prepare_selected(nx_activation *act, const bool *retained)
 {
     size_t i;
 
@@ -387,14 +412,17 @@ nx_error nx_activation_prepare(nx_activation *act)
             return NX_ERR_PARSE;
         }
     }
-    if (act->prepared) {
-        return NX_OK;
-    }
     for (i = 0; i < act->unit_count; i++) {
         const nx_socket_unit *u = &act->units[i];
         size_t j;
+
         for (j = 0; j < u->endpoint_count; j++) {
-            nx_error err = add_runtime(act, u, &u->endpoints[j]);
+            nx_error err;
+
+            if (retained != NULL && retained[i * NX_SOCKET_ENDPOINT_MAX + j]) {
+                continue;
+            }
+            err = add_runtime(act, i, u, j, &u->endpoints[j]);
             if (err != NX_OK) {
                 (void)nx_activation_close(act);
                 return err;
@@ -403,6 +431,11 @@ nx_error nx_activation_prepare(nx_activation *act)
     }
     act->prepared = true;
     return NX_OK;
+}
+
+nx_error nx_activation_prepare(nx_activation *act)
+{
+    return nx_activation_prepare_selected(act, NULL);
 }
 
 const nx_socket_runtime *nx_activation_find(const nx_activation *act, const char *socket_name)
@@ -420,6 +453,83 @@ const nx_socket_runtime *nx_activation_find(const nx_activation *act, const char
     return NULL;
 }
 
+void nx_activation_note_connection_result(nx_activation *act, const char *socket_name,
+                                          uint64_t generation, bool accepted,
+                                          const char *reason)
+{
+    size_t i;
+
+    if (act == NULL || socket_name == NULL || generation == 0) {
+        return;
+    }
+    for (i = 0; i < act->socket_count; i++) {
+        nx_socket_runtime *rt = &act->sockets[i];
+
+        if (rt->generation != generation || strcmp(rt->name, socket_name) != 0) {
+            continue;
+        }
+        if (accepted) {
+            rt->connections_accepted++;
+        } else {
+            rt->connections_rejected++;
+            if (reason != NULL && reason[0] != '\0') {
+                (void)snprintf(rt->last_connection_error, sizeof(rt->last_connection_error),
+                               "%s", reason);
+            }
+        }
+        return;
+    }
+}
+
+static nx_error apply_backpressure(nx_socket_runtime *rt, bool full)
+{
+    if (full) {
+        if (rt->state == NX_SOCKET_STATE_PAUSED) {
+            return NX_OK;
+        }
+        if (rt->state != NX_SOCKET_STATE_LISTENING) {
+            return NX_ERR_CONFLICT;
+        }
+        rt->state = NX_SOCKET_STATE_PAUSED;
+        (void)snprintf(rt->pause_reason, sizeof(rt->pause_reason),
+                       "connection limit reached for '%s'", rt->service);
+        nx_socket_event_disable(rt);
+        return NX_OK;
+    }
+    if (rt->state == NX_SOCKET_STATE_LISTENING) {
+        return NX_OK;
+    }
+    if (rt->state != NX_SOCKET_STATE_PAUSED) {
+        return NX_ERR_CONFLICT;
+    }
+    rt->state = NX_SOCKET_STATE_LISTENING;
+    rt->pause_reason[0] = '\0';
+    nx_socket_event_enable(rt);
+    return NX_OK;
+}
+
+nx_error nx_activation_set_backpressure_endpoint(nx_activation *act, size_t socket_index,
+                                                 uint64_t generation, bool full)
+{
+    nx_socket_runtime *rt;
+    nx_error err;
+
+    if (act == NULL || socket_index >= act->socket_count) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    rt = &act->sockets[socket_index];
+    if (generation == 0 || rt->generation != generation) {
+        set_error(act, "stale endpoint generation for '%s'", rt->name);
+        return NX_ERR_CONFLICT;
+    }
+    err = apply_backpressure(rt, full);
+    if (err != NX_OK) {
+        set_error(act, "endpoint '%s' cannot change backpressure in state %s", rt->name,
+                  nx_socket_state_name(rt->state));
+    }
+    return err;
+}
+
 void nx_activation_set_backpressure(nx_activation *act, const char *socket_name, bool full)
 {
     size_t i;
@@ -429,8 +539,7 @@ void nx_activation_set_backpressure(nx_activation *act, const char *socket_name,
     }
     for (i = 0; i < act->socket_count; i++) {
         if (strcmp(act->sockets[i].name, socket_name) == 0) {
-            act->sockets[i].backpressure = full;
-            return;
+            (void)apply_backpressure(&act->sockets[i], full);
         }
     }
 }
@@ -444,7 +553,13 @@ void nx_activation_rearm(nx_activation *act, const char *service)
     }
     for (i = 0; i < act->socket_count; i++) {
         if (service == NULL || strcmp(act->sockets[i].service, service) == 0) {
-            act->sockets[i].armed = true;
+            if (act->sockets[i].state == NX_SOCKET_STATE_LISTENING ||
+                act->sockets[i].state == NX_SOCKET_STATE_PAUSED) {
+                act->sockets[i].armed = true;
+                if (act->sockets[i].state == NX_SOCKET_STATE_LISTENING) {
+                    nx_socket_event_enable(&act->sockets[i]);
+                }
+            }
         }
     }
 }
@@ -454,131 +569,4 @@ unsigned nx_activation_bound_port(const nx_activation *act, const char *socket_n
     const nx_socket_runtime *rt = nx_activation_find(act, socket_name);
 
     return rt == NULL ? 0 : rt->port;
-}
-
-nx_error nx_activation_wait(nx_activation *act, unsigned timeout_ms, nx_activation_request *req,
-                            bool *ready)
-{
-    struct pollfd pfds[NX_SOCKET_MAX];
-    size_t i;
-    int pr;
-
-    if (act == NULL || req == NULL || ready == NULL) {
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    memset(req, 0, sizeof(*req));
-    *ready = false;
-    if (!act->prepared) {
-        set_error(act, "activation is not prepared");
-        return NX_ERR_INVALID_ARGUMENT;
-    }
-    for (i = 0; i < act->socket_count; i++) {
-        pfds[i].fd = act->sockets[i].backpressure ? -1 : act->sockets[i].fd;
-        pfds[i].events = POLLIN;
-        pfds[i].revents = 0;
-    }
-    pr = poll(pfds, (nfds_t)act->socket_count, (int)timeout_ms);
-    if (pr < 0) {
-        if (errno == EINTR) {
-            return NX_OK;
-        }
-        set_error(act, "poll failed: %s", strerror(errno));
-        return NX_ERR_IO;
-    }
-    if (pr == 0) {
-        /* Nothing is readable: any previous request has been drained. */
-        for (i = 0; i < act->socket_count; i++) {
-            if (!act->sockets[i].backpressure) {
-                act->sockets[i].armed = true;
-            }
-        }
-        return NX_OK;
-    }
-    for (i = 0; i < act->socket_count; i++) {
-        if (act->sockets[i].backpressure) {
-            continue;
-        }
-        if ((pfds[i].revents & POLLNVAL) != 0) {
-            set_error(act, "socket '%s' poll reports POLLNVAL", act->sockets[i].name);
-            return NX_ERR_IO;
-        }
-        if ((pfds[i].revents & (POLLERR | POLLHUP)) != 0) {
-            set_error(act, "socket '%s' poll reports error/hangup", act->sockets[i].name);
-            return NX_ERR_IO;
-        }
-        if ((pfds[i].revents & POLLIN) == 0) {
-            act->sockets[i].armed = true;
-            continue;
-        }
-        if (!act->sockets[i].armed) {
-            continue;
-        }
-        (void)snprintf(req->service, sizeof(req->service), "%s", act->sockets[i].service);
-        if (act->sockets[i].accept) {
-            int conn = accept4(act->sockets[i].fd, NULL, NULL, SOCK_CLOEXEC);
-            if (conn < 0) {
-                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
-                    return NX_OK;
-                }
-                set_error(act, "accept failed: %s", strerror(errno));
-                return NX_ERR_IO;
-            }
-            req->kind = NX_ACTIVATION_CONNECTION;
-            req->layout = act->sockets[i].layout;
-            req->fds[0] = conn;
-            req->fd_count = 1;
-            req->max_handlers = act->sockets[i].max_connections;
-            (void)snprintf(req->log_dir, sizeof(req->log_dir), "%s", act->sockets[i].log_dir);
-            (void)snprintf(req->names[0], NX_SOCKET_NAME_MAX, "%s", act->sockets[i].fd_name);
-            *ready = true;
-            return NX_OK;
-        }
-        req->kind = NX_ACTIVATION_SERVICE;
-        req->layout = NX_FD_LAYOUT_SYSTEMD;
-        {
-            size_t j;
-            for (j = 0; j < act->socket_count; j++) {
-                int dupfd;
-                if (strcmp(act->sockets[j].service, req->service) != 0) {
-                    continue;
-                }
-                if (req->fd_count >= NX_ACTIVATION_FD_MAX) {
-                    size_t k;
-                    for (k = 0; k < req->fd_count; k++) {
-                        close(req->fds[k]);
-                    }
-                    req->fd_count = 0;
-                    set_error(act, "too many socket fds for one service");
-                    return NX_ERR_OVERFLOW;
-                }
-                dupfd = dup(act->sockets[j].fd);
-                if (dupfd >= 0 && !set_cloexec(dupfd)) {
-                    close(dupfd);
-                    dupfd = -1;
-                }
-                if (dupfd < 0) {
-                    size_t k;
-                    for (k = 0; k < req->fd_count; k++) {
-                        close(req->fds[k]);
-                    }
-                    req->fd_count = 0;
-                    set_error(act, "dup listener failed: %s", strerror(errno));
-                    return NX_ERR_IO;
-                }
-                req->fds[req->fd_count] = dupfd;
-                (void)snprintf(req->names[req->fd_count], NX_SOCKET_NAME_MAX, "%s",
-                               act->sockets[j].name);
-                req->fd_count++;
-                act->sockets[j].armed = false;
-            }
-        }
-        *ready = true;
-        return NX_OK;
-    }
-    if (pr > 0) {
-        /* Every readable listener is already disarmed. Do not busy-spin: the
-         * caller gets one bounded wait, but no duplicate request. */
-        (void)poll(NULL, 0, timeout_ms == 0 ? 100 : (int)timeout_ms);
-    }
-    return NX_OK;
 }

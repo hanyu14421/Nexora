@@ -348,7 +348,17 @@ static void nx_test_socket_activation_keeps_listener(void)
     second_fd = connect_control(sock_path);
     NX_REQUIRE(second_fd >= 0);
     (void)nx_runtime_poll(&runtime, 0);
-    NX_CHECK(runtime.duplicate_suppressed >= 1);
+    /* While the service owns the listener, a queued connection must not be
+     * reported as a fresh activation. Keeping it disarmed avoids both a
+     * duplicate-suppression busy loop and TriggerLimit burn. */
+    NX_CHECK_INT(runtime.duplicate_suppressed, 0);
+    {
+        const nx_socket_runtime *rt = nx_activation_find(&runtime.activation, "app");
+
+        NX_REQUIRE(rt != NULL);
+        NX_CHECK(rt->fd >= 0);
+        NX_CHECK_INT(rt->state, NX_SOCKET_STATE_LISTENING);
+    }
     NX_CHECK_INT(nx_manager_state(&runtime.manager, "app"), NX_SERVICE_RUNNING);
     NX_CHECK_INT(nx_runtime_service_count(&runtime), 1);
 
@@ -512,7 +522,10 @@ static void nx_test_service_requires_prepared_timer(void)
     (void)snprintf(control, sizeof(control), "%s/control.sock", state);
     NX_CHECK(nx_tmp_write(root, "tick.service",
                           "[Service]\nExecStart=/bin/sleep 30\nTimeoutStopSec=2\n"));
+    NX_CHECK(nx_tmp_write(root, "base.service",
+                          "[Service]\nExecStart=/bin/sleep 30\nTimeoutStopSec=2\n"));
     NX_CHECK(nx_tmp_write(root, "tick.timer",
+                          "[Unit]\nRequires=base.service\nAfter=base.service\n"
                           "[Timer]\nOnBootSec=3600\nUnit=tick\n"));
     NX_CHECK(nx_tmp_write(root, "waiter.service",
                           "[Unit]\nRequires=tick.timer\n[Service]\n"
@@ -522,10 +535,19 @@ static void nx_test_service_requires_prepared_timer(void)
     NX_CHECK_INT(err, NX_OK);
     NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
     NX_CHECK_INT(nx_manager_start(&runtime.manager, "waiter"), NX_OK);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "base"), NX_SERVICE_RUNNING);
     NX_CHECK_INT(nx_manager_state(&runtime.manager, "tick.timer"), NX_SERVICE_RUNNING);
     NX_CHECK_INT(nx_manager_state(&runtime.manager, "waiter"), NX_SERVICE_RUNNING);
+    NX_CHECK_INT(nx_runtime_service_count(&runtime), 3);
     NX_CHECK_INT(nx_manager_stop(&runtime.manager, "waiter"), NX_OK);
+    for (int poll = 0; poll < 20; poll++) {
+        if (nx_manager_state(&runtime.manager, "base") == NX_SERVICE_STOPPED) {
+            break;
+        }
+        (void)nx_manager_poll(&runtime.manager, 10);
+    }
     NX_CHECK_INT(nx_manager_state(&runtime.manager, "tick.timer"), NX_SERVICE_STOPPED);
+    NX_CHECK_INT(nx_manager_state(&runtime.manager, "base"), NX_SERVICE_STOPPED);
     nx_runtime_stop(&runtime);
     nx_runtime_close(&runtime);
 }

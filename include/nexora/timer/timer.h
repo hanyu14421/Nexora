@@ -96,10 +96,22 @@ typedef struct {
     nx_calendar calendar; /* CALENDAR */
 } nx_timer_trigger;
 
+#define NX_TIMER_DEPS_MAX 8
+
 typedef struct {
     char name[NX_TIMER_NAME_MAX];
     char description[128];
     char service[NX_TIMER_NAME_MAX];
+    char requires[NX_TIMER_DEPS_MAX][NX_TIMER_NAME_MAX];
+    char wants[NX_TIMER_DEPS_MAX][NX_TIMER_NAME_MAX];
+    char after[NX_TIMER_DEPS_MAX][NX_TIMER_NAME_MAX];
+    char before[NX_TIMER_DEPS_MAX][NX_TIMER_NAME_MAX];
+    char conflicts[NX_TIMER_DEPS_MAX][NX_TIMER_NAME_MAX];
+    size_t requires_count;
+    size_t wants_count;
+    size_t after_count;
+    size_t before_count;
+    size_t conflicts_count;
     char calendar_text[NX_TIMER_CAL_MAX];
 
     bool has_boot;

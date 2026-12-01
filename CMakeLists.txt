@@ -158,6 +158,18 @@ target_link_libraries(nexora_log PUBLIC nexora_common)
 target_compile_definitions(nexora_log PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_log)
 
+# --------------------------------------------------------------- event loop
+# sd-event-shaped epoll loop with fixed source capacity. Independent of
+# libsystemd so PID 1 keeps its minimal runtime dependency set.
+set(NEXORA_EVENT_SOURCES
+    src/event/event.c)
+
+add_library(nexora_event STATIC ${NEXORA_EVENT_SOURCES})
+add_library(Nexora::event ALIAS nexora_event)
+target_link_libraries(nexora_event PUBLIC nexora_common)
+target_compile_definitions(nexora_event PRIVATE _POSIX_C_SOURCE=200809L)
+nx_apply_warnings(nexora_event)
+
 # ----------------------------------------------------------- detection module
 set(NEXORA_ENVIRONMENT_SOURCES
     src/environment/types.c
@@ -219,12 +231,14 @@ set(NEXORA_SERVICE_SOURCES
     src/config/env-expand.c
     src/service/state.c
     src/service/process.c
+    src/service/exec-prefix.c
     src/service/process-spawn.c
     src/service/manager-exec.c
     src/service/process-cgroup.c
     src/service/process-cgroup-enter.c
     src/service/process-abort.c
     src/service/dependency.c
+    src/service/target.c
     src/service/graph.c
     src/service/event.c
     src/service/manager.c
@@ -240,9 +254,12 @@ set(NEXORA_SERVICE_SOURCES
     src/service/manager-token-ops.c
     src/service/manager-process.c
     src/service/manager-stop.c
+    src/service/manager-restart.c
     src/service/manager-reload.c
     src/service/manager-activation.c
     src/service/manager-instance.c
+    src/service/manager-connection-limit.c
+    src/service/manager-connection-info.c
     src/service/manager-instance-output.c
     src/service/manager-lease.c
     src/service/manager-cgroup.c
@@ -257,8 +274,19 @@ nx_apply_warnings(nexora_service)
 # ------------------------------------------------------- socket activation
 set(NEXORA_ACTIVATION_SOURCES
     src/activation/socket-config.c
+    src/activation/socket-config-unit.c
+    src/activation/socket-config-endpoint.c
+    src/activation/socket-config-options.c
+    src/activation/socket-options.c
+    src/activation/socket-symlinks.c
+    src/activation/socket-trigger.c
+    src/activation/socket-config-exec.c
     src/activation/socket.c
+    src/activation/socket-poll.c
+    src/activation/socket-event.c
+    src/activation/socket-special.c
     src/activation/socket-close.c
+    src/activation/socket-reload.c
     src/activation/socket-owner.c
     src/activation/socket-runtime.c
     src/activation/socket-import.c
@@ -272,7 +300,7 @@ set(NEXORA_ACTIVATION_SOURCES
 
 add_library(nexora_activation STATIC ${NEXORA_ACTIVATION_SOURCES})
 add_library(Nexora::activation ALIAS nexora_activation)
-target_link_libraries(nexora_activation PUBLIC nexora_common nexora_service)
+target_link_libraries(nexora_activation PUBLIC nexora_common nexora_service nexora_event)
 target_compile_definitions(nexora_activation PRIVATE _POSIX_C_SOURCE=200809L)
 nx_apply_warnings(nexora_activation)
 
@@ -300,6 +328,10 @@ set(NEXORA_RUNTIME_SOURCES
     src/runtime/ipc.c
     src/runtime/ipc-command.c
     src/runtime/runtime.c
+    src/runtime/runtime-graph.c
+    src/runtime/runtime-activation.c
+    src/runtime/runtime-event.c
+    src/runtime/runtime-socket-exec.c
     src/runtime/runtime-init.c
     src/runtime/recovery.c
     src/runtime/shutdown.c)

@@ -55,15 +55,30 @@ bool nx_manager_owns_pid(const nx_manager *mgr, pid_t pid)
 }
 
 
-nx_error nx_manager_register_prepared_units(nx_manager *mgr, const char *const *names,
-                                            size_t count, nx_unit_diag *diag)
+static bool prepared_name_valid(const char *name, bool *is_target)
+{
+    size_t n = name == NULL ? 0 : strlen(name);
+    bool socket = n > 7 && strcmp(name + n - 7, ".socket") == 0;
+    bool timer = n > 6 && strcmp(name + n - 6, ".timer") == 0;
+    bool target = n > 7 && strcmp(name + n - 7, ".target") == 0;
+
+    if (is_target != NULL) {
+        *is_target = target;
+    }
+    return socket || timer || target;
+}
+
+nx_error nx_manager_register_prepared_templates(nx_manager *mgr,
+                                                const nx_unit *templates, size_t count,
+                                                nx_unit_diag *diag)
 {
     nx_unit units[NX_UNIT_MAX];
     size_t old_count;
     size_t i;
+    size_t j;
     nx_error err;
 
-    if (mgr == NULL || (count > 0 && names == NULL) || count > NX_UNIT_MAX) {
+    if (mgr == NULL || (count > 0 && templates == NULL) || count > NX_UNIT_MAX) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     if (count > NX_UNIT_MAX - mgr->count) {
@@ -76,28 +91,29 @@ nx_error nx_manager_register_prepared_units(nx_manager *mgr, const char *const *
     }
     old_count = mgr->count;
     for (i = 0; i < count; i++) {
-        const char *name = names[i];
-        size_t n = name == NULL ? 0 : strlen(name);
-        bool is_socket = n > 7 && strcmp(name + n - 7, ".socket") == 0;
-        bool is_timer = n > 6 && strcmp(name + n - 6, ".timer") == 0;
+        const nx_unit *tpl = &templates[i];
+        bool is_target = false;
         nx_service *svc;
         nx_unit unit;
 
-        if (name == NULL || !(is_socket || is_timer) || !nx_unit_stem_valid(name)) {
+        if (tpl->name[0] == '\0' || !prepared_name_valid(tpl->name, &is_target) ||
+            !nx_unit_stem_valid(tpl->name)) {
             if (diag != NULL) {
                 diag->line = 0;
                 (void)snprintf(diag->message, sizeof(diag->message),
-                               "invalid prepared unit name '%s' (expected *.socket or *.timer)",
-                               name == NULL ? "" : name);
+                               "invalid prepared unit name '%s' (expected *.socket, *.timer "
+                               "or *.target)",
+                               tpl->name);
             }
             mgr->count = old_count;
             return NX_ERR_PARSE;
         }
-        if (nx_mgr_find_service(mgr, name) != NULL) {
+        if (nx_mgr_find_service(mgr, tpl->name) != NULL) {
             if (diag != NULL) {
                 diag->line = 0;
                 (void)snprintf(diag->message, sizeof(diag->message),
-                               "prepared unit '%s' collides with a loaded service", name);
+                               "prepared unit '%s' collides with a loaded service or duplicate",
+                               tpl->name);
             }
             mgr->count = old_count;
             return NX_ERR_CONFLICT;
@@ -105,11 +121,35 @@ nx_error nx_manager_register_prepared_units(nx_manager *mgr, const char *const *
         svc = &mgr->services[mgr->count];
         memset(svc, 0, sizeof(*svc));
         nx_unit_init(&unit);
-        (void)snprintf(unit.name, sizeof(unit.name), "%s", name);
-        (void)snprintf(unit.description, sizeof(unit.description), "prepared %s",
-                       is_socket ? "socket activation unit" : "timer unit");
-        unit.kind = NX_UNIT_KIND_INTERNAL;
+        (void)snprintf(unit.name, sizeof(unit.name), "%s", tpl->name);
+        if (tpl->description[0] != '\0') {
+            (void)snprintf(unit.description, sizeof(unit.description), "%s", tpl->description);
+        } else {
+            (void)snprintf(unit.description, sizeof(unit.description), "prepared %s",
+                           is_target ? "target unit" : "activation unit");
+        }
+        unit.kind = is_target ? NX_UNIT_KIND_GROUP : NX_UNIT_KIND_INTERNAL;
         unit.ready = NX_UNIT_READY_IMMEDIATE;
+        unit.requires_count = tpl->requires_count;
+        unit.wants_count = tpl->wants_count;
+        unit.after_count = tpl->after_count;
+        unit.before_count = tpl->before_count;
+        unit.conflicts_count = tpl->conflicts_count;
+        for (j = 0; j < tpl->requires_count && j < NX_UNIT_DEPS_MAX; j++) {
+            (void)snprintf(unit.requires[j], NX_UNIT_NAME_MAX, "%s", tpl->requires[j]);
+        }
+        for (j = 0; j < tpl->wants_count && j < NX_UNIT_DEPS_MAX; j++) {
+            (void)snprintf(unit.wants[j], NX_UNIT_NAME_MAX, "%s", tpl->wants[j]);
+        }
+        for (j = 0; j < tpl->after_count && j < NX_UNIT_DEPS_MAX; j++) {
+            (void)snprintf(unit.after[j], NX_UNIT_NAME_MAX, "%s", tpl->after[j]);
+        }
+        for (j = 0; j < tpl->before_count && j < NX_UNIT_DEPS_MAX; j++) {
+            (void)snprintf(unit.before[j], NX_UNIT_NAME_MAX, "%s", tpl->before[j]);
+        }
+        for (j = 0; j < tpl->conflicts_count && j < NX_UNIT_DEPS_MAX; j++) {
+            (void)snprintf(unit.conflicts[j], NX_UNIT_NAME_MAX, "%s", tpl->conflicts[j]);
+        }
         svc->unit = unit;
         svc->owner = mgr;
         svc->last_exit_code = -1;
@@ -130,3 +170,28 @@ nx_error nx_manager_register_prepared_units(nx_manager *mgr, const char *const *
     return NX_OK;
 }
 
+nx_error nx_manager_register_prepared_units(nx_manager *mgr, const char *const *names,
+                                            size_t count, nx_unit_diag *diag)
+{
+    nx_unit templates[NX_UNIT_MAX];
+    size_t i;
+    nx_error err;
+
+    if (mgr == NULL || (count > 0 && names == NULL) || count > NX_UNIT_MAX) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    for (i = 0; i < count; i++) {
+        nx_unit_init(&templates[i]);
+        if (names[i] == NULL || strlen(names[i]) >= sizeof(templates[i].name)) {
+            if (diag != NULL) {
+                diag->line = 0;
+                (void)snprintf(diag->message, sizeof(diag->message),
+                               "invalid prepared unit name");
+            }
+            return NX_ERR_PARSE;
+        }
+        (void)snprintf(templates[i].name, sizeof(templates[i].name), "%s", names[i]);
+    }
+    err = nx_manager_register_prepared_templates(mgr, templates, count, diag);
+    return err;
+}
