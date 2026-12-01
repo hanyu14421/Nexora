@@ -379,6 +379,12 @@ static bool wait_async_result(int fd, nx_line_reader *reader, const char *comman
         if (strcmp(state, "failed") == 0 && busy == 0) {
             return false;
         }
+        /* A start/restart that ends in STOPPED without work left has failed:
+         * waiting for RUNNING until the command deadline only hides it. */
+        if (strcmp(command, "stop") != 0 && strcmp(state, "stopped") == 0 && busy == 0) {
+            (void)snprintf(err, err_cap, "unit stopped before reaching running");
+            return false;
+        }
     }
 }
 

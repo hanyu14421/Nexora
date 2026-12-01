@@ -223,6 +223,13 @@ target_compile_definitions(test_scenario_client_disconnect PRIVATE
     NX_CLI="$<TARGET_FILE:nx>"
     NX_RUNTIME="$<TARGET_FILE:nx-runtime>")
 add_dependencies(test_scenario_client_disconnect nx nx-runtime)
+nx_add_test(test_scenario_start_failure
+            scenario/test_scenario_start_failure.c nexora_common)
+target_compile_definitions(test_scenario_start_failure PRIVATE
+    NX_CLI="$<TARGET_FILE:nx>"
+    NX_RUNTIME="$<TARGET_FILE:nx-runtime>")
+add_dependencies(test_scenario_start_failure nx nx-runtime)
+
 
 nx_add_test(test_runtime_recovery integration/test_runtime_recovery.c nexora_runtime)
 nx_add_test(test_runtime_activation_async integration/test_runtime_activation_async.c nexora_runtime)
