@@ -233,7 +233,13 @@ int nx_fdh_handle_setdump_data(nx_fdholder *holder, int client, const char *p, s
             slot->generation = nx_fdh_next_generation(holder);
             slot->fd = fds[i];
             slot->expires_ms = expires[i];
-            (void)snprintf(slot->id, sizeof(slot->id), "%s", ids[i]);
+            size_t idlen = strlen(ids[i]);
+
+            if (idlen >= sizeof(slot->id)) {
+                idlen = sizeof(slot->id) - 1u;
+            }
+            memcpy(slot->id, ids[i], idlen);
+            slot->id[idlen] = '\0';
             (*remaining)--;
         }
         for (i = 0; i < old_count; i++) {
