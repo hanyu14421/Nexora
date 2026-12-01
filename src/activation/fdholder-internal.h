@@ -59,5 +59,8 @@ int nx_fdh_handle_setdump_start(nx_fdholder *holder, int client, const nx_fdh_au
                                 const char *p, size_t len, size_t nfds, unsigned *remaining);
 int nx_fdh_handle_setdump_data(nx_fdholder *holder, int client, const char *p, size_t len,
                                int fds[], size_t nfds, unsigned *remaining);
+void nx_fdh_handle_setdump_command(nx_fdholder *holder, int client, const nx_fdh_auth *auth,
+                                   char *payload, size_t cap, size_t len, int fds[],
+                                   size_t nfds);
 
 #endif

@@ -257,3 +257,71 @@ int nx_fdh_handle_setdump_data(nx_fdholder *holder, int client, const char *p, s
     }
     return -1;
 }
+
+void nx_fdh_handle_setdump_command(nx_fdholder *holder, int client, const nx_fdh_auth *auth,
+                                   char *payload, size_t cap, size_t len, int fds[],
+                                   size_t nfds)
+{
+    char combined[NX_FDHOLDER_MAX * (12 + 2 + NX_FDHOLDER_ID_MAX)];
+    int combined_fds[NX_FDHOLDER_WIRE_FDS_MAX];
+    size_t combined_len = 0;
+    size_t combined_nfds = 0;
+    unsigned remaining = 0;
+    unsigned available;
+    unsigned i;
+    int result;
+
+    for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
+        combined_fds[i] = -1;
+    }
+    result = nx_fdh_handle_setdump_start(holder, client, auth, payload + 1, len - 1, nfds,
+                                         &remaining);
+    nx_fdh_close_fds(fds, nfds);
+    if (result >= 0) {
+        (void)nx_fdh_reply(client, result);
+        return;
+    }
+    available = remaining;
+    while (remaining > 0) {
+        size_t data_len = 0;
+        size_t data_nfds = 0;
+        int data_fds[NX_FDHOLDER_WIRE_FDS_MAX];
+
+        for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
+            data_fds[i] = -1;
+        }
+        if (nx_fdh_frame_recv(client, payload, cap, &data_len, data_fds, &data_nfds) != 0) {
+            nx_fdh_close_fds(data_fds, data_nfds);
+            nx_fdh_close_fds(combined_fds, combined_nfds);
+            (void)nx_fdh_reply(client, EIO);
+            return;
+        }
+        if (data_len == 0 || payload[0] != '.' || data_nfds == 0 ||
+            data_nfds > remaining ||
+            data_len - 1 > sizeof(combined) - combined_len ||
+            data_nfds > NX_FDHOLDER_WIRE_FDS_MAX - combined_nfds) {
+            nx_fdh_close_fds(data_fds, data_nfds);
+            nx_fdh_close_fds(combined_fds, combined_nfds);
+            (void)nx_fdh_reply(client, EPROTO);
+            return;
+        }
+        memcpy(combined + combined_len, payload + 1, data_len - 1);
+        combined_len += data_len - 1;
+        for (i = 0; i < data_nfds; i++) {
+            combined_fds[combined_nfds++] = data_fds[i];
+            data_fds[i] = -1;
+        }
+        nx_fdh_close_fds(data_fds, data_nfds);
+        remaining -= (unsigned)data_nfds;
+    }
+    if (combined_nfds == 0) {
+        result = 0;
+    } else {
+        result = nx_fdh_handle_setdump_data(holder, client, combined, combined_len,
+                                            combined_fds, combined_nfds, &available);
+    }
+    nx_fdh_close_fds(combined_fds, combined_nfds);
+    if (result >= 0) {
+        (void)nx_fdh_reply(client, result);
+    }
+}

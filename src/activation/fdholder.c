@@ -465,78 +465,11 @@ static void serve_client_inner(nx_fdholder *holder, int client)
         result = (nfds != 0 || len != 1) ? EPROTO
                                          : nx_fdh_handle_getdump(holder, client, &auth);
         break;
-    case '!': {
-        /* SETDUMP is one transaction across every data frame: descriptors are
-         * accumulated (and validated) here, then applied with a single
-         * nx_fdh_handle_setdump_data call. A broken later frame must not leave
-         * the first frame committed in the holder. */
-        char combined[NX_FDHOLDER_MAX * (12 + 2 + NX_FDHOLDER_ID_MAX)];
-        int combined_fds[NX_FDHOLDER_WIRE_FDS_MAX];
-        size_t combined_len = 0;
-        size_t combined_nfds = 0;
-        unsigned remaining = 0;
-        unsigned available;
-
-        for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
-            combined_fds[i] = -1;
-        }
-        result = nx_fdh_handle_setdump_start(holder, client, &auth, payload + 1, len - 1, nfds,
-                                             &remaining);
-        nx_fdh_close_fds(fds, nfds);
-        if (result >= 0) {
-            (void)nx_fdh_reply(client, result);
-            nx_fdh_authorize_free(&auth);
-            return;
-        }
-        available = remaining;
-        while (remaining > 0) {
-            size_t data_len = 0;
-            size_t data_nfds = 0;
-            int data_fds[NX_FDHOLDER_WIRE_FDS_MAX];
-
-            for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
-                data_fds[i] = -1;
-            }
-            if (nx_fdh_frame_recv(client, payload, sizeof(payload), &data_len, data_fds,
-                                  &data_nfds) != 0) {
-                nx_fdh_close_fds(data_fds, data_nfds);
-                nx_fdh_close_fds(combined_fds, combined_nfds);
-                (void)nx_fdh_reply(client, EIO);
-                nx_fdh_authorize_free(&auth);
-                return;
-            }
-            if (data_len == 0 || payload[0] != '.' || data_nfds == 0 ||
-                data_nfds > remaining ||
-                data_len - 1 > sizeof(combined) - combined_len ||
-                data_nfds > NX_FDHOLDER_WIRE_FDS_MAX - combined_nfds) {
-                nx_fdh_close_fds(data_fds, data_nfds);
-                nx_fdh_close_fds(combined_fds, combined_nfds);
-                (void)nx_fdh_reply(client, EPROTO);
-                nx_fdh_authorize_free(&auth);
-                return;
-            }
-            memcpy(combined + combined_len, payload + 1, data_len - 1);
-            combined_len += data_len - 1;
-            for (i = 0; i < data_nfds; i++) {
-                combined_fds[combined_nfds++] = data_fds[i];
-                data_fds[i] = -1;
-            }
-            nx_fdh_close_fds(data_fds, data_nfds);
-            remaining -= (unsigned)data_nfds;
-        }
-        if (combined_nfds == 0) {
-            result = 0;
-        } else {
-            result = nx_fdh_handle_setdump_data(holder, client, combined, combined_len,
-                                                combined_fds, combined_nfds, &available);
-        }
-        nx_fdh_close_fds(combined_fds, combined_nfds);
-        if (result >= 0) {
-            (void)nx_fdh_reply(client, result);
-        }
+    case '!':
+        nx_fdh_handle_setdump_command(holder, client, &auth, payload, sizeof(payload), len,
+                                      fds, nfds);
         nx_fdh_authorize_free(&auth);
         return;
-    }
     default:
         result = EPROTO;
         break;
