@@ -45,6 +45,13 @@ project_args = []
 if gcc_or_clang
   project_args += warnings
 endif
+if cc.get_id() == 'gcc'
+  # GCC 13 and later support -Wanalyzer-fd-leak; guard the false-positive
+  # suppression pragmas in src/runtime/ipc.c so older GCC stays warning-free.
+  if cc.get_supported_arguments('-Wanalyzer-fd-leak').length() > 0
+    project_args += ['-DNEXORA_CC_HAS_ANALYZER_FD_LEAK=1']
+  endif
+endif
 if buildtype == 'debug'
   # glibc rejects _FORTIFY_SOURCE under -O0, so Debug keeps an optimising
   # level while still producing debug information.

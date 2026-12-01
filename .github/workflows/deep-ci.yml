@@ -58,16 +58,17 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build make pipx ${{ matrix.cc }}
-          pipx install meson || pipx upgrade meson
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends ninja-build make python3-venv ${{ matrix.cc }}
+          python3 -m venv "$HOME/meson-venv"
+          "$HOME/meson-venv/bin/pip" install "meson>=1.1"
+          echo "$HOME/meson-venv/bin" >> "$GITHUB_PATH"
           ${{ matrix.cc }} --version | tee -a evidence/environment.txt
           if [[ "${{ matrix.os }}" == *-arm ]]; then
             target="$(${{ matrix.cc }} -dumpmachine)"
             echo "compiler_target=$target" | tee -a evidence/environment.txt
             [[ "$target" == aarch64* ]]
           fi
-          "$HOME/.local/bin/meson" --version | tee -a evidence/environment.txt
+          "$HOME/meson-venv/bin/meson" --version | tee -a evidence/environment.txt
       - name: Configure
         shell: bash
         run: |
@@ -138,9 +139,10 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pipx ${{ matrix.cc }}
-          pipx install meson || pipx upgrade meson
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends ninja-build python3-venv ${{ matrix.cc }}
+          python3 -m venv "$HOME/meson-venv"
+          "$HOME/meson-venv/bin/pip" install "meson>=1.1"
+          echo "$HOME/meson-venv/bin" >> "$GITHUB_PATH"
       - name: Configure sanitizer build
         shell: bash
         run: |
@@ -183,9 +185,10 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pipx gcc
-          pipx install meson || pipx upgrade meson
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends ninja-build python3-venv gcc
+          python3 -m venv "$HOME/meson-venv"
+          "$HOME/meson-venv/bin/pip" install "meson>=1.1"
+          echo "$HOME/meson-venv/bin" >> "$GITHUB_PATH"
       - name: Configure ASan + UBSan
         shell: bash
         run: |
@@ -222,9 +225,10 @@ jobs:
       - name: Install analysis tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build clang clang-tools clang-tidy pipx
-          pipx install meson || pipx upgrade meson
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends ninja-build clang clang-tools clang-tidy python3-venv
+          python3 -m venv "$HOME/meson-venv"
+          "$HOME/meson-venv/bin/pip" install "meson>=1.1"
+          echo "$HOME/meson-venv/bin" >> "$GITHUB_PATH"
       - name: Configure compilation database
         run: |
           scan-build --status-bugs --keep-going meson setup build \
@@ -252,9 +256,10 @@ jobs:
       - name: Install GCC analysis toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pipx gcc
-          pipx install meson || pipx upgrade meson
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends ninja-build python3-venv gcc
+          python3 -m venv "$HOME/meson-venv"
+          "$HOME/meson-venv/bin/pip" install "meson>=1.1"
+          echo "$HOME/meson-venv/bin" >> "$GITHUB_PATH"
       - name: Configure with GCC analyzer
         run: |
           CC=gcc meson setup build \
