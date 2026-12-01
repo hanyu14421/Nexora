@@ -1,12 +1,9 @@
 name: distro-ci
 
 # Separate distribution-compatibility workflow.
-# Runs on pushes to main and chatgpt-deep-ci, or manually against an operator-selected ref.
+# Push triggers are intentionally disabled while the test architecture is being
+# reworked; run manually against an operator-selected ref.
 on:
-  push:
-    branches:
-      - main
-      - chatgpt-deep-ci
   workflow_dispatch:
     inputs:
       ref:
