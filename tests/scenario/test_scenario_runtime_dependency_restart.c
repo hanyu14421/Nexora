@@ -4,12 +4,12 @@
  *   - restart keeps a required dependency running (release=false)
  *   - explicit stop releases the now-unneeded dependency
  *   - shutdown exits the runtime and removes its control socket
+ * All failure paths after runtime start converge on scenario_cleanup().
  */
 #define _POSIX_C_SOURCE 200809L
 
-#include "harness.h"
-#include "tempdir.h"
 #include "scenario_runtime.h"
+#include "tempdir.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -47,6 +47,7 @@ static void test_runtime_dependency_restart(void)
     pid_t root_pid = 0;
     pid_t dep_pid = 0;
     pid_t new_root_pid = 0;
+    pid_t tracked[2];
 
     if (!nx_tmp_make(root, sizeof(root), "scenario-tree")) {
         NX_CHECK(false);
@@ -61,25 +62,36 @@ static void test_runtime_dependency_restart(void)
     NX_REQUIRE(mkdir(state, 0700) == 0 || access(state, F_OK) == 0);
     runtime = start_runtime(root, state);
     NX_REQUIRE(runtime > 0);
+
     if (!wait_for_path(control, 50)) {
         NX_CHECK(false);
-        (void)kill(runtime, SIGKILL);
-        (void)waitpid(runtime, NULL, 0);
-        return;
+        goto cleanup;
     }
-
-    NX_CHECK_INT(run_ctl(control, "start root", out, sizeof(out)), 0);
-    NX_CHECK(wait_for_path(root_pid_file, 30));
-    NX_CHECK(wait_for_path(dep_pid_file, 30));
-    NX_REQUIRE(read_pid(root_pid_file, &root_pid));
-    NX_REQUIRE(read_pid(dep_pid_file, &dep_pid));
+    if (run_ctl(control, "start root", out, sizeof(out)) != 0) {
+        NX_CHECK(false);
+        goto cleanup;
+    }
+    if (!wait_for_path(root_pid_file, 30) || !wait_for_path(dep_pid_file, 30)) {
+        NX_CHECK(false);
+        goto cleanup;
+    }
+    if (!read_pid(root_pid_file, &root_pid) || !read_pid(dep_pid_file, &dep_pid)) {
+        NX_CHECK(false);
+        goto cleanup;
+    }
     NX_CHECK(kill(root_pid, 0) == 0);
     NX_CHECK(kill(dep_pid, 0) == 0);
 
     /* Restart uses release=false: the dependency must not be torn down and
      * restarted underneath the service. */
-    NX_CHECK_INT(run_ctl(control, "restart root", out, sizeof(out)), 0);
-    NX_CHECK(wait_for_pid_change(root_pid_file, root_pid, &new_root_pid, 50));
+    if (run_ctl(control, "restart root", out, sizeof(out)) != 0) {
+        NX_CHECK(false);
+        goto cleanup;
+    }
+    if (!wait_for_pid_change(root_pid_file, root_pid, &new_root_pid, 50)) {
+        NX_CHECK(false);
+        goto cleanup;
+    }
     NX_CHECK(new_root_pid != root_pid);
     NX_CHECK(wait_for_gone(root_pid, 50));
     NX_CHECK(kill(dep_pid, 0) == 0);
@@ -92,14 +104,26 @@ static void test_runtime_dependency_restart(void)
     }
 
     /* Explicit stop releases the dependency that is no longer required. */
-    NX_CHECK_INT(run_ctl(control, "stop root", out, sizeof(out)), 0);
+    if (run_ctl(control, "stop root", out, sizeof(out)) != 0) {
+        NX_CHECK(false);
+        goto cleanup;
+    }
     NX_CHECK(wait_for_gone(new_root_pid, 50));
     NX_CHECK(wait_for_gone(dep_pid, 50));
 
-    NX_CHECK_INT(run_ctl(control, "shutdown poweroff", out, sizeof(out)), 0);
+    if (run_ctl(control, "shutdown poweroff", out, sizeof(out)) != 0) {
+        NX_CHECK(false);
+        goto cleanup;
+    }
     NX_CHECK(strstr(out, "OK shutdown") != NULL);
-    NX_CHECK(stop_runtime(runtime));
+    NX_CHECK_INT(stop_runtime(runtime), SCENARIO_RUNTIME_OK);
+    runtime = -1;
     NX_CHECK(access(control, F_OK) != 0);
+
+cleanup:
+    tracked[0] = root_pid;
+    tracked[1] = dep_pid;
+    scenario_cleanup(runtime, control, root, tracked, 2);
 }
 
 int main(void)
