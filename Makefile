@@ -1,5 +1,5 @@
-# Dinit-style front end: the release build is four binaries, tests are a
-# separate `make check` / `make check-igr` step, and installation uses PREFIX.
+# Meson front end: the release build is five binaries, tests are a separate
+# `make check` / `make check-igr` step, and installation uses PREFIX.
 -include config.mk
 
 PREFIX ?= /usr/local
@@ -10,73 +10,100 @@ BUILD_DEV_TOOLS ?= OFF
 LTO ?= ON
 SANITIZE ?=
 INSTALL_SHUTDOWN_ALIASES ?= OFF
+BUILD_FUZZERS ?= OFF
 BUILD_DIR ?= build
-GENERATOR ?=
 DESTDIR ?=
+NPROC ?= $(shell nproc 2>/dev/null || echo 2)
 
-ifneq ($(GENERATOR),)
-  NX_GENERATOR := -G $(GENERATOR)
+nx_bool = $(if $(filter ON on YES yes TRUE true 1,$(1)),true,false)
+
+ifeq ($(BUILD_TYPE),Debug)
+  NX_MESON_BUILD_TYPE := debug
+else ifeq ($(BUILD_TYPE),Release)
+  NX_MESON_BUILD_TYPE := release
+else ifeq ($(BUILD_TYPE),RelWithDebInfo)
+  NX_MESON_BUILD_TYPE := debugoptimized
+else
+  NX_MESON_BUILD_TYPE := minsize
 endif
 
-NX_CMAKE_FLAGS = -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-                 -DNEXORA_WERROR=$(WERROR) \
-                 -DNEXORA_BUILD_TESTS=$(BUILD_TESTS) \
-                 -DNEXORA_BUILD_DEV_TOOLS=$(BUILD_DEV_TOOLS) \
-                 -DNEXORA_LTO=$(LTO) \
-                 -DNEXORA_SANITIZE=$(SANITIZE) \
-                 -DNEXORA_INSTALL_SHUTDOWN_ALIASES=$(INSTALL_SHUTDOWN_ALIASES)
+# LTO applies only to optimised builds; Debug keeps it off.
+ifeq ($(NX_MESON_BUILD_TYPE),debug)
+  NX_MESON_LTO := false
+else
+  NX_MESON_LTO := $(call nx_bool,$(LTO))
+endif
+
+ifeq ($(strip $(SANITIZE)),)
+  NX_MESON_SANITIZE := none
+else
+  NX_MESON_SANITIZE := $(SANITIZE)
+endif
+
+NX_MESON_FLAGS = --buildtype=$(NX_MESON_BUILD_TYPE) \
+                 -Dnx_werror=$(call nx_bool,$(WERROR)) \
+                 -Dtests=$(call nx_bool,$(BUILD_TESTS)) \
+                 -Ddev_tools=$(call nx_bool,$(BUILD_DEV_TOOLS)) \
+                 -Db_lto=$(NX_MESON_LTO) \
+                 -Db_sanitize=$(NX_MESON_SANITIZE) \
+                 -Dinstall_shutdown_aliases=$(call nx_bool,$(INSTALL_SHUTDOWN_ALIASES)) \
+                 -Dfuzzers=$(call nx_bool,$(BUILD_FUZZERS))
+
+define nx_setup
+if [ -f "$(BUILD_DIR)/meson-private/coredata.dat" ]; then \
+  meson setup --reconfigure "$(BUILD_DIR)" $(1) --prefix="$(PREFIX)"; \
+else \
+  meson setup "$(BUILD_DIR)" $(1) --prefix="$(PREFIX)"; \
+fi
+endef
 
 .PHONY: all release debug check check-igr check-scenario check-all dev install clean distclean configure
 
 all:
-	cmake -S . -B $(BUILD_DIR) $(NX_GENERATOR) $(NX_CMAKE_FLAGS)
-	cmake --build $(BUILD_DIR) --parallel
+	@$(call nx_setup,$(NX_MESON_FLAGS))
+	meson compile -C $(BUILD_DIR) -j $(NPROC)
 	@echo "Build complete; use \"make check\" for unit tests, \"make check-igr\" for integration tests, or \"make install\"."
 
 check:
-	cmake -S . -B $(BUILD_DIR) $(NX_GENERATOR) $(NX_CMAKE_FLAGS) \
-	  -DNEXORA_BUILD_TESTS=ON
-	cmake --build $(BUILD_DIR) --parallel
-	(cd $(BUILD_DIR) && ctest -L unit --output-on-failure -j"$$(nproc)")
+	@$(call nx_setup,$(NX_MESON_FLAGS) -Dtests=true)
+	meson compile -C $(BUILD_DIR) -j $(NPROC)
+	meson test -C $(BUILD_DIR) --suite unit --print-errorlogs --num-processes $(NPROC)
 
 check-igr:
-	cmake -S . -B $(BUILD_DIR) $(NX_GENERATOR) $(NX_CMAKE_FLAGS) \
-	  -DNEXORA_BUILD_TESTS=ON
-	cmake --build $(BUILD_DIR) --parallel
-	(cd $(BUILD_DIR) && ctest -L integration --output-on-failure -j"$$(nproc)")
+	@$(call nx_setup,$(NX_MESON_FLAGS) -Dtests=true)
+	meson compile -C $(BUILD_DIR) -j $(NPROC)
+	meson test -C $(BUILD_DIR) --suite integration --print-errorlogs --num-processes $(NPROC)
 
 check-scenario:
-	cmake -S . -B $(BUILD_DIR) $(NX_GENERATOR) $(NX_CMAKE_FLAGS) \
-	  -DNEXORA_BUILD_TESTS=ON
-	cmake --build $(BUILD_DIR) --parallel
-	(cd $(BUILD_DIR) && ctest -L scenario --output-on-failure -j"$$(nproc)")
+	@$(call nx_setup,$(NX_MESON_FLAGS) -Dtests=true)
+	meson compile -C $(BUILD_DIR) -j $(NPROC)
+	meson test -C $(BUILD_DIR) --suite scenario --print-errorlogs --num-processes $(NPROC)
 
 check-all:
-	cmake -S . -B $(BUILD_DIR) $(NX_GENERATOR) $(NX_CMAKE_FLAGS) \
-	  -DNEXORA_BUILD_TESTS=ON
-	cmake --build $(BUILD_DIR) --parallel
-	(cd $(BUILD_DIR) && ctest --output-on-failure -j"$$(nproc)")
+	@$(call nx_setup,$(NX_MESON_FLAGS) -Dtests=true)
+	meson compile -C $(BUILD_DIR) -j $(NPROC)
+	meson test -C $(BUILD_DIR) --print-errorlogs --num-processes $(NPROC)
 
 dev:
-	cmake -S . -B $(BUILD_DIR) $(NX_GENERATOR) $(NX_CMAKE_FLAGS) \
-	  -DNEXORA_BUILD_DEV_TOOLS=ON
-	cmake --build $(BUILD_DIR) --parallel
+	@$(call nx_setup,$(NX_MESON_FLAGS) -Ddev_tools=true)
+	meson compile -C $(BUILD_DIR) -j $(NPROC)
 
 release: all
 
 debug:
-	cmake -S . -B $(BUILD_DIR) $(NX_GENERATOR) $(NX_CMAKE_FLAGS) \
-	  -DCMAKE_BUILD_TYPE=Debug
-	cmake --build $(BUILD_DIR) --parallel
+	@$(call nx_setup,$(NX_MESON_FLAGS) --buildtype=debug -Db_lto=false)
+	meson compile -C $(BUILD_DIR) -j $(NPROC)
 
 install: all
-	cmake --install $(BUILD_DIR) --prefix "$(PREFIX)"
+	@$(call nx_setup,$(NX_MESON_FLAGS))
+	meson compile -C $(BUILD_DIR) -j $(NPROC)
+	DESTDIR="$(DESTDIR)" meson install -C $(BUILD_DIR)
 
 configure:
 	./configure
 
 clean:
-	@if [ -f $(BUILD_DIR)/CMakeCache.txt ]; then 	  cmake --build $(BUILD_DIR) --target clean; 	fi
+	@if [ -f "$(BUILD_DIR)/meson-private/coredata.dat" ]; then meson compile -C $(BUILD_DIR) clean; fi
 
 distclean: clean
 	rm -rf $(BUILD_DIR) 2>/dev/null || true

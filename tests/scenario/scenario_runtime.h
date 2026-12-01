@@ -145,7 +145,7 @@ static inline pid_t run_ctl_child(const char *control, const char *verb, const c
         return -1;
     }
     if (pid == 0) {
-        char control_arg[384];
+        char control_arg[512];
 
         (void)snprintf(control_arg, sizeof(control_arg), "--control=%s", control);
         execl(NX_CLI, "nx", "ctl", control_arg, verb, unit, (char *)NULL);

@@ -20,8 +20,8 @@
 
 - `include/nexora/core/*.h` 与 `src/core/*.c` 只允许包含 core 自身与 `nexora/common/{status,error}.h`。
 - 检测头文件（`nexora/environment/*`、`nexora/pid1/*`）只允许出现在 `src/adapters/`。
-- CMake 中 `nexora_smcore` 只链接 `nexora_common`；`nx-core-view`、`test_core_adapter` 才链接适配层。
-- `tools/check-core-boundary.sh` 在 CTest（`core_boundary`）中强制执行上述规则。
+- Meson 中 `nexora_smcore` 只链接 `nexora_common`；`nx-core-view`、`test_core_adapter` 才链接适配层。
+- `tools/check-core-boundary.sh` 在 Meson test（`core_boundary`）中强制执行上述规则。
 
 ## 2. 公共 API
 
@@ -168,7 +168,7 @@ nx_core_env_build(&env, &p);
 - `tests/unit/test_core_environment.c`：只链接 `nexora_smcore`，用假 provider 覆盖 host / container / 状态不一致 / 采样失败 / 陈旧快照 / 未构建 refresh。
 - `tests/unit/test_core_policy.c`：能力矩阵、未知环境降级、陈旧快照降级、PID 1 语义恒拒绝。
 - `tests/integration/test_core_adapter.c`：真实机器经默认适配器构建视图，校验跨环境的硬不变量与策略结果。
-- CTest 里的 `core_boundary`：禁止 core 目录 import 检测层或直接做文件系统调用。
+- Meson test 里的 `core_boundary`：禁止 core 目录 import 检测层或直接做文件系统调用。
 - CI 中 `container-behaviour` job 会在真实容器内运行整套测试，包括 `test_core_adapter`，验证核心在容器内可用。
 
 ## 9. 明确不做

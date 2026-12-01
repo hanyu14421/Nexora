@@ -54,18 +54,18 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build ${{ matrix.cc }}
+          sudo apt-get install -y --no-install-recommends ninja-build pipx ${{ matrix.cc }}
+          pipx install meson || pipx upgrade meson
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           ${{ matrix.cc }} --version | tee -a environment.txt
-          cmake --version | tee -a environment.txt
+          "$HOME/.local/bin/meson" --version | tee -a environment.txt
 
       - name: Configure (strict, warnings are errors)
         run: |
-          cmake -S . -B build \
-            -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_C_COMPILER=${{ matrix.cc }} \
-            -DNEXORA_WERROR=ON \
-            -DNEXORA_BUILD_TESTS=ON
+          CC=${{ matrix.cc }} meson setup build \
+            --buildtype=debug \
+            -Dnx_werror=true \
+            -Dtests=true
 
       # `shell: bash` makes the step fail when any part of a pipeline fails,
       # and the explicit pipefail documents it: without that, only tee's exit
@@ -74,13 +74,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake --build build -j"$(nproc)" 2>&1 | tee -a build.log
+          meson compile -C build -j"$(nproc)" 2>&1 | tee -a build.log
 
       - name: Run tests
         shell: bash
         run: |
           set -euo pipefail
-          ctest --test-dir build --output-on-failure -j"$(nproc)" 2>&1 | tee -a test.log
+          meson test -C build --print-errorlogs --num-processes "$(nproc)" 2>&1 | tee -a test.log
 
       - name: File size rule (600 lines)
         shell: bash
@@ -118,13 +118,15 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build gcc make
+          sudo apt-get install -y --no-install-recommends ninja-build gcc make pipx
+          pipx install meson || pipx upgrade meson
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Build with the default optimized configuration
         shell: bash
         run: |
           set -euo pipefail
-          ./configure --generator=Ninja
+          ./configure
           make BUILD_DIR=build 2>&1 | tee -a release-build.log
 
       - name: Verify the five release binaries
@@ -132,9 +134,9 @@ jobs:
         run: |
           set -euo pipefail
           for b in nx nx-check nx-monitor nx-runtime nx-init; do
-            test -x "build/$b"
+            test -x "build/bin/$b"
           done
-          count=$(find build -maxdepth 1 -type f -perm -u+x | wc -l)
+          count=$(find build/bin -maxdepth 1 -type f -perm -u+x | wc -l)
           test "$count" -eq 5
 
       - name: Install and verify layout
@@ -153,6 +155,7 @@ jobs:
           set -euo pipefail
           make BUILD_DIR=build check 2>&1 | tee -a release-test.log
           make BUILD_DIR=build check-igr 2>&1 | tee -a release-test.log
+          make BUILD_DIR=build check-scenario 2>&1 | tee -a release-test.log
 
       - name: Upload release logs
         if: always()
@@ -193,17 +196,19 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build gcc
+          sudo apt-get install -y --no-install-recommends ninja-build gcc pipx
+          pipx install meson || pipx upgrade meson
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           gcc --version >> environment-container.txt
 
       - name: Build for the container run
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_C_COMPILER=gcc -DNEXORA_WERROR=ON -DNEXORA_BUILD_TESTS=ON \
+          CC=gcc meson setup build --buildtype=debug \
+            -Dnx_werror=true -Dtests=true \
             2>&1 | tee -a container-build.log
-          cmake --build build -j"$(nproc)" 2>&1 | tee -a container-build.log
+          meson compile -C build -j"$(nproc)" 2>&1 | tee -a container-build.log
 
       # Mount the workspace at its original absolute path: test binaries embed
       # absolute paths from the runner build (NX_CLI, build/tests/*/*), so a
@@ -229,8 +234,7 @@ jobs:
             ubuntu:24.04 sh -c '
               set -u
               failed=0
-              for t in build/tests/unit/* build/tests/integration/* build/tests/scenario/*; do
-                [ -x "$t" ] || continue
+              for t in $(find build/tests/unit build/tests/integration build/tests/scenario -maxdepth 1 -type f -perm -u+x); do
                 echo "== $t"
                 if "$t"; then
                   :

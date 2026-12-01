@@ -183,7 +183,7 @@ STOPPED --start--> STARTING --exec ok--> RUNNING --stop--> STOPPING --exit--> ST
   等待期间忙转。SIGKILL 发送失败时不设置 `exec_stop_kill_sent`，保留待重试状态并记录
   `ExecStop SIGKILL failed; will retry`，后续 poll 重新尝试；只有确认 helper 退出并完成
   reap/containment 清理后才释放监督并进入原服务异步停止。清理失败路径的测试在无可用
-  cgroup 的环境明确返回 `SKIP`（CTest `SKIP_RETURN_CODE 77`），不把未执行分支计为 PASS；
+  cgroup 的环境明确返回 `SKIP`（Meson test 识别的退出码 77），不把未执行分支计为 PASS；
   该用例单独成 test target，不遮蔽其他 ExecStop 用例的正常通过结果。cleanup hook 与
   其 context 由同一把 `atomic_flag` 保护后成对读取，避免并发 setter 下 hook/context 配对
   不一致；该 setter 仍只存在于私有测试接口。
@@ -786,7 +786,7 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
     触发服务；停止服务后再连接新 `b.sock`，确认新地址触发一次全新的启动并进入 `RUNNING`。
   - 失败回滚：把新地址的父路径改成普通文件，使 bind 失败；断言 `reload-sockets` 返回
     `ERR reload-sockets`，旧 `a.sock` 仍可连接并正常触发服务。
-  四个场景共用 `tests/scenario/scenario_runtime.h`：`nx ctl` 等待有 15 秒上限，CTest 为 scenario
+  四个场景共用 `tests/scenario/scenario_runtime.h`：`nx ctl` 等待有 15 秒上限，Meson 为 scenario
   标签设置 60 秒超时；所有 runtime 启动后的失败路径统一执行有序 shutdown、强制回收和临时目录删除。
 - `test_process`：真实子进程的退出码、进程组信号、组长 zombie 钉住 PGID、确认组消失后才 reap、reaped 后拒绝信号，以及“存活检查与信号投递之间身份丢失”的确定性 kill-hook seam；cgroup 文件契约（空/仅组长/额外成员/不可读/`cgroup.kill`/`cgroup.events`/`cgroup.threads`）、组长已回收但 retained containment 仍有成员时不返回空、`populated 1` 即使直接列表为空也返回 `UNKNOWN`、populated nested child cgroup 不会被误判为空、cgroup 被迁移出后仍用原 PGID 交叉检查、清理失败保留 containment 路径并可重试，以及 containment 下所有 SIGKILL（包括普通退出与 identity-lost）都走 `cgroup.kill`；并用 scan observer 在第一次真实 `/proc` 遍历之后 fork 一个真实组员、第二次真实遍历看到它，验证不会在首次空结果后 reap。
 - `test_restart_dependencies`：依赖失败取消、依赖健康时计划重启、依赖 deadline 晚于依赖者时的等待、依赖 budget 耗尽时取消，以及 `app -> b -> dep` 链逐级等待。

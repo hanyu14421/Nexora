@@ -68,13 +68,13 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 
 ### 依赖
 
-- CMake 3.16 或更高版本
+- Meson 1.1 或更高版本（Ninja 后端）
 - 支持 C11 的 C 编译器（GCC 或 Clang）
 - 无第三方运行时依赖
 
 ### 构建产物
 
-默认构建只生成 **5 个发布二进制**；构建目录额外生成 4 个 Dinit 风格关机命令别名（`poweroff`、`reboot`、`halt`、`shutdown`，均为指向 `nx` 的符号链接），但**默认不安装**，需显式 opt-in：`./configure --enable-install-shutdown-aliases` 或 `cmake -DNEXORA_INSTALL_SHUTDOWN_ALIASES=ON`。
+默认构建只生成 **5 个发布二进制**；构建目录额外生成 4 个 Dinit 风格关机命令别名（`poweroff`、`reboot`、`halt`、`shutdown`，均为指向 `nx` 的符号链接），但**默认不安装**，需显式 opt-in：`./configure --enable-install-shutdown-aliases` 或 `meson setup build -Dinstall_shutdown_aliases=true`。
 
 | Nexora | 对应 | 作用 |
 |---|---|---|
@@ -95,12 +95,12 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 - `make` 默认 `MinSizeRel`：`-Os -DNDEBUG`，Linux 上额外加 `-fno-plt`，并保留
   `_FORTIFY_SOURCE=2`。这与 dinit 默认的 `-Os -fno-plt` 优化方向一致。
 - `Release` / `MinSizeRel` / `RelWithDebInfo` 默认启用 LTO（`-flto`），对应 dinit Linux
-  配置里的 `-flto`；可用 `--disable-lto` 或 `-DNEXORA_LTO=OFF` 关闭。
+  配置里的 `-flto`；可用 `--disable-lto` 或 `-Db_lto=false` 关闭。
 - `make debug` 或 `./configure --build-type=Debug`：使用 `-Og`，保留调试信息，同时满足
   glibc 对 fortify 必须有优化的要求；Debug 不启用 LTO。
 - 需要与 dinit 测试一样启用 sanitizer 时，可加
-  `./configure --sanitize=address,undefined`，或 CMake 传
-  `-DNEXORA_SANITIZE=address,undefined`。默认不启用，避免把 sanitizer 运行时问题混进常规
+  `./configure --sanitize=address,undefined`，或 Meson 传
+  `-Db_sanitize=address,undefined`。默认不启用，避免把 sanitizer 运行时问题混进常规
   发布构建。
 
 ### Make / configure
@@ -110,6 +110,7 @@ Service Manager 核心环境模块不直接读取 `/proc`，也不依赖环境�
 make                        # 构建 5 个发布二进制和 4 个命令别名
 make check                  # 构建并运行 unit 测试套件
 make check-igr              # 构建并运行 integration 测试套件
+make check-scenario         # 构建并运行 scenario 测试套件
 make check-all              # 运行全部测试
 make dev                    # 额外构建模块诊断前端
 make install                # 安装 5 个发布二进制；默认不安装命令别名
@@ -125,50 +126,48 @@ make install                # 安装 5 个发布二进制；默认不安装命�
 
 `make check` / `check-igr` 会自动打开测试；测试额外拉入 `nx-manager`、`nx-fdholder`、
 `nx-log`、`nx-envinfo` 四个独立包装程序，其余开发前端仍需 `--enable-dev-tools`。测试与发布
-二进制使用同一套 CMake 目标，不维护第二套编译图。
+二进制使用同一套 Meson 目标，不维护第二套编译图。
 
-测试套件按 CTest 标签分为 unit / integration / scenario 三层：`make check` 跑 unit，
+测试套件按 Meson suite 分为 unit / integration / scenario 三层：`make check` 跑 unit，
 `make check-igr` 跑 integration，`make check-scenario` 跑跨模块端到端场景，`make check-all`
-跑全部标签。scenario 使用真实 runtime、控制 socket、`nx ctl` 与子进程，验证 unit/integration
+跑全部 suite。scenario 使用真实 runtime、控制 socket、`nx ctl` 与子进程，验证 unit/integration
 无法单独覆盖的跨模块不变量。与 dinit 把多个测试文件聚合成少数几个测试二进制不同，Nexora
-保留每个测试文件一个 CTest 可执行文件，失败能直接定位到文件和用例。
+保留每个测试文件一个独立测试可执行文件，失败能直接定位到文件和用例。
 
-### 直接使用 CMake
+### 直接使用 Meson
 
-CMake 仍是唯一的实际构建系统，Makefile 和 `configure` 只是薄前端：
+Meson 是实际构建系统，Makefile 和 `configure` 只是薄前端：
 
 ```bash
-cmake -S . -B build \
-  -DCMAKE_BUILD_TYPE=Debug \
-  -DNEXORA_WERROR=ON \
-  -DNEXORA_BUILD_TESTS=ON
+meson setup build --buildtype=debug -Dnx_werror=true -Dtests=true
+meson compile -C build -j"$(nproc)"
 
-cmake --build build --parallel
-
-(cd build && ctest -L unit --output-on-failure -j"$(nproc)")
-(cd build && ctest -L integration --output-on-failure -j"$(nproc)")
-(cd build && ctest -L scenario --output-on-failure -j"$(nproc)")
+meson test -C build --suite unit --print-errorlogs
+meson test -C build --suite integration --print-errorlogs
+meson test -C build --suite scenario --print-errorlogs
+meson test -C build --print-errorlogs
 ```
 
-> 默认 `cmake -S . -B build` 使用 `MinSizeRel` 且不构建测试；上面的 Debug 配置用于开发。
-> 本项目最低要求 CMake 3.16，因此文档不使用 `ctest --test-dir`（该参数从 CMake 3.20 才提供）。
+> 默认 `meson setup build` 使用 `minsize` 且不构建测试；上面的 Debug 配置用于开发。
+> 本项目最低要求 Meson 1.1，默认使用 Ninja 后端。
 >
 > 完整测试建议使用普通用户执行。root 会绕过权限检查，`test_timer_persist_recovery`
 > 和 `test_log_rotate` 中的权限拒绝用例会自动 skip；这不是失败。CI 还覆盖 Clang 和
-> Ubuntu 22.04/24.04；需要与 CI 一致时可安装 Ninja 并加 `-G Ninja`。
+> Ubuntu 22.04/24.04。
 
 构建产物按用途分目录，不再堆在构建根目录：
 
 ```text
 build/
-├── bin/      仅 install(TARGETS ...) 的 5 个发布程序和 poweroff/reboot/halt/shutdown 别名
+├── bin/      仅安装的 5 个发布程序和 poweroff/reboot/halt/shutdown 别名
 ├── tools/    非安装的模块诊断前端与测试包装（nx-manager、nx-fdholder、nx-log、nx-envinfo 等）
 ├── tests/    unit/、integration/、scenario/、helpers/
-└── CMakeFiles/
+└── meson-info/  meson-private/  *.p/
 ```
 
-`scenario/` 注册 L5 端到端测试。多配置生成器也使用同一套目录。
-切换布局后需删除旧构建目录重新 configure；遗留在根目录的旧二进制不会被自动清理。
+`scenario/` 注册 L5 端到端测试。
+改变构建布局或选项后使用 `meson setup --reconfigure build`；需要从零开始时用
+`meson setup --wipe build`。
 
 可选的静态规则检查：
 
@@ -201,7 +200,7 @@ bash tools/check-core-boundary.sh
 
 `poweroff`、`reboot`、`halt`、`shutdown` 是 `nx ctl shutdown ...` 的构建别名：`shutdown` 默认 `poweroff`，可用 `-p`/`-r`/`-h` 选择动作；它们只提交 NXIPC/1 请求，由 `nx-runtime`/PID 1 完成实际关机。别名默认连 `/run/nexora/control.sock`，可用 `--control`、`--state-dir`、`--unit-dir` 或 `NEXORA_CONTROL` 覆盖。安装别名需显式 opt-in；目标路径已有非 Nexora 文件或符号链接时安装会拒绝覆盖。
 
-已安装别名可用 `cmake --build build --target uninstall-shutdown-aliases` 卸载；卸载目标只删除仍指向 `nx` 的链接，管理员替换过的文件或其他链接会保留。
+已安装别名可用 `ninja -C build uninstall` 走 Meson 安装日志卸载；该命令会按安装日志移除本次安装的产物，管理员替换过的文件不会被覆盖。
 
 `--shutdown=poweroff|reboot|halt` 只在 PID 1 模式生效，默认 `poweroff`。PID namespace init 不调用宿主机 `reboot()`，同步后退出让容器结束；宿主机 PID 1 失败则停住，绝不以返回的方式让内核 panic。
 

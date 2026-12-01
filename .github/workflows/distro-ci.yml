@@ -53,19 +53,18 @@ jobs:
             -e EXPECTED_ARCH="${{ matrix.expected }}" \
             -v "$GITHUB_WORKSPACE:/src" -w /src \
             alpine:3.24.4 sh -euxc '
-              apk add --no-cache bash build-base cmake ninja linux-headers
+              apk add --no-cache bash build-base meson ninja linux-headers
               echo "architecture=$(uname -m)"
               test "$(uname -m)" = "$EXPECTED_ARCH"
               ldd --version 2>&1 | grep -i musl
-              cmake --version
-              cmake -S /src -B /tmp/nexora-build -G Ninja \
-                -DCMAKE_BUILD_TYPE=Debug \
-                -DCMAKE_C_COMPILER=gcc \
-                -DNEXORA_WERROR=ON \
-                -DNEXORA_LTO=OFF \
-                -DNEXORA_BUILD_TESTS=ON
-              cmake --build /tmp/nexora-build --parallel 2
-              ctest --test-dir /tmp/nexora-build --output-on-failure --parallel 2
+              meson --version
+              CC=gcc meson setup /tmp/nexora-build /src \
+                --buildtype=debug \
+                -Dnx_werror=true \
+                -Db_lto=false \
+                -Dtests=true
+              meson compile -C /tmp/nexora-build -j2
+              meson test -C /tmp/nexora-build --print-errorlogs --num-processes 2
             ' 2>&1 | tee evidence/alpine.log
       - name: Upload evidence
         if: always()
@@ -109,22 +108,20 @@ jobs:
             -v "$GITHUB_WORKSPACE:/src" -w /src \
             chimeralinux/chimera:latest sh -euxc '
               apk update
-              apk add bash clang gmake cmake linux-headers
+              apk add bash clang meson ninja linux-headers
               echo "architecture=$(uname -m)"
               test "$(uname -m)" = "$EXPECTED_ARCH"
               ldd --version 2>&1 | grep -i musl
               clang --version
-              gmake --version
-              cmake --version
-              cmake -S /src -B /tmp/nexora-build -G "Unix Makefiles" \
-                -DCMAKE_MAKE_PROGRAM=gmake \
-                -DCMAKE_BUILD_TYPE=Debug \
-                -DCMAKE_C_COMPILER=clang \
-                -DNEXORA_WERROR=ON \
-                -DNEXORA_LTO=OFF \
-                -DNEXORA_BUILD_TESTS=ON
-              cmake --build /tmp/nexora-build --parallel 2
-              ctest --test-dir /tmp/nexora-build --output-on-failure --parallel 2
+              ninja --version
+              meson --version
+              CC=clang meson setup /tmp/nexora-build /src \
+                --buildtype=debug \
+                -Dnx_werror=true \
+                -Db_lto=false \
+                -Dtests=true
+              meson compile -C /tmp/nexora-build -j2
+              meson test -C /tmp/nexora-build --print-errorlogs --num-processes 2
             ' 2>&1 | tee evidence/chimera.log
       - name: Upload evidence
         if: always()
@@ -158,20 +155,20 @@ jobs:
             debian:12-slim sh -euxc '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
-              apt-get install -y --no-install-recommends build-essential cmake ninja-build
+              apt-get install -y --no-install-recommends build-essential ninja-build python3-pip
+              pip3 install --break-system-packages "meson>=1.1"
               test "$(dpkg --print-architecture)" = i386
               test "$(getconf LONG_BIT)" = 32
               gcc -dumpmachine | grep -Eq "^(i[3-6]86|i686)-linux-gnu"
               uname -a
-              cmake --version
-              cmake -S /src -B /tmp/nexora-build -G Ninja \
-                -DCMAKE_BUILD_TYPE=Debug \
-                -DCMAKE_C_COMPILER=gcc \
-                -DNEXORA_WERROR=ON \
-                -DNEXORA_LTO=OFF \
-                -DNEXORA_BUILD_TESTS=ON
-              cmake --build /tmp/nexora-build --parallel 2
-              ctest --test-dir /tmp/nexora-build --output-on-failure --parallel 2
+              meson --version
+              CC=gcc meson setup /tmp/nexora-build /src \
+                --buildtype=debug \
+                -Dnx_werror=true \
+                -Db_lto=false \
+                -Dtests=true
+              meson compile -C /tmp/nexora-build -j2
+              meson test -C /tmp/nexora-build --print-errorlogs --num-processes 2
             ' 2>&1 | tee evidence/debian-i386.log
       - name: Upload evidence
         if: always()
