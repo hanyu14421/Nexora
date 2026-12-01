@@ -263,7 +263,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             token_status = NX_START_REQUEST_UNKNOWN;
             if (nx_manager_start_request_query(&manager, &token, &token_status,
                                                NULL) != NX_OK ||
-                token_status != NX_START_REQUEST_STALE) {
+                token_status != NX_START_REQUEST_ABANDONED) {
                 __builtin_trap();
             }
         }
