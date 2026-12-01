@@ -776,8 +776,10 @@ Service Manager 启动服务或受管连接 handler，退出时关闭 listener �
   root 从未写入 PID，依赖失败后 runtime 仍响应 `ping`。该场景捕获并固化了“start 失败后
   `busy=0` 但状态停在 stopped 时，客户端不应继续等满 wait_ms”的行为。
 - `test_scenario_socket_reload`（L5，真实 runtime + IPC + Socket Activation + Manager）：
-  在线修改 `.socket` 从单个 Unix listener 增加到两个地址，`nx ctl reload-sockets` 后断言旧
-  `a.sock` 继续存在、新 `b.sock` 已绑定；连接新地址会正常触发关联服务并进入 `RUNNING`。
+  - 有效重载：在线增加第二个 Unix listener；重载后先连接旧 `a.sock`，确认旧 listener 仍能
+    触发服务；停止服务后再连接新 `b.sock`，确认新地址触发一次全新的启动并进入 `RUNNING`。
+  - 失败回滚：把新地址的父路径改成普通文件，使 bind 失败；断言 `reload-sockets` 返回
+    `ERR reload-sockets`，旧 `a.sock` 仍可连接并正常触发服务。
   四个场景共用 `tests/scenario/scenario_runtime.h`：`nx ctl` 等待有 15 秒上限，CTest 为 scenario
   标签设置 60 秒超时；所有 runtime 启动后的失败路径统一执行有序 shutdown、强制回收和临时目录删除。
 - `test_process`：真实子进程的退出码、进程组信号、组长 zombie 钉住 PGID、确认组消失后才 reap、reaped 后拒绝信号，以及“存活检查与信号投递之间身份丢失”的确定性 kill-hook seam；cgroup 文件契约（空/仅组长/额外成员/不可读/`cgroup.kill`/`cgroup.events`/`cgroup.threads`）、组长已回收但 retained containment 仍有成员时不返回空、`populated 1` 即使直接列表为空也返回 `UNKNOWN`、populated nested child cgroup 不会被误判为空、cgroup 被迁移出后仍用原 PGID 交叉检查、清理失败保留 containment 路径并可重试，以及 containment 下所有 SIGKILL（包括普通退出与 identity-lost）都走 `cgroup.kill`；并用 scan observer 在第一次真实 `/proc` 遍历之后 fork 一个真实组员、第二次真实遍历看到它，验证不会在首次空结果后 reap。
