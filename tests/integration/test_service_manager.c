@@ -228,6 +228,12 @@ static void nx_test_missing_required_dependency(void)
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
     NX_CHECK_INT(nx_manager_start(&mgr, "needsghost"), NX_ERR_NOT_FOUND);
     NX_CHECK(strstr(nx_manager_error_message(&mgr), "ghost") != NULL);
+    {
+        nx_service *svc = nx_manager_find(&mgr, "needsghost");
+        NX_REQUIRE(svc != NULL);
+        NX_CHECK(!svc->explicit_active);
+        NX_CHECK_INT(nx_lifecycle_state(&svc->life), NX_SERVICE_STOPPED);
+    }
 }
 
 static void nx_test_automatic_restart(void)

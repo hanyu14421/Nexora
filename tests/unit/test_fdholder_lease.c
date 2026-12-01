@@ -106,6 +106,17 @@ static void nx_test_consume_lease_expiry_rolls_back(void)
         }
     }
     NX_CHECK(found);
+    {
+        char ack[4];
+
+        ack[0] = reply[1];
+        ack[1] = reply[2];
+        ack[2] = reply[3];
+        ack[3] = reply[4];
+        /* A late ACK on the same connection is a rollback, not a commit. */
+        NX_CHECK_INT(nx_fdh_handle_ack(&holder, ack, sizeof(ack)), ENOENT);
+        NX_CHECK(nx_fdh_find_entry(&holder, "y") != NULL);
+    }
     nx_fdh_expire_entries(&holder);
     found = false;
     for (i = 0; i < NX_FDHOLDER_MAX; i++) {

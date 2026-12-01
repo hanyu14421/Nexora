@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "nexora/service/manager.h"
+#include "../../src/service/manager_internal.h"
 
 static uint64_t now_ms(void)
 {
@@ -298,6 +299,54 @@ static void nx_test_wait_budget_follows_unit_timeout(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+
+static const nx_job *find_stop_job(const nx_manager *mgr, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < NX_JOB_MAX; i++) {
+        const nx_job *job = &mgr->jobs[i];
+        if (job->active && !job->done && job->kind == NX_JOB_STOP &&
+            strcmp(job->target, name) == 0) {
+            return job;
+        }
+    }
+    return NULL;
+}
+
+/* A later release request must upgrade an already queued stop instead of
+ * being dropped as a duplicate. */
+static void nx_test_duplicate_stop_upgrades_release(void)
+{
+    char root[256];
+    nx_unit_diag diag;
+    nx_manager mgr;
+    const nx_job *job;
+
+    if (!nx_tmp_make(root, sizeof(root), "job-stoprelease")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(root, "app.service",
+                          "[Service]\nType=simple\nExecStart=/bin/sleep 30\n"
+                          "TimeoutStopSec=2\n"));
+    nx_manager_init(&mgr);
+    NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    NX_CHECK_INT(nx_manager_start(&mgr, "app"), NX_OK);
+    NX_CHECK_INT(nx_mgr_stop_with_release_async(&mgr, "app", false), NX_OK);
+    job = find_stop_job(&mgr, "app");
+    NX_REQUIRE(job != NULL);
+    NX_CHECK(!job->release);
+    NX_CHECK_INT(nx_mgr_stop_with_release_async(&mgr, "app", true), NX_OK);
+    job = find_stop_job(&mgr, "app");
+    NX_REQUIRE(job != NULL);
+    NX_CHECK(job->release);
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 1);
+    NX_CHECK(poll_until(&mgr, "app", NX_SERVICE_STOPPED, 5000));
+    NX_CHECK_INT(nx_manager_job_count(&mgr), 0);
+    NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -310,5 +359,6 @@ int main(void)
     NX_RUN(nx_test_start_queued_behind_stop);
     NX_RUN(nx_test_stop_behind_queued_start);
     NX_RUN(nx_test_wait_budget_follows_unit_timeout);
+    NX_RUN(nx_test_duplicate_stop_upgrades_release);
     NX_TEST_END();
 }

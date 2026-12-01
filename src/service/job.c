@@ -511,6 +511,12 @@ nx_error nx_mgr_enqueue_stop(nx_manager *mgr, const char *name, bool release)
         nx_job *old = &mgr->jobs[i];
         if (old->active && !old->done && old->kind == NX_JOB_STOP &&
             strcmp(old->target, name) == 0) {
+            /* A later stop that asks for dependency release upgrades the
+             * existing job; dropping the obligation would leave the target
+             * stopped but its unused dependencies owned forever. */
+            if (release) {
+                old->release = true;
+            }
             return NX_OK;
         }
     }

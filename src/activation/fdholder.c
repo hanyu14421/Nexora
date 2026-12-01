@@ -318,6 +318,15 @@ int nx_fdh_handle_ack(nx_fdholder *holder, const char *p, size_t len)
     for (i = 0; i < NX_FDHOLDER_MAX; i++) {
         nx_fdholder_entry *e = &holder->entries[i];
         if (e->used && e->leased && e->lease_token == token) {
+            /* An ACK that arrives after the lease deadline must not turn an
+             * expired rollback into a commit. Expire it here as well, because
+             * the same client connection may wait longer than the lease. */
+            if (e->lease_ms != 0 && now_ms() >= e->lease_ms) {
+                e->leased = false;
+                e->lease_token = 0;
+                e->lease_ms = 0;
+                return ENOENT;
+            }
             close(e->fd);
             memset(e, 0, sizeof(*e));
             return 0;

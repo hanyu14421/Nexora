@@ -30,14 +30,17 @@ static pid_t read_child_pid(const char *path)
     long pid = 0;
     unsigned i;
 
-    for (i = 0; i < 1000; i++) {
+    for (i = 0; i < 3000; i++) {
         f = fopen(path, "r");
         if (f != NULL) {
-            if (fgets(buf, sizeof(buf), f) != NULL) {
-                pid = strtol(buf, NULL, 10);
-            }
+            bool got = fgets(buf, sizeof(buf), f) != NULL;
             (void)fclose(f);
-            break;
+            if (got) {
+                pid = strtol(buf, NULL, 10);
+                if (pid > 0) {
+                    break;
+                }
+            }
         }
         sleep_ms(5);
     }

@@ -70,6 +70,9 @@ static nx_error start_async_internal(nx_manager *mgr, const char *name,
     err = nx_service_graph_plan(&mgr->graph, name, &plan, &diag);
     if (err != NX_OK) {
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error), "%s", nx_unit_diag_message(&diag));
+        if (requested != NULL) {
+            start_failed_target(mgr, name);
+        }
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, nx_unit_diag_message(&diag));
         return err;
     }
@@ -85,6 +88,9 @@ static nx_error start_async_internal(nx_manager *mgr, const char *name,
     }
     err = nx_mgr_stop_conflicts(mgr, &plan);
     if (err != NX_OK) {
+        if (requested != NULL) {
+            start_failed_target(mgr, name);
+        }
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, err, mgr->last_error);
         return err;
     }
