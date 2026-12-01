@@ -2,13 +2,14 @@
 
 Baseline audited for issue #10.
 
-- `main` at `f5177e0`: no Fuzz harness, targets or corpus.
-- `chatgpt-deep-ci` at `88e662e`: 13 Fuzz targets under `fuzz/`, registered by
-  `tests/fuzz/meson.build`. All 13 build with Clang and passed a 5-second
-  corpus smoke run during the Meson migration.
-- There is no separate “Fuzz 2.0” branch. The existing Fuzz work lives on
-  `chatgpt-deep-ci`; new targets are added there unless the branch policy
-  changes.
+- `main` at `b338c86`: one integrated target, `nx-fuzz-system`, with canonical
+  corpus `fuzz/corpus/system` and a 20-minute manual campaign.
+- `chatgpt-deep-ci` at `4285f6a`: the same integrated target plus the 13 legacy
+  focused targets under `fuzz/`, all registered by `tests/fuzz/meson.build`.
+  The Deep campaign runs `nx-fuzz-system` for 3 hours and imports the main
+  corpus one way.
+- There is no separate “Fuzz 2.0” branch. Main owns the canonical system corpus;
+  Deep owns the longer campaign and the legacy focused harnesses.
 
 Status terms follow issue #10: `planned`, `implemented`, `smoke-tested`,
 `campaign-tested`.
@@ -30,6 +31,7 @@ Status terms follow issue #10: `planned`, `implemented`, `smoke-tested`,
 | `nx-fuzz-recovery-requests` | `nx_runtime_request_recovery()` | Admission-gate state combinations | smoke-tested |
 | `nx-fuzz-manager-tokens` | Manager Timer-producer/token registry | Register/close/ACK/generation/job log | smoke-tested |
 | `nx-fuzz-manager-policy` | Restart policy and start-limit accounting | Exit and clock samples | smoke-tested |
+| `nx-fuzz-system` | Socket activation, nx-event, Manager token ledger, lifecycle, event bus and Timer transitions | Bounded structured operation sequence | smoke-tested; campaign path exists on both branches |
 
 These targets are useful coverage, but `lifecycle`, `timer-transitions`,
 `event-bus`, `ipc-command`, `socket-import`, `manager-tokens` and
@@ -65,10 +67,10 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-event-dispatch` | `nx-fuzz-event-bus` partial | Needs dispatch order and ready-item isolation | planned |
 | `nx-fuzz-event-timer` | `nx-fuzz-timer-transitions` partial | Needs event-loop timer re-arm semantics | planned |
 | `nx-fuzz-timer-unit` | `nx-fuzz-timer-transitions` partial | Needs Manager observation to Timer consumption | planned |
-| `nx-fuzz-system` | none | Needs bounded cross-module operation stream | planned |
+| `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
 
-Current target set: 13 existing + 5 added = 18 binaries. Remaining dedicated
-targets: 15, including the comprehensive `nx-fuzz-system`.
+Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 added = 19 binaries.
+Main builds only `nx-fuzz-system`. Remaining dedicated targets: 14.
 
 ## Coverage added in this pass
 
@@ -108,7 +110,8 @@ with `-fsanitize=fuzzer,address,undefined` in `build-fuzz/`, then smoke-run for
 5. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
    `nx-fuzz-timer-unit`: exercise the real event loop and Manager observation
    path rather than constructing transition records directly.
-6. `nx-fuzz-system`: add the bounded cross-module operation stream and the
-   invariants listed in issue #10.
+6. `nx-fuzz-system`: extend the existing operation stream with the remaining
+   issue #10 invariants and remove synthetic internal records where a public
+   Manager path is available.
 7. Fill the campaign columns and record Main/Deep runs only after the target
    is smoke-tested.
