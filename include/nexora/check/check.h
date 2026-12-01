@@ -89,6 +89,7 @@ void nx_check_service_unit(const nx_unit *unit, const char *file, nx_check_repor
 void nx_check_socket_unit(const nx_socket_unit *unit, const char *file,
                           nx_check_report *report);
 void nx_check_timer_unit(const nx_timer_unit *unit, const char *file, nx_check_report *report);
+void nx_check_target_unit(const nx_unit *unit, const char *file, nx_check_report *report);
 
 /* Verify every unit file in a directory, then run cross-unit checks: missing
  * dependency targets, ordering cycles, Requires/Conflicts contradictions and

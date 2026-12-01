@@ -39,13 +39,13 @@ Issue #8 的后续目标不是“像 systemd 就能验收”，而是把 socket 
 | listen 类型 | TCP/Unix stream、TCP/Unix datagram、Unix sequential packet、FIFO、netlink、special | 补 socket 选项和特殊地址形式 |
 | 多地址 | 每 unit 最多 4 个 endpoint，全局 16 | 对齐 systemd 的多 listen 地址与动态容量 |
 | Accept=no | 同 service 的 listener `dup()` 后交付 | 保留；补齐 fd 名称、顺序和激活协议 |
-| Accept=yes | 每事件 accept 一个，交 Manager 起 handler；总连接数与 per-source 上限已生效，连接带 peer identity | 补齐连接对象、重载与连接级可观测性 |
+| Accept=yes | 每事件 accept 一个，交 Manager 起 handler；总连接数与 per-source 上限已生效，连接带 peer identity、连接对象、来源 socket/generation 与连接级可观测性 | 独立于 instance slot 的稳定连接 id、连接级停止排空 |
 | 背压 | Manager handler 计数驱动端点 `PAUSED` | 保留权威计数，增加连接对象级可观测性 |
-| Socket 选项 | Backlog、SocketMode、DirectoryMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup、Symlinks、TriggerLimitIntervalSec/Burst | 继续补 SELinux、完整 `.socket` 指令 |
+| Socket 选项 | Backlog、SocketMode、DirectoryMode、ReusePort、KeepAlive、KeepAliveTime/Interval/Count、NoDelay、FreeBind、Broadcast、BindIPv6Only、BindToDevice、ReceiveBuffer、SendBuffer、Priority、IPTOS、IPTTL、Mark、DeferAcceptSec、SocketUser/SocketGroup、Symlinks、TriggerLimitIntervalSec/Burst、PassCredentials、PassSecurity | SELinux、`Writable`、`SocketProtocol`、USB/MQ listener |
 | Exec 钩子 | `ExecStartPre/Post`、`ExecStopPre/Post`，每阶段最多 4 条，支持 `-@:+!` 前缀；`TimeoutStartSec/TimeoutStopSec` 分别约束启动/停止阶段，默认 5 秒 | 保留；继续补更多 systemd 前缀组合测试 |
 | 凭据与安全 | SO_PEERCRED（FDHolder）、Unix `PassCredentials`/`PassSecurity`（SO_PASSCRED/SO_PASSSEC） | 完整 SELinux 上下文与审计传播 |
 | 控制面 | 文件配置 + CLI + NXIPC/1 | D-Bus 暂缓，未来归独立 `nx-logind`；socket runtime 不内嵌控制总线 |
-| 依赖图 | socket 绑定 service | `.socket`/`.service` 依赖、target、重启传播 |
+| 依赖图 | `.socket`/`.timer`/`.target` 的 `[Unit]` 依赖进入统一图 | 保留；继续补跨 manager 引用 |
 | 优雅退出 | `nx_fdholder_drain()`；socket close | socket 的 stop-pre、lameduck、在途连接排空 |
 | 故障注入 | poll/accept/flag/unlink 已有 seam | 覆盖 bind/listen/dup/事件注册/关闭等全部阶段 |
 

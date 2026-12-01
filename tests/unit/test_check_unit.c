@@ -257,6 +257,51 @@ static void nx_test_service_dependency_to_socket_is_linked(void)
     NX_CHECK_INT(nx_check_exit_code(&report, false), 0);
 }
 
+static void nx_test_target_and_type_identity(void)
+{
+    static nx_check_report report;
+    char dir[256];
+    char path[512];
+
+    if (!nx_tmp_make(dir, sizeof(dir), "checktarget")) {
+        NX_CHECK(false);
+        return;
+    }
+    NX_CHECK(nx_tmp_write(dir, "web.socket",
+                          "[Socket]\nListenStream=127.0.0.1:0\nService=web\n"));
+    /* Same stem but different type is not a self-reference. */
+    NX_CHECK(nx_tmp_write(dir, "web.service",
+                          "[Unit]\nRequires=web.socket\n"
+                          "[Service]\nExecStart=/bin/true\n"));
+    NX_CHECK(nx_tmp_write(dir, "bundle.target",
+                          "[Unit]\nRequires=web.service\n"));
+    NX_CHECK(nx_tmp_write(dir, "app.service",
+                          "[Unit]\nRequires=bundle.target\n"
+                          "[Service]\nExecStart=/bin/true\n"));
+    NX_CHECK(nx_tmp_write(dir, "tick.timer",
+                          "[Unit]\nRequires=web.socket\nAfter=web.socket\n"
+                          "[Timer]\nOnActiveSec=1s\nUnit=web\n"));
+
+    nx_check_report_init(&report);
+    nx_check_dir(&report, dir);
+    NX_CHECK_INT(nx_check_count(&report, NX_CHECK_ERROR), 0);
+    NX_CHECK_INT(nx_check_exit_code(&report, false), 0);
+
+    (void)snprintf(path, sizeof(path), "%s/bundle.target", dir);
+    nx_check_report_init(&report);
+    nx_check_file(&report, path);
+    NX_CHECK_INT(report.files, 1);
+    NX_CHECK_INT(nx_check_count(&report, NX_CHECK_ERROR), 0);
+
+    NX_CHECK(nx_tmp_write(dir, "missing.service",
+                          "[Unit]\nRequires=absent.target\n"
+                          "[Service]\nExecStart=/bin/true\n"));
+    nx_check_report_init(&report);
+    nx_check_dir(&report, dir);
+    NX_CHECK(report_has(&report, NX_CHECK_ERROR,
+                        "dependency target has no unit file in this directory"));
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -268,5 +313,6 @@ int main(void)
     NX_RUN(nx_test_suppressed_errors_still_fail);
     NX_RUN(nx_test_semantic_rules);
     NX_RUN(nx_test_service_dependency_to_socket_is_linked);
+    NX_RUN(nx_test_target_and_type_identity);
     NX_TEST_END();
 }

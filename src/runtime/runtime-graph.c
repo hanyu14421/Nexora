@@ -94,6 +94,31 @@ nx_error nx_runtime_register_prepared(nx_runtime *runtime)
         (void)snprintf(u->description, sizeof(u->description), "timer unit");
         u->kind = NX_UNIT_KIND_INTERNAL;
         u->ready = NX_UNIT_READY_IMMEDIATE;
+        u->requires_count = runtime->timers.units[i].requires_count;
+        u->wants_count = runtime->timers.units[i].wants_count;
+        u->after_count = runtime->timers.units[i].after_count;
+        u->before_count = runtime->timers.units[i].before_count;
+        u->conflicts_count = runtime->timers.units[i].conflicts_count;
+        for (size_t j = 0; j < u->requires_count && j < NX_UNIT_DEPS_MAX; j++) {
+            (void)snprintf(u->requires[j], NX_UNIT_NAME_MAX, "%s",
+                           runtime->timers.units[i].requires[j]);
+        }
+        for (size_t j = 0; j < u->wants_count && j < NX_UNIT_DEPS_MAX; j++) {
+            (void)snprintf(u->wants[j], NX_UNIT_NAME_MAX, "%s",
+                           runtime->timers.units[i].wants[j]);
+        }
+        for (size_t j = 0; j < u->after_count && j < NX_UNIT_DEPS_MAX; j++) {
+            (void)snprintf(u->after[j], NX_UNIT_NAME_MAX, "%s",
+                           runtime->timers.units[i].after[j]);
+        }
+        for (size_t j = 0; j < u->before_count && j < NX_UNIT_DEPS_MAX; j++) {
+            (void)snprintf(u->before[j], NX_UNIT_NAME_MAX, "%s",
+                           runtime->timers.units[i].before[j]);
+        }
+        for (size_t j = 0; j < u->conflicts_count && j < NX_UNIT_DEPS_MAX; j++) {
+            (void)snprintf(u->conflicts[j], NX_UNIT_NAME_MAX, "%s",
+                           runtime->timers.units[i].conflicts[j]);
+        }
         prepared_count++;
     }
     for (i = 0; i < target_count && prepared_count < NX_UNIT_MAX; i++) {

@@ -15,9 +15,11 @@
 #include "nexora/activation/socket.h"
 #include "nexora/common/io.h"
 #include "nexora/config/unit.h"
+#include "nexora/service/target.h"
 #include "nexora/timer/timer.h"
 
-enum { NX_ENTRY_NONE = 0, NX_ENTRY_SERVICE, NX_ENTRY_SOCKET, NX_ENTRY_TIMER };
+enum { NX_ENTRY_NONE = 0, NX_ENTRY_SERVICE, NX_ENTRY_SOCKET, NX_ENTRY_TIMER,
+       NX_ENTRY_TARGET };
 
 typedef struct {
     char name[NX_CHECK_NAME_MAX];
@@ -49,6 +51,9 @@ static int kind_of(const char *name)
     if (n > 6 && strcmp(name + n - 6, ".timer") == 0) {
         return NX_ENTRY_TIMER;
     }
+    if (n > 7 && strcmp(name + n - 7, ".target") == 0) {
+        return NX_ENTRY_TARGET;
+    }
     return NX_ENTRY_NONE;
 }
 
@@ -69,6 +74,8 @@ static void normalize_name(const char *in, char *out, size_t cap)
         cut = 7;
     } else if (n > 6 && strcmp(in + n - 6, ".timer") == 0) {
         cut = 6;
+    } else if (n > 7 && strcmp(in + n - 7, ".target") == 0) {
+        cut = 7;
     }
     n -= cut;
     if (n >= cap) {
@@ -85,8 +92,12 @@ static const char *kind_suffix(int kind)
         return ".service";
     case NX_ENTRY_SOCKET:
         return ".socket";
-    default:
+    case NX_ENTRY_TIMER:
         return ".timer";
+    case NX_ENTRY_TARGET:
+        return ".target";
+    default:
+        return "unknown";
     }
 }
 
@@ -184,6 +195,22 @@ static void check_one_file(nx_check_catalog *catalog, nx_check_report *report, c
         }
         return;
     }
+    if (kind == NX_ENTRY_TARGET) {
+        nx_unit unit;
+        nx_unit_init(&unit);
+        if (nx_target_parse_file(path, &unit, &diag) != NX_OK) {
+            (void)nx_check_add(report, NX_CHECK_ERROR, path, diag.line, unit_name, "", "",
+                               nx_unit_diag_message(&diag), "按报错行修正该 Unit 文件");
+            return;
+        }
+        nx_check_target_unit(&unit, path, report);
+        if (!add_entry(catalog, name, path, kind)) {
+            (void)nx_check_add(report, NX_CHECK_ERROR, path, 0, unit.name, "", "",
+                               "too many unit files in one verification run",
+                               "拆分目录或分批检查");
+        }
+        return;
+    }
     {
         nx_timer_unit unit;
         memset(&unit, 0, sizeof(unit));
@@ -244,16 +271,68 @@ static void check_dep_names(nx_check_catalog *catalog, size_t index, const char 
     }
 }
 
+/* Load the dependency fields of any supported unit type into one nx_unit.
+ * Cross-unit checks must cover Socket/Timer/Target too; treating only
+ * .service dependencies as real leaves broken references invisible. */
+static bool load_unit_deps(const nx_check_entry *entry, nx_unit *unit)
+{
+    nx_unit_diag diag;
+
+    nx_unit_init(unit);
+    memset(&diag, 0, sizeof(diag));
+    if (entry->kind == NX_ENTRY_SERVICE) {
+        return nx_unit_parse_file(entry->file, unit, &diag) == NX_OK;
+    }
+    if (entry->kind == NX_ENTRY_TARGET) {
+        return nx_target_parse_file(entry->file, unit, &diag) == NX_OK;
+    }
+    if (entry->kind == NX_ENTRY_SOCKET) {
+        nx_socket_unit socket;
+        memset(&socket, 0, sizeof(socket));
+        if (nx_socket_unit_parse_file(entry->file, &socket, &diag) != NX_OK) {
+            return false;
+        }
+        memcpy(unit->requires, socket.requires, sizeof(unit->requires));
+        memcpy(unit->wants, socket.wants, sizeof(unit->wants));
+        memcpy(unit->after, socket.after, sizeof(unit->after));
+        memcpy(unit->before, socket.before, sizeof(unit->before));
+        memcpy(unit->conflicts, socket.conflicts, sizeof(unit->conflicts));
+        unit->requires_count = socket.requires_count;
+        unit->wants_count = socket.wants_count;
+        unit->after_count = socket.after_count;
+        unit->before_count = socket.before_count;
+        unit->conflicts_count = socket.conflicts_count;
+        return true;
+    }
+    if (entry->kind == NX_ENTRY_TIMER) {
+        nx_timer_unit timer;
+        memset(&timer, 0, sizeof(timer));
+        if (nx_timer_unit_parse_file(entry->file, &timer, &diag) != NX_OK) {
+            return false;
+        }
+        memcpy(unit->requires, timer.requires, sizeof(unit->requires));
+        memcpy(unit->wants, timer.wants, sizeof(unit->wants));
+        memcpy(unit->after, timer.after, sizeof(unit->after));
+        memcpy(unit->before, timer.before, sizeof(unit->before));
+        memcpy(unit->conflicts, timer.conflicts, sizeof(unit->conflicts));
+        unit->requires_count = timer.requires_count;
+        unit->wants_count = timer.wants_count;
+        unit->after_count = timer.after_count;
+        unit->before_count = timer.before_count;
+        unit->conflicts_count = timer.conflicts_count;
+        return true;
+    }
+    return false;
+}
+
 static void check_dep_targets(nx_check_catalog *catalog, size_t index)
 {
     nx_check_report *report = catalog->report;
     nx_unit unit;
-    nx_unit_diag diag;
     const nx_check_entry *entry = &catalog->entries[index];
     size_t i;
 
-    nx_unit_init(&unit);
-    if (nx_unit_parse_file(entry->file, &unit, &diag) != NX_OK) {
+    if (!load_unit_deps(entry, &unit)) {
         return; /* already reported by the syntax pass */
     }
     check_dep_names(catalog, index, "Requires", unit.requires, unit.requires_count);
@@ -284,12 +363,10 @@ static void check_dep_targets(nx_check_catalog *catalog, size_t index)
 static void build_edges(nx_check_catalog *catalog, size_t index)
 {
     nx_unit unit;
-    nx_unit_diag diag;
     const nx_check_entry *entry = &catalog->entries[index];
     size_t i;
 
-    nx_unit_init(&unit);
-    if (nx_unit_parse_file(entry->file, &unit, &diag) != NX_OK) {
+    if (!load_unit_deps(entry, &unit)) {
         return;
     }
     for (i = 0; i < unit.after_count; i++) {
@@ -297,7 +374,7 @@ static void build_edges(nx_check_catalog *catalog, size_t index)
         long dep;
 
         normalize_name(unit.after[i], dep_name, sizeof(dep_name));
-        dep = find_entry(catalog, dep_name, NX_ENTRY_SERVICE);
+        dep = find_entry(catalog, dep_name, wanted_kind(unit.after[i]));
         if (dep >= 0 && (size_t)dep != index) {
             catalog->edges[(size_t)dep][index] = true; /* dependency starts first */
         }
@@ -307,7 +384,7 @@ static void build_edges(nx_check_catalog *catalog, size_t index)
         long dep;
 
         normalize_name(unit.before[i], dep_name, sizeof(dep_name));
-        dep = find_entry(catalog, dep_name, NX_ENTRY_SERVICE);
+        dep = find_entry(catalog, dep_name, wanted_kind(unit.before[i]));
         if (dep >= 0 && (size_t)dep != index) {
             catalog->edges[index][(size_t)dep] = true;
         }
@@ -460,7 +537,7 @@ void nx_check_dir(nx_check_report *report, const char *dir)
         n = strlen(ent->d_name);
         if (kind == NX_ENTRY_SERVICE) {
             n -= 8;
-        } else if (kind == NX_ENTRY_SOCKET) {
+        } else if (kind == NX_ENTRY_SOCKET || kind == NX_ENTRY_TARGET) {
             n -= 7;
         } else {
             n -= 6;
@@ -475,10 +552,8 @@ void nx_check_dir(nx_check_report *report, const char *dir)
     closedir(d);
 
     for (i = 0; i < catalog->count; i++) {
-        if (catalog->entries[i].kind == NX_ENTRY_SERVICE) {
-            check_dep_targets(catalog, i);
-            build_edges(catalog, i);
-        }
+        check_dep_targets(catalog, i);
+        build_edges(catalog, i);
     }
     /* Report one cycle per set of nodes, then search again among the remaining
      * units: independent cycles are all reported, while cycles that share a
