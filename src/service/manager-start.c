@@ -30,6 +30,26 @@ static void note_start_request(nx_service *svc, nx_activation_reason source)
     svc->stop_queued = false;
 }
 
+static bool stop_job_covers(const nx_manager *mgr, size_t service_index)
+{
+    size_t i;
+    size_t j;
+
+    for (i = 0; i < NX_JOB_MAX; i++) {
+        const nx_job *job = &mgr->jobs[i];
+
+        if (!job->active || job->done || job->kind != NX_JOB_STOP) {
+            continue;
+        }
+        for (j = 0; j < job->stop_count; j++) {
+            if (job->stop_order[j] == service_index) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static nx_error start_async_internal(nx_manager *mgr, const char *name,
                                      nx_activation_reason source, bool runtime_context)
 {
@@ -59,7 +79,19 @@ static nx_error start_async_internal(nx_manager *mgr, const char *name,
             return NX_OK;
         }
         if (state == NX_SERVICE_RUNNING) {
+            size_t index = (size_t)(requested - mgr->services);
+
             note_start_request(requested, source);
+            if (index < mgr->count && stop_job_covers(mgr, index)) {
+                /* The unit is still RUNNING only because the stop job has not
+                 * stepped yet. The newer start must win, so queue it behind
+                 * that stop instead of reporting "already running" and then
+                 * letting the stop job leave the target STOPPED. */
+                requested->start_queued = true;
+                nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK,
+                                      "start queued behind in-flight stop");
+                return NX_OK;
+            }
             nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK, "already running");
             return NX_OK;
         }

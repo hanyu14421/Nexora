@@ -482,7 +482,7 @@ nx_error nx_mgr_enqueue_start_plan(nx_manager *mgr, const nx_start_plan *plan,
 }
 
 static void collect_stop(nx_manager *mgr, const char *name, bool *visited, nx_job *job,
-                         const char *root)
+                         const char *root, bool release)
 {
     nx_service *svc = nx_mgr_find_service(mgr, name);
     size_t idx;
@@ -506,15 +506,22 @@ static void collect_stop(nx_manager *mgr, const char *name, bool *visited, nx_jo
             continue;
         }
         dep->explicit_active = false;
-        dep->release_pending = true;
-        collect_stop(mgr, dep->unit.name, visited, job, root);
+        /* A restart stops this subtree only to start it again. Setting
+         * release_pending here would let the release scheduler stop the
+         * dependencies the restarted unit still requires. */
+        if (release) {
+            dep->release_pending = true;
+        }
+        collect_stop(mgr, dep->unit.name, visited, job, root, release);
     }
     if (job->stop_count < NX_UNIT_MAX) {
         if (strcmp(name, root) != 0) {
             nx_service *dep = nx_mgr_find_service(mgr, name);
             if (dep != NULL) {
                 dep->explicit_active = false;
-                dep->release_pending = true;
+                if (release) {
+                    dep->release_pending = true;
+                }
             }
         }
         job->stop_order[job->stop_count++] = idx;
@@ -562,6 +569,6 @@ nx_error nx_mgr_enqueue_stop(nx_manager *mgr, const char *name, bool release)
     job->release = release;
     (void)snprintf(job->target, sizeof(job->target), "%s", name);
     job->deadline_ms = 0;
-    collect_stop(mgr, name, visited, job, name);
+    collect_stop(mgr, name, visited, job, name, release);
     return NX_OK;
 }
