@@ -132,10 +132,33 @@ int main(void)
     close(fds[0]);
     close(fds[1]);
 
+    /* A full table must still accept SetDump entries whose IDs already exist:
+     * they replace slots instead of consuming free ones. */
+    {
+        char fill_ids[NX_FDHOLDER_MAX][NX_FDHOLDER_ID_MAX];
+        const char *fill_names[NX_FDHOLDER_MAX];
+        int fill_fds[NX_FDHOLDER_MAX];
+        size_t i;
+
+        for (i = 0; i < NX_FDHOLDER_MAX - 2; i++) {
+            int pair[2];
+            (void)snprintf(fill_ids[i], sizeof(fill_ids[i]), "fill%zu", i);
+            CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+            fill_names[i] = fill_ids[i];
+            fill_fds[i] = pair[0];
+            CHECK(nx_fdholder_store_many(b, &fill_names[i], &fill_fds[i], 1, 0) == NX_OK);
+            close(pair[0]);
+            close(pair[1]);
+        }
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sc) == 0);
+        repl_fd[0] = sc[0];
+        CHECK(nx_fdholder_setdump(b, replace, repl_fd, 1) == NX_OK);
+        close(sc[0]);
+        close(sc[1]);
+    }
+
     CHECK(nx_fdholder_delete(b, "alpha") == NX_OK);
     CHECK(nx_fdholder_delete(b, "beta") == NX_OK);
-    CHECK(nx_fdholder_getdump(b, ids, fds, 8, &count) == NX_OK);
-    CHECK(count == 0);
 
     close(sa[1]);
     close(sb[1]);

@@ -128,6 +128,31 @@ static void test_priority_change_does_not_repeat_event(void)
     (void)close(pipefd[1]);
 }
 
+typedef struct {
+    nx_event_source *other;
+    int first;
+    int second;
+} rearm_probe;
+
+static int rearm_first_cb(nx_event_source *source, void *user)
+{
+    rearm_probe *p = user;
+
+    (void)source;
+    p->first++;
+    (void)nx_event_set_timer(p->other, 100, 0);
+    return NX_EVENT_CONTINUE;
+}
+
+static int rearm_second_cb(nx_event_source *source, void *user)
+{
+    rearm_probe *p = user;
+
+    (void)source;
+    p->second++;
+    return NX_EVENT_CONTINUE;
+}
+
 static void test_timer_and_rearm(void)
 {
     nx_event_loop *loop = nx_event_new();
@@ -145,6 +170,32 @@ static void test_timer_and_rearm(void)
     NX_CHECK_INT(p.hits, 2);
 
     nx_event_source_free(source);
+    nx_event_free(loop);
+}
+
+static void test_timer_rearm_suppresses_old_ready(void)
+{
+    nx_event_loop *loop = nx_event_new();
+    nx_event_source *first;
+    nx_event_source *second;
+    rearm_probe p = {0};
+
+    NX_REQUIRE(loop != NULL);
+    first = nx_event_add_timer(loop, 1, 0, 0, rearm_first_cb, &p);
+    second = nx_event_add_timer(loop, 1, 0, 5, rearm_second_cb, &p);
+    NX_REQUIRE(first != NULL);
+    NX_REQUIRE(second != NULL);
+    p.other = second;
+
+    NX_CHECK_INT(nx_event_run(loop, 20), 1);
+    NX_CHECK_INT(p.first, 1);
+    NX_CHECK_INT(p.second, 0);
+
+    NX_CHECK_INT(nx_event_run(loop, 200), 1);
+    NX_CHECK_INT(p.second, 1);
+
+    nx_event_source_free(first);
+    nx_event_source_free(second);
     nx_event_free(loop);
 }
 
@@ -446,6 +497,7 @@ int main(void)
     NX_RUN(test_io_read);
     NX_RUN(test_priority_change_does_not_repeat_event);
     NX_RUN(test_timer_and_rearm);
+    NX_RUN(test_timer_rearm_suppresses_old_ready);
     NX_RUN(test_defer_priority);
     NX_RUN(test_disable_enable);
     NX_RUN(test_free_inside_callback);

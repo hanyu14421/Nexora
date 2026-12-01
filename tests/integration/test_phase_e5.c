@@ -3,6 +3,7 @@
 #include "harness.h"
 #include "tempdir.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
@@ -187,6 +188,17 @@ static size_t find_socket_path(const nx_activation *act, const char *path)
     return NX_SOCKET_INDEX_NONE;
 }
 
+static const char *blocked_unlink;
+
+static int failing_unlink(const char *path)
+{
+    if (blocked_unlink != NULL && strcmp(path, blocked_unlink) == 0) {
+        errno = EACCES;
+        return -1;
+    }
+    return unlink(path);
+}
+
 static void test_socket_reload_endpoint_reuse(void)
 {
     char dir[256];
@@ -234,8 +246,50 @@ static void test_socket_reload_endpoint_reuse(void)
     index = find_socket_path(&act, c_path);
     NX_REQUIRE(index != NX_SOCKET_INDEX_NONE);
     NX_CHECK(act.sockets[index].fd >= 0);
+    NX_CHECK(act.sockets[index].generation > b_generation);
     NX_CHECK_INT(act.sockets[index].state, NX_SOCKET_STATE_LISTENING);
     nx_activation_close(&act);
+}
+
+static void test_socket_reload_keeps_cleanup_owner(void)
+{
+    char dir[256];
+    char a_path[512];
+    char b_path[512];
+    char body[1024];
+    nx_activation act;
+    nx_unit_diag diag;
+    size_t index;
+
+    NX_REQUIRE(nx_tmp_make(dir, sizeof(dir), "e5cleanup"));
+    (void)snprintf(a_path, sizeof(a_path), "%s/a.sock", dir);
+    (void)snprintf(b_path, sizeof(b_path), "%s/b.sock", dir);
+    (void)snprintf(body, sizeof(body), "[Socket]\nListenStream=%s\nService=app\n", a_path);
+    NX_REQUIRE(nx_tmp_write(dir, "cleanup.socket", body));
+    nx_activation_init(&act);
+    NX_REQUIRE_INT(nx_activation_load_dir(&act, dir, &diag), NX_OK);
+    NX_REQUIRE_INT(nx_activation_prepare(&act), NX_OK);
+
+    (void)snprintf(body, sizeof(body), "[Socket]\nListenStream=%s\nService=app\n", b_path);
+    NX_REQUIRE(nx_tmp_write(dir, "cleanup.socket", body));
+    blocked_unlink = a_path;
+    act.unlink_hook = failing_unlink;
+    NX_CHECK_INT(nx_activation_reload(&act, dir, &diag), NX_ERR_IO);
+    blocked_unlink = NULL;
+    NX_CHECK_INT(act.socket_count, 1);
+    index = find_socket_path(&act, a_path);
+    NX_REQUIRE(index != NX_SOCKET_INDEX_NONE);
+    NX_CHECK_INT(act.sockets[index].fd, -1);
+    NX_CHECK(act.cleanup_pending);
+    NX_CHECK(find_socket_path(&act, b_path) == NX_SOCKET_INDEX_NONE);
+
+    act.unlink_hook = failing_unlink;
+    blocked_unlink = a_path;
+    NX_CHECK_INT(nx_activation_close(&act), NX_ERR_IO);
+    NX_CHECK(act.cleanup_pending);
+    act.unlink_hook = NULL;
+    NX_CHECK_INT(nx_activation_close(&act), NX_OK);
+    NX_CHECK(access(a_path, F_OK) != 0);
 }
 
 static void test_target_drives_prepared_dependencies(void)
@@ -349,6 +403,7 @@ int main(void)
     NX_RUN(test_target_parse);
     NX_RUN(test_socket_reload_transaction);
     NX_RUN(test_socket_reload_endpoint_reuse);
+    NX_RUN(test_socket_reload_keeps_cleanup_owner);
     NX_RUN(test_target_drives_prepared_dependencies);
     NX_RUN(test_restart_propagates_requires);
     NX_TEST_END();
