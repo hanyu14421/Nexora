@@ -41,6 +41,7 @@ typedef struct {
     const char *environment[NX_PROC_ENV_MAX];
     size_t environment_count;
     const char *working_directory; /* NULL or empty: inherit cwd */
+    bool working_directory_optional; /* tolerate ENOENT and keep inherited cwd */
     bool has_umask;
     unsigned umask;
 } nx_proc_spawn_options;

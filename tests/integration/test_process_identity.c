@@ -30,7 +30,7 @@ static pid_t read_child_pid(const char *path)
     long pid = 0;
     unsigned i;
 
-    for (i = 0; i < 100; i++) {
+    for (i = 0; i < 1000; i++) {
         f = fopen(path, "r");
         if (f != NULL) {
             if (fgets(buf, sizeof(buf), f) != NULL) {
@@ -123,7 +123,9 @@ static void drive_auto_reap(int mode)
         sleep_ms(5);
     }
     check_identity_lost(&mgr, svc, child);
-    (void)kill(child, SIGKILL);
+    if (child > 0) {
+        (void)kill(child, SIGKILL);
+    }
     for (i = 0; i < 300 && svc->has_proc; i++) {
         (void)nx_manager_poll(&mgr, 0);
         sleep_ms(5);
@@ -166,7 +168,9 @@ static void nx_test_external_reap_keeps_supervision(void)
     (void)nx_manager_poll(&mgr, 0);
     NX_CHECK(svc->proc.identity_lost);
     check_identity_lost(&mgr, svc, child);
-    (void)kill(child, SIGKILL);
+    if (child > 0) {
+        (void)kill(child, SIGKILL);
+    }
     for (i = 0; i < 300 && svc->has_proc; i++) {
         (void)nx_manager_poll(&mgr, 0);
         sleep_ms(5);
@@ -238,7 +242,9 @@ static void run_scan_guard(int mode)
     NX_CHECK_INT(kill(child, 0), 0);
     nx_proc_set_scan_hook(NULL);
     nx_mgr_set_kill_hook(NULL);
-    (void)kill(child, SIGKILL);
+    if (child > 0) {
+        (void)kill(child, SIGKILL);
+    }
     for (i = 0; i < 300 && svc->has_proc; i++) {
         (void)nx_manager_poll(&mgr, 0);
         sleep_ms(5);

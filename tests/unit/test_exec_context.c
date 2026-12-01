@@ -171,6 +171,36 @@ static void nx_test_null_options_preserve_defaults(void)
     NX_CHECK_STR(text, "");
 }
 
+
+static void nx_test_optional_working_directory(void)
+{
+    char dir[256];
+    char result[384];
+    char body[512];
+    char text[128];
+    nx_fd_plan plan;
+    nx_proc_spawn_options options;
+    nx_proc proc;
+
+    if (!nx_tmp_make(dir, sizeof(dir), "optionalcwd")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(result, sizeof(result), "%s/pwd.txt", dir);
+    (void)snprintf(body, sizeof(body), "pwd > '%s'", result);
+    memset(&plan, 0, sizeof(plan));
+    memset(&options, 0, sizeof(options));
+    options.working_directory = "/definitely/not/a/real/nexora/cwd";
+    options.working_directory_optional = true;
+    NX_CHECK_INT(nx_proc_spawn_plan_options(body, &proc, 1000, &plan, -1, NULL, &options),
+                 NX_OK);
+    NX_CHECK(wait_proc(&proc));
+    NX_CHECK_INT(proc.code, 0);
+    nx_proc_reap(&proc);
+    NX_CHECK(read_text(result, text, sizeof(text)));
+    NX_CHECK(text[0] == '/');
+}
+
 static void nx_test_stale_listen_pid_is_cleared(void)
 {
     char dir[256];
@@ -276,6 +306,7 @@ int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_context_is_applied_before_exec);
+    NX_RUN(nx_test_optional_working_directory);
     NX_RUN(nx_test_context_failures_do_not_start);
     NX_RUN(nx_test_null_options_preserve_defaults);
     NX_RUN(nx_test_stale_listen_pid_is_cleared);
