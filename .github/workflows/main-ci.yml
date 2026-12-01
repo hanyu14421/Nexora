@@ -5,13 +5,10 @@ name: main-ci
 # architecture boundary). Deep CI (Sanitizer/static analysis/full distro matrix)
 # lives on the dedicated verification branch and is maintained separately.
 #
-# Trigger policy (issue #1 section 17, revision): the main baseline CI may run
-# on pushes to main, so a commit on main is verified automatically. Manual
-# dispatch stays available to verify any ref. Deep CI keeps manual-only
-# dispatch and is maintained on the dedicated verification branch.
+# Trigger policy: push-triggered CI is intentionally disabled while the test
+# architecture is being reworked. Routine verification is manual-only until the
+# suite is stable, so intermediate commits do not consume CI capacity.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       ref:
