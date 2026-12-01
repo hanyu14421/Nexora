@@ -70,6 +70,20 @@ static int self_free_cb(nx_event_source *source, int fd, unsigned revents, void 
     return NX_EVENT_CONTINUE;
 }
 
+static int repriority_cb(nx_event_source *source, int fd, unsigned revents, void *user)
+{
+    probe *p = user;
+    char c = 0;
+
+    if ((revents & NX_EVENT_READ) != 0) {
+        ssize_t got = read(fd, &c, 1);
+        (void)got;
+    }
+    p->hits++;
+    (void)nx_event_set_priority(source, NX_EVENT_PRIORITY_MAX);
+    return NX_EVENT_CONTINUE;
+}
+
 static void test_io_read(void)
 {
     nx_event_loop *loop = nx_event_new();
@@ -80,6 +94,28 @@ static void test_io_read(void)
     NX_REQUIRE(loop != NULL);
     NX_REQUIRE(pipe(pipefd) == 0);
     source = nx_event_add_io(loop, pipefd[0], NX_EVENT_READ, 0, io_read_cb, &p);
+    NX_REQUIRE(source != NULL);
+    NX_REQUIRE(write(pipefd[1], "x", 1) == 1);
+    NX_CHECK_INT(nx_event_run(loop, 10), 1);
+    NX_CHECK_INT(p.hits, 1);
+    NX_CHECK_INT(nx_event_run(loop, 0), 0);
+
+    nx_event_source_free(source);
+    nx_event_free(loop);
+    (void)close(pipefd[0]);
+    (void)close(pipefd[1]);
+}
+
+static void test_priority_change_does_not_repeat_event(void)
+{
+    nx_event_loop *loop = nx_event_new();
+    nx_event_source *source;
+    probe p = {0};
+    int pipefd[2];
+
+    NX_REQUIRE(loop != NULL);
+    NX_REQUIRE(pipe(pipefd) == 0);
+    source = nx_event_add_io(loop, pipefd[0], NX_EVENT_READ, 0, repriority_cb, &p);
     NX_REQUIRE(source != NULL);
     NX_REQUIRE(write(pipefd[1], "x", 1) == 1);
     NX_CHECK_INT(nx_event_run(loop, 10), 1);
@@ -408,6 +444,7 @@ int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(test_io_read);
+    NX_RUN(test_priority_change_does_not_repeat_event);
     NX_RUN(test_timer_and_rearm);
     NX_RUN(test_defer_priority);
     NX_RUN(test_disable_enable);

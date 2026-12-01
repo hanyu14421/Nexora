@@ -393,6 +393,7 @@ static unsigned map_revents(unsigned epoll_revents)
 
 static int dispatch_ready(nx_event_loop *loop, const nx_event_ready *ready, size_t ready_count)
 {
+    bool consumed[NX_EVENT_MAX_SOURCES] = {false};
     int priority;
     int dispatched = 0;
 
@@ -402,10 +403,14 @@ static int dispatch_ready(nx_event_loop *loop, const nx_event_ready *ready, size
             nx_event_source *source = token_source(loop, ready[i].token);
             int rc;
 
+            if (consumed[i]) {
+                continue;
+            }
             if (source == NULL || !source->enabled || source->epoch != ready[i].epoch ||
                 source->priority != priority) {
                 continue;
             }
+            consumed[i] = true;
             if (source->kind == NX_EVENT_KIND_IO) {
                 rc = source->io_cb(source, source->fd, ready[i].revents, source->user);
             } else if (source->kind == NX_EVENT_KIND_TIMER) {

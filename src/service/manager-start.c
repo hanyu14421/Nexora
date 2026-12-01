@@ -19,6 +19,17 @@ static void start_failed_target(nx_manager *mgr, const char *name)
     nx_mgr_release_after_failed_start(mgr, name);
 }
 
+static void note_start_request(nx_service *svc, nx_activation_reason source)
+{
+    svc->activation_sources |= (unsigned)source;
+    nx_lifecycle_set_target(&svc->life, NX_TARGET_STARTED);
+    svc->explicit_active = true;
+    svc->release_pending = false;
+    /* A newer start request supersedes a stop that was only queued behind
+     * an earlier start job; the request that arrived last wins. */
+    svc->stop_queued = false;
+}
+
 static nx_error start_async_internal(nx_manager *mgr, const char *name,
                                      nx_activation_reason source, bool runtime_context)
 {
@@ -32,29 +43,28 @@ static nx_error start_async_internal(nx_manager *mgr, const char *name,
     }
     requested = nx_mgr_find_service(mgr, name);
     if (requested != NULL) {
-        requested->activation_sources |= (unsigned)source;
-        nx_lifecycle_set_target(&requested->life, NX_TARGET_STARTED);
-        requested->explicit_active = true;
-        requested->release_pending = false;
-        /* A newer start request supersedes a stop that was only queued behind
-         * an earlier start job; the request that arrived last wins. */
-        requested->stop_queued = false;
-        if (nx_lifecycle_state(&requested->life) == NX_SERVICE_STARTING) {
+        nx_service_state state = nx_lifecycle_state(&requested->life);
+
+        if (state == NX_SERVICE_STARTING) {
+            note_start_request(requested, source);
             nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK,
                                   "start request merged with in-flight start");
             return NX_OK;
         }
-        if (nx_lifecycle_state(&requested->life) == NX_SERVICE_STOPPING) {
+        if (state == NX_SERVICE_STOPPING) {
+            note_start_request(requested, source);
             requested->start_queued = true;
             nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK,
                                   "start queued behind in-flight stop");
             return NX_OK;
         }
-        if (nx_lifecycle_state(&requested->life) == NX_SERVICE_RUNNING) {
+        if (state == NX_SERVICE_RUNNING) {
+            note_start_request(requested, source);
             nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK, "already running");
             return NX_OK;
         }
         if (requested->conflict_start_pending) {
+            note_start_request(requested, source);
             nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, name, NX_OK,
                                   "start already queued behind conflict stop");
             return NX_OK;
@@ -66,6 +76,7 @@ static nx_error start_async_internal(nx_manager *mgr, const char *name,
                                   mgr->last_error);
             return NX_ERR_CONFLICT;
         }
+        note_start_request(requested, source);
     }
     err = nx_service_graph_plan(&mgr->graph, name, &plan, &diag);
     if (err != NX_OK) {
@@ -232,16 +243,18 @@ nx_error nx_manager_start_all(nx_manager *mgr)
         nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err, mgr->last_error);
         return err;
     }
+    err = nx_mgr_enqueue_start_plan(mgr, &plan, NULL, false, NULL);
+    if (err != NX_OK) {
+        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err, mgr->last_error);
+        return err;
+    }
+    /* Only claim every unit once the plan has a job. A rejected start-all must
+     * not leave targets STARTED with no owner to advance them. */
     for (i = 0; i < mgr->count; i++) {
         mgr->services[i].explicit_active = true;
         mgr->services[i].release_pending = false;
         mgr->services[i].activation_sources |= NX_ACTIVATION_EXPLICIT;
         nx_lifecycle_set_target(&mgr->services[i].life, NX_TARGET_STARTED);
-    }
-    err = nx_mgr_enqueue_start_plan(mgr, &plan, NULL, false, NULL);
-    if (err != NX_OK) {
-        nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, err, mgr->last_error);
-        return err;
     }
     nx_mgr_emit_operation(mgr, NX_EVENT_OPERATION, NULL, NX_OK, "start all queued");
     err = nx_mgr_wait_jobs(mgr, 0);
