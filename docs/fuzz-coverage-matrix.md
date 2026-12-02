@@ -62,7 +62,7 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-socket-activation` | none | Controlled Unix listener, Accept=yes/no packet ownership, rearm, generation-checked backpressure, close ordering | smoke-tested |
 | `nx-fuzz-fdholder-wire` | `nx-fuzz-fdholder-wire` | Reuse | smoke-tested |
 | `nx-fuzz-fdholder-dump` | none | Needs bounded SetDump/GetDump state machine | planned |
-| `nx-fuzz-fdholder-lease` | none | Needs Lease/ACK/TTL/disconnect state machine | planned |
+| `nx-fuzz-fdholder-lease` | `nx_fdh_handle_retrieve()`, `nx_fdh_handle_ack()`, `nx_fdh_expire_entries()` | Production retrieve/ACK/expire handlers over real socketpairs with an injected clock; ids, operation order, wrong tokens and TTL advances only | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-event-source` | `nx-fuzz-event-bus` partial | Needs event-loop source lifecycle | planned |
 | `nx-fuzz-event-dispatch` | `nx-fuzz-event-bus` partial | Needs dispatch order and ready-item isolation | planned |
 | `nx-fuzz-event-timer` | `nx-fuzz-timer-transitions` partial | Needs event-loop timer re-arm semantics | planned |
@@ -70,7 +70,7 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
 
 Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 config/dependency
-targets + 3 Manager targets + 3 runtime/socket targets = 25 binaries. Main builds only `nx-fuzz-system`.
+targets + 3 Manager targets + 3 runtime/socket targets + 1 fdholder lease target = 26 binaries. Main builds only `nx-fuzz-system`.
 Remaining dedicated targets: 8.
 
 ## Coverage added in this pass
@@ -220,8 +220,10 @@ Two reload defects were found and fixed:
 1. `nx-fuzz-socket-unit`, `nx-fuzz-socket-reload`, `nx-fuzz-socket-activation`:
    bind loopback-only listeners, use a virtual clock, and assert one-owner FD
    handoff and cleanup.
-2. `nx-fuzz-fdholder-dump`, `nx-fuzz-fdholder-lease`: bounded multi-frame
-   protocol state machines with a single cleanup exit.
+2. `nx-fuzz-fdholder-dump`: bounded multi-frame protocol state machine with a
+   single cleanup exit. `nx-fuzz-fdholder-lease` is implemented after the
+   deterministic audit in `docs/fdholder-lease-state-machine.md`; run a real
+   libFuzzer campaign when clang is available.
 3. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
    `nx-fuzz-timer-unit`: exercise the real event loop and Manager observation
    path rather than constructing transition records directly.

@@ -28,6 +28,11 @@ as PID 1 or performs host-level lifecycle operations.
 - nx-fuzz-fdholder-wire: feeds malformed/truncated s6-style frames through the
   production frame receiver over a bounded socketpair, and exercises deadline
   decoding. No external socket or descriptor is imported.
+- nx-fuzz-fdholder-lease: drives the production retrieve/ACK/expire handlers
+  over real socketpairs with an injected monotonic clock. Input selects entry
+  ids, lease/duplicate-retrieve/ACK operations, wrong tokens and TTL advances;
+  it asserts token identity, rollback visibility, entry-TTL precedence,
+  close/drain cleanup and FD-count stability without writing lease fields.
 - nx-fuzz-ipc-command: exercises the production NXIPC command dispatcher with
   an in-memory manager and fail-closed shutdown/recovery callbacks. It never
   opens an IPC listener or executes lifecycle actions.
@@ -107,6 +112,7 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/tests/fuzz/nx-fuzz-runtime-load fuzz/corpus/runtime-load -max_len=1024 -timeout=5
     ./build-fuzz/tests/fuzz/nx-fuzz-runtime-reload fuzz/corpus/runtime-reload -max_len=64 -timeout=5
     ./build-fuzz/tests/fuzz/nx-fuzz-socket-activation fuzz/corpus/socket-activation -max_len=32 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-fdholder-lease fuzz/corpus/fdholder-lease -max_len=128 -timeout=5
 
 The `manager-tokens` corpus carries the S1-S15 contract seeds: empty/duplicate
 close, invalid generation, terminal-unacked close, ACK on pending/terminal,
