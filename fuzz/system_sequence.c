@@ -58,8 +58,8 @@ static void sleep_ms(unsigned ms)
 {
     struct timespec ts;
 
-    ts.tv_sec = (time_t)(ms / 1000u);
-    ts.tv_nsec = (long)(ms % 1000u) * 1000000L;
+    ts.tv_sec = (time_t)(ms / 250u);
+    ts.tv_nsec = (long)(ms % 250u) * 1000000L;
     (void)nanosleep(&ts, NULL);
 }
 
@@ -393,26 +393,26 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         switch (op) {
         case 0:
             if (nx_manager_start(&mgr, "a") == NX_OK &&
-                !system_wait_state(&mgr, "a", NX_SERVICE_RUNNING, 1000u)) {
+                !system_wait_state(&mgr, "a", NX_SERVICE_RUNNING, 250u)) {
                 fail();
             }
             break;
         case 1:
             if (nx_manager_stop(&mgr, "a") == NX_OK &&
-                (!system_wait_state(&mgr, "a", NX_SERVICE_STOPPED, 1000u) ||
-                 !system_wait_state(&mgr, "b", NX_SERVICE_STOPPED, 1000u))) {
+                (!system_wait_state(&mgr, "a", NX_SERVICE_STOPPED, 250u) ||
+                 !system_wait_state(&mgr, "b", NX_SERVICE_STOPPED, 250u))) {
                 fail();
             }
             break;
         case 2:
             if (nx_manager_start(&mgr, "b") == NX_OK &&
-                !system_wait_requires(&mgr, "a", "b", 1000u)) {
+                !system_wait_requires(&mgr, "a", "b", 250u)) {
                 fail();
             }
             break;
         case 3:
             if (nx_manager_stop(&mgr, "b") == NX_OK &&
-                !system_wait_state(&mgr, "b", NX_SERVICE_STOPPED, 1000u)) {
+                !system_wait_state(&mgr, "b", NX_SERVICE_STOPPED, 250u)) {
                 fail();
             }
             break;
@@ -481,7 +481,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                         (void)usleep(1000);
                     }
                     if (victim->has_proc || !victim->proc.reaped ||
-                        !system_wait_state(&mgr, "a", NX_SERVICE_FAILED, 500u)) {
+                        !system_wait_state(&mgr, "a", NX_SERVICE_FAILED, 250u)) {
                         fail();
                     }
                     signal_injected = true;
