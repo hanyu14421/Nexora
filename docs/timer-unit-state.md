@@ -46,3 +46,19 @@ Services are `Type=simple` `/bin/sleep 1`, stopped during teardown.
 - A failed/queued-rejected start leaves the Timer runtime state intact; persistent
   calendars keep the occurrence pending and retry through the commit path rather
   than advancing the stamp.
+
+### Removing / replacing a Manager lifetime
+
+`nx_manager_load_dir()` is the unit-replacement path. It is rejected while any
+Timer producer is open, while any accepted request is active, or while any
+service still owns a process/job/containment. After
+`nx_timers_stop_with_manager()` closes producers, the closed producer records
+are retired history and no longer block replacement. A replacement manager
+gets a new manager incarnation, so references from the old lifetime (including
+old producer refs and request tokens) cannot reach the new services.
+
+`test_timer_manager_remove.c` covers the sequence: replacement rejected with a
+live producer, stop closes the producer, replacement removes `a` and installs
+`b`, a Timer still referencing removed `a` fails `NX_ERR_NOT_FOUND` on start,
+then a second replacement reinstalls `a` and creates a new-lifetime producer;
+old start and close refs are rejected without touching the new generation.

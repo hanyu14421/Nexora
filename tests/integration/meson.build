@@ -45,6 +45,7 @@ integration_specs = [
   ['test_event_socket_reentry', 'test_event_socket_reentry.c', [dep_activation], [], []],
   ['test_event_timer_reentry', 'test_event_timer_reentry.c', [dep_event], [], []],
   ['test_timer_reload_guard', 'test_timer_reload_guard.c', [dep_timer, dep_service], [], []],
+  ['test_timer_manager_remove', 'test_timer_manager_remove.c', [dep_timer, dep_service], [], []],
   ['test_service_reload', 'test_service_reload.c', [dep_service], [inc_service], [manager_arg]],
   ['test_timer_runtime', 'test_timer_runtime.c', [dep_timer], [], []],
   ['test_timer_runtime_extra', 'test_timer_runtime_extra.c', [dep_timer], [], []],
