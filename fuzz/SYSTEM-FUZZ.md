@@ -20,6 +20,11 @@ Socket Activation, nx-event, Timer and the FD Holder:
   that dispatches socket and Timer work;
 - an external `SIGTERM` is delivered to a supervised child, then the Manager
   poll path must reap it, mark the Unit FAILED and leave no process behind;
+- a short-lived service runs under
+  `unshare --user --map-root-user --mount --net --pid`; it writes its
+  `/proc/self/ns/{pid,net,mnt}` inodes and the harness requires all three to
+  differ from the Manager's host inodes; this probe is skipped only when the
+  host forbids unprivileged user namespaces;
 - two real Unit files are created in a private temporary directory and loaded
   through `nx_manager_load_dir()`;
 - `b.service` has `Requires=a.service` and `After=a.service`, so start/stop
@@ -46,6 +51,8 @@ The target checks:
   fresh source;
 - external termination is observed as a reaped FAILED Unit, not a stale
   RUNNING record;
+- the namespace probe sees distinct PID, network and mount namespace inodes,
+  not just a successful `unshare` exit;
 - shutdown leaves all Units STOPPED, no child process, no Job, and the
   process-wide open-FD count returns to its pre-input baseline;
 - the socket, FD Holder and temporary-directory paths are gone.
@@ -79,12 +86,14 @@ deterministic integration tests in
   sequence; the old process cannot contaminate the new lifetime.
 
 These tests are gates for the Timer and cross-module scenario batches. They are
-not a substitute for the full 1200-second campaign or namespace isolation.
+not a substitute for the full 1200-second campaign or kernel cgroup proof.
 
 This is still an in-process stage. Socket Activation, nx-event, Timer, the
-FD Holder store/retrieve/list/getdump/delete path and external signal faults
-are integrated; namespace isolation, cgroup-level process-tree proof and a
-general cross-module handle DSL are not.
+FD Holder store/retrieve/list/getdump/delete path, external signal faults and
+a conditional PID/NET/MNT namespace probe are integrated. Kernel cgroup
+membership and process-tree-zero proof are not integrated because this
+container mounts `/sys/fs/cgroup` read-only; the general cross-module handle
+DSL is also still absent.
 Do not describe it as full-system or exhaustive coverage.
 
 ## Build

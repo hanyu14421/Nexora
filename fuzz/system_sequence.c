@@ -9,6 +9,7 @@
 #include "nexora/timer/timer.h"
 #include "../src/timer/timer-internal.h"
 #include "system_fdholder.h"
+#include "system_namespace.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -251,9 +252,9 @@ static void cleanup_fixture(const char *root)
     if (snprintf(path, sizeof(path), "%s/fd.sock", root) < (int)sizeof(path)) {
         (void)unlink(path);
     }
+    system_cleanup_namespace_unit(root);
     (void)rmdir(root);
 }
-
 static void check_query_is_pure(nx_manager *mgr)
 {
     nx_service_state before_a = nx_manager_state(mgr, "a");
@@ -336,6 +337,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
 
     nx_manager_init(&mgr);
+    if (!system_write_namespace_unit(root)) {
+        cleanup_fixture(root);
+        nx_timer_set_clock_hook(NULL);
+        return 0;
+    }
     if (nx_manager_load_dir(&mgr, root, &diag) != NX_OK) {
         cleanup_fixture(root);
         nx_timer_set_clock_hook(NULL);
@@ -401,7 +407,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
     ops = size < NX_SYSTEM_FUZZ_MAX_OPS ? size : NX_SYSTEM_FUZZ_MAX_OPS;
     for (i = 0; i < ops; i++) {
-        unsigned op = data[i] % 13u;
+        unsigned op = data[i] % 14u;
 
         switch (op) {
         case 0:
@@ -518,6 +524,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             }
             sleep_ms(2);
             if (nx_event_run(loop, 100) <= 0 || evtimer_context.hits == 0u) {
+                fail();
+            }
+            break;
+        case 13:
+            if (!system_namespace_probe(&mgr, root)) {
                 fail();
             }
             break;
