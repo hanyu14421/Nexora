@@ -8,6 +8,7 @@
 #include "nexora/service/state.h"
 #include "nexora/timer/timer.h"
 #include "../src/timer/timer-internal.h"
+#include "system_fdholder.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -45,7 +46,20 @@ typedef struct {
     bool failed;
 } system_timer_context;
 
+typedef struct {
+    unsigned hits;
+} system_evtimer_context;
+
 static uint64_t g_virtual_us;
+
+static void sleep_ms(unsigned ms)
+{
+    struct timespec ts;
+
+    ts.tv_sec = (time_t)(ms / 1000u);
+    ts.tv_nsec = (long)(ms % 1000u) * 1000000L;
+    (void)nanosleep(&ts, NULL);
+}
 
 static uint64_t virtual_clock(clockid_t id)
 {
@@ -122,6 +136,15 @@ static int system_timer_dispatch(nx_event_source *source, void *user)
         return NX_EVENT_CONTINUE;
     }
     ctx->fired = true;
+    return NX_EVENT_CONTINUE;
+}
+
+static int system_evtimer_cb(nx_event_source *source, void *user)
+{
+    system_evtimer_context *ctx = user;
+
+    (void)source;
+    ctx->hits++;
     return NX_EVENT_CONTINUE;
 }
 
@@ -263,86 +286,6 @@ static size_t count_open_fds(void)
     return count;
 }
 
-static bool fdholder_store_once(nx_fdholder *holder, const char *path)
-{
-    int sv[2];
-    pid_t child;
-    bool done = false;
-    int status = 0;
-    unsigned i;
-
-    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
-        return false;
-    }
-    child = fork();
-    if (child == 0) {
-        nx_error err;
-
-        (void)close(sv[0]);
-        err = nx_fdholder_store(path, "fuzz", sv[1], 0);
-        (void)close(sv[1]);
-        _exit(err == NX_OK ? 0 : 1);
-    }
-    if (child < 0) {
-        (void)close(sv[0]);
-        (void)close(sv[1]);
-        return false;
-    }
-    (void)close(sv[1]);
-    for (i = 0; i < 400u; i++) {
-        bool served = false;
-
-        (void)nx_fdholder_step(holder, 1, &served);
-        if (waitpid(child, &status, WNOHANG) == child) {
-            done = true;
-            break;
-        }
-    }
-    if (!done) {
-        (void)kill(child, SIGKILL);
-        (void)waitpid(child, &status, 0);
-    }
-    (void)close(sv[0]);
-    return done && WIFEXITED(status) && WEXITSTATUS(status) == 0;
-}
-
-static bool fdholder_retrieve_once(nx_fdholder *holder, const char *path)
-{
-    pid_t child;
-    bool done = false;
-    int status = 0;
-    unsigned i;
-
-    child = fork();
-    if (child == 0) {
-        int fd = -1;
-        nx_error err = nx_fdholder_retrieve(path, "fuzz", false, &fd);
-
-        if (err == NX_OK && fd >= 0) {
-            (void)close(fd);
-            _exit(0);
-        }
-        _exit(1);
-    }
-    if (child < 0) {
-        return false;
-    }
-    for (i = 0; i < 400u; i++) {
-        bool served = false;
-
-        (void)nx_fdholder_step(holder, 1, &served);
-        if (waitpid(child, &status, WNOHANG) == child) {
-            done = true;
-            break;
-        }
-    }
-    if (!done) {
-        (void)kill(child, SIGKILL);
-        (void)waitpid(child, &status, 0);
-    }
-    return done && WIFEXITED(status) && WEXITSTATUS(status) == 0;
-}
-
 static void check_requires(nx_manager *mgr)
 {
     nx_service_state a = nx_manager_state(mgr, "a");
@@ -364,7 +307,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     nx_fdholder holder;
     nx_event_loop *loop = NULL;
     nx_event_source *timer_source = NULL;
+    nx_event_source *event_timer = NULL;
     system_timer_context timer_context;
+    system_evtimer_context evtimer_context;
     system_event_context event_context;
     nx_unit_diag diag;
     bool manager_loaded = false;
@@ -374,6 +319,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     bool socket_fired = false;
     bool timer_fired = false;
     bool fd_stored = false;
+    bool signal_injected = false;
     size_t fd_base;
     size_t i;
     size_t ops;
@@ -451,10 +397,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (timer_source == NULL) {
         fail();
     }
+    memset(&evtimer_context, 0, sizeof(evtimer_context));
 
     ops = size < NX_SYSTEM_FUZZ_MAX_OPS ? size : NX_SYSTEM_FUZZ_MAX_OPS;
     for (i = 0; i < ops; i++) {
-        unsigned op = data[i] % 10u;
+        unsigned op = data[i] % 13u;
 
         switch (op) {
         case 0:
@@ -528,11 +475,56 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             break;
         case 9:
             if (!fd_stored) {
-                if (!fdholder_store_once(&holder, fdholder_path) ||
-                    !fdholder_retrieve_once(&holder, fdholder_path)) {
+                if (!system_holder_store(&holder, fdholder_path) ||
+                    !system_holder_retrieve(&holder, fdholder_path) ||
+                    !system_holder_list(&holder, fdholder_path) ||
+                    !system_holder_getdump(&holder, fdholder_path) ||
+                    !system_holder_delete(&holder, fdholder_path)) {
                     fail();
                 }
                 fd_stored = true;
+            }
+            break;
+        case 10:
+            if (!signal_injected) {
+                nx_service *victim = nx_manager_find(&mgr, "a");
+                if (victim != NULL && victim->has_proc && victim->proc.pid > 0) {
+                    pid_t pid = victim->proc.pid;
+                    (void)kill(pid, SIGTERM);
+                    for (unsigned n = 0; n < 200u; n++) {
+                        (void)nx_manager_poll(&mgr, 0);
+                        if (!victim->has_proc) {
+                            break;
+                        }
+                        (void)usleep(1000);
+                    }
+                    if (victim->has_proc || !victim->proc.reaped ||
+                        nx_manager_state(&mgr, "a") != NX_SERVICE_FAILED) {
+                        fail();
+                    }
+                    signal_injected = true;
+                }
+            }
+            break;
+        case 11:
+            if (event_timer == NULL) {
+                event_timer = nx_event_add_timer(loop, 1, 0, 0, system_evtimer_cb,
+                                                 &evtimer_context);
+                if (event_timer == NULL) {
+                    fail();
+                }
+            } else if (nx_event_set_timer(event_timer, 1, 0) != NX_OK) {
+                fail();
+            }
+            sleep_ms(2);
+            if (nx_event_run(loop, 100) <= 0 || evtimer_context.hits == 0u) {
+                fail();
+            }
+            break;
+        case 12:
+            if (event_timer != NULL) {
+                nx_event_source_free(event_timer);
+                event_timer = NULL;
             }
             break;
         default:
@@ -554,6 +546,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         nx_activation_detach_event(&act);
         (void)nx_activation_close(&act);
         activation_ready = false;
+    }
+    if (event_timer != NULL) {
+        nx_event_source_free(event_timer);
+        event_timer = NULL;
     }
     if (timer_source != NULL) {
         nx_event_source_free(timer_source);

@@ -13,8 +13,13 @@ Socket Activation, nx-event, Timer and the FD Holder:
 - a real `OnActiveSec=` Timer Unit is loaded through `nx_timers_load_dir()`;
   an `nx-event` defer dispatch advances an injected virtual monotonic clock,
   calls `nx_timers_poll()` and lets the Timer start reach the Manager;
-- a real FD Holder listener is opened; forked clients perform a genuine store
-  and a non-consuming retrieve through the holder's serve loop;
+- a real FD Holder listener is opened; forked clients perform a genuine store,
+  non-consuming retrieve, list, getdump and delete through the holder's serve
+  loop;
+- an `nx-event` timer source is added, rearmed and cancelled in the same loop
+  that dispatches socket and Timer work;
+- an external `SIGTERM` is delivered to a supervised child, then the Manager
+  poll path must reap it, mark the Unit FAILED and leave no process behind;
 - two real Unit files are created in a private temporary directory and loaded
   through `nx_manager_load_dir()`;
 - `b.service` has `Requires=a.service` and `After=a.service`, so start/stop
@@ -35,8 +40,12 @@ The target checks:
   re-arms the listener;
 - an armed Timer becomes due only after the injected clock advances and the
   event loop dispatches it, and its start reaches the Manager;
-- the FD Holder accepts a descriptor from a real client and returns a usable
-  duplicate on retrieve;
+- the FD Holder accepts a descriptor from a real client, returns a usable
+  duplicate on retrieve, exports it through getdump and deletes it;
+- event-timer cancellation leaves no source behind and a later add gets a
+  fresh source;
+- external termination is observed as a reaped FAILED Unit, not a stale
+  RUNNING record;
 - shutdown leaves all Units STOPPED, no child process, no Job, and the
   process-wide open-FD count returns to its pre-input baseline;
 - the socket, FD Holder and temporary-directory paths are gone.
@@ -72,9 +81,10 @@ deterministic integration tests in
 These tests are gates for the Timer and cross-module scenario batches. They are
 not a substitute for the full 1200-second campaign or namespace isolation.
 
-This is still an in-process stage. Socket Activation, nx-event, Timer and a
-basic FD Holder store are integrated; namespace isolation, independent
-process-level fault injection and a general cross-module handle DSL are not.
+This is still an in-process stage. Socket Activation, nx-event, Timer, the
+FD Holder store/retrieve/list/getdump/delete path and external signal faults
+are integrated; namespace isolation, cgroup-level process-tree proof and a
+general cross-module handle DSL are not.
 Do not describe it as full-system or exhaustive coverage.
 
 ## Build
