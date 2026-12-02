@@ -311,6 +311,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     fd_base = system_count_open_fds();
     g_virtual_us = 0;
+    system_oracle_begin(2000u);
     nx_timer_set_clock_hook(virtual_clock);
     if (!make_fixture(root)) {
         nx_timer_set_clock_hook(NULL);
@@ -389,6 +390,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     ops = size < NX_SYSTEM_FUZZ_MAX_OPS ? size : NX_SYSTEM_FUZZ_MAX_OPS;
     for (i = 0; i < ops; i++) {
         unsigned op = data[i] % 14u;
+
+        if (system_oracle_expired()) {
+            break;
+        }
 
         switch (op) {
         case 0:
