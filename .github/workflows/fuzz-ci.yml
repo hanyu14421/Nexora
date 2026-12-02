@@ -12,6 +12,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -30,13 +31,26 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
 
-      - name: Fetch canonical main corpus
+      - name: Import latest Main corpus bundle
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin main
-          mkdir -p fuzz/corpus/system
-          git archive FETCH_HEAD fuzz/corpus/system | tar -x
+          mkdir -p tools
+          git show FETCH_HEAD:tools/fuzz-import-corpus.sh > tools/fuzz-import-corpus.sh
+          chmod +x tools/fuzz-import-corpus.sh
+          run_id=$(gh run list --workflow=fuzz-main.yml --branch=main \
+            --status=success --limit=1 --json databaseId \
+            --jq '.[0].databaseId')
+          if [ -z "$run_id" ]; then
+            echo "no successful Main bundle; using checked-in corpus"
+            exit 0
+          fi
+          gh run download "$run_id" -n nexora-main-fuzz-corpus -D /tmp/main-corpus
+          ./tools/fuzz-import-corpus.sh --bundle-dir /tmp/main-corpus
+          echo "$run_id" > /tmp/main-bundle-run
 
       - name: Install Clang and Meson
         shell: bash
@@ -70,6 +84,7 @@ jobs:
           {
             echo "commit=$(git rev-parse HEAD)"
             echo "main_corpus_commit=$(git rev-parse FETCH_HEAD)"
+            echo "main_bundle_run=$(cat /tmp/main-bundle-run 2>/dev/null || echo none)"
             echo "clang=$(clang --version | head -n 1)"
             echo "kernel=$(uname -sr)"
             echo "target=nx-fuzz-system"
