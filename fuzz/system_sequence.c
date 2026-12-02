@@ -36,6 +36,15 @@ typedef struct {
     bool failed;
 } system_event_context;
 
+typedef struct {
+    nx_timers *timers;
+    nx_manager *manager;
+    nx_timer_event event;
+    uint64_t advance_us;
+    bool fired;
+    bool failed;
+} system_timer_context;
+
 static uint64_t g_virtual_us;
 
 static uint64_t virtual_clock(clockid_t id)
@@ -99,6 +108,21 @@ static void system_socket_event(nx_activation_packet *request, nx_error error,
     }
     ctx->fired++;
     nx_activation_rearm(ctx->activation, "fuzz-system");
+}
+
+static int system_timer_dispatch(nx_event_source *source, void *user)
+{
+    system_timer_context *ctx = user;
+
+    (void)source;
+    g_virtual_us += ctx->advance_us;
+    if (nx_timers_poll(ctx->timers, ctx->manager, 0, &ctx->event) != NX_OK ||
+        !ctx->event.due) {
+        ctx->failed = true;
+        return NX_EVENT_CONTINUE;
+    }
+    ctx->fired = true;
+    return NX_EVENT_CONTINUE;
 }
 
 static int connect_unix(const char *path)
@@ -339,7 +363,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     nx_timers timers;
     nx_fdholder holder;
     nx_event_loop *loop = NULL;
-    nx_timer_event timer_event;
+    nx_event_source *timer_source = NULL;
+    system_timer_context timer_context;
     system_event_context event_context;
     nx_unit_diag diag;
     bool manager_loaded = false;
@@ -419,6 +444,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     holder_open = true;
 
+    memset(&timer_context, 0, sizeof(timer_context));
+    timer_context.timers = &timers;
+    timer_context.manager = &mgr;
+    timer_source = nx_event_add_defer(loop, 0, system_timer_dispatch, &timer_context);
+    if (timer_source == NULL) {
+        fail();
+    }
+
     ops = size < NX_SYSTEM_FUZZ_MAX_OPS ? size : NX_SYSTEM_FUZZ_MAX_OPS;
     for (i = 0; i < ops; i++) {
         unsigned op = data[i] % 10u;
@@ -480,13 +513,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             break;
         case 8:
             if (!timer_fired) {
-                g_virtual_us += 150000u;
-                if (nx_timers_poll(&timers, &mgr, 0, &timer_event) != NX_OK ||
-                    !timer_event.due) {
+                timer_context.advance_us = 150000u;
+                if (nx_event_trigger(timer_source) != NX_OK ||
+                    nx_event_run(loop, 0) <= 0) {
                     fail();
                 }
-                if (nx_manager_state(&mgr, timer_event.service) !=
-                    NX_SERVICE_RUNNING) {
+                if (timer_context.failed || !timer_context.fired ||
+                    nx_manager_state(&mgr, timer_context.event.service) !=
+                        NX_SERVICE_RUNNING) {
                     fail();
                 }
                 timer_fired = true;
@@ -520,6 +554,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         nx_activation_detach_event(&act);
         (void)nx_activation_close(&act);
         activation_ready = false;
+    }
+    if (timer_source != NULL) {
+        nx_event_source_free(timer_source);
+        timer_source = NULL;
     }
     if (loop != NULL) {
         nx_event_free(loop);
