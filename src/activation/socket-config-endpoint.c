@@ -134,6 +134,10 @@ nx_error nx_socket_config_add_endpoint(nx_socket_unit *unit, nx_socket_source so
     const char *provider_text = provider == NULL ? "" : provider;
     const char *provider_id_text = provider_id == NULL ? "" : provider_id;
 
+    if (source == NX_SOCKET_SOURCE_BIND && address_text[0] == '\0') {
+        diag_set(diag, line, "empty socket address");
+        return NX_ERR_PARSE;
+    }
     if (unit->endpoint_count >= NX_SOCKET_ENDPOINT_MAX) {
         diag_set(diag, line, "too many socket endpoints (limit 8 per unit)");
         return NX_ERR_PARSE;

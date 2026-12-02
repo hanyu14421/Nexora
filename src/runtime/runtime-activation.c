@@ -148,12 +148,77 @@ unsigned nx_runtime_process_activation(nx_runtime *runtime)
 }
 
 
+static bool reload_service_exists(const nx_manager *manager, const char *name)
+{
+    char normalized[NX_UNIT_NAME_MAX];
+    size_t len;
+
+    (void)snprintf(normalized, sizeof(normalized), "%s", name);
+    len = strlen(normalized);
+    if (len > 8 && strcmp(normalized + len - 8, ".service") == 0) {
+        normalized[len - 8] = '\0';
+    }
+    if (nx_manager_find_const(manager, normalized) != NULL) {
+        return true;
+    }
+    {
+        char *at = strchr(normalized, '@');
+        if (at != NULL) {
+            char base[NX_UNIT_NAME_MAX];
+            size_t n = (size_t)(at - normalized) + 1;
+            if (n < sizeof(base)) {
+                memcpy(base, normalized, n);
+                base[n] = '\0';
+                return nx_manager_find_const(manager, base) != NULL;
+            }
+        }
+    }
+    return false;
+}
+
+static nx_error reload_links_valid(nx_runtime *runtime, nx_unit_diag *diag)
+{
+    nx_activation probe;
+    nx_error err;
+    size_t i;
+
+    nx_activation_init(&probe);
+    err = nx_activation_load_dir(&probe, runtime->unit_dir, diag);
+    if (err != NX_OK) {
+        (void)nx_activation_close(&probe);
+        return err;
+    }
+    for (i = 0; i < probe.unit_count; i++) {
+        if (!reload_service_exists(&runtime->manager, probe.units[i].service)) {
+            char msg[160];
+            (void)snprintf(msg, sizeof(msg),
+                           "socket '%s' points at unknown service '%s'",
+                           probe.units[i].name, probe.units[i].service);
+            (void)snprintf(runtime->last_error, sizeof(runtime->last_error), "%s", msg);
+            (void)nx_activation_close(&probe);
+            return NX_ERR_NOT_FOUND;
+        }
+    }
+    (void)nx_activation_close(&probe);
+    return NX_OK;
+}
+
 nx_error nx_runtime_reload_sockets(nx_runtime *runtime)
 {
     nx_error err;
 
     if (runtime == NULL || !runtime->loaded) {
         return NX_ERR_INVALID_ARGUMENT;
+    }
+    err = reload_links_valid(runtime, &runtime->last_diag);
+    if (err != NX_OK) {
+        if (runtime->last_error[0] == '\0') {
+            (void)snprintf(runtime->last_error, sizeof(runtime->last_error),
+                           "socket reload rejected: service link validation failed");
+        }
+        nx_runtime_emit(runtime, NX_EVENT_OPERATION, "socket", NULL, err,
+                     runtime->last_error);
+        return err;
     }
     err = nx_activation_reload(&runtime->activation, runtime->unit_dir, &runtime->last_diag);
     if (err != NX_OK) {
