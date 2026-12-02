@@ -184,11 +184,63 @@ static void nx_test_quit_keeps_ready_batch(void)
     nx_event_free(p.loop);
 }
 
+
+static int post_quit_io_cb(nx_event_source *source, int fd, unsigned revents, void *user)
+{
+    (void)source;
+    (void)fd;
+    (void)revents;
+    (*(int *)user)++;
+    return NX_EVENT_CONTINUE;
+}
+
+static void nx_test_run_after_quit_is_terminal(void)
+{
+    timer_probe p;
+    nx_event_source *late;
+    int pipefd[2];
+    int late_hits = 0;
+
+    memset(&p, 0, sizeof(p));
+    p.loop = nx_event_new();
+    NX_REQUIRE(p.loop != NULL);
+    p.timer = nx_event_add_timer(p.loop, 1, 0, -1, quit_timer_cb, &p);
+    p.other = nx_event_add_timer(p.loop, 1, 0, 0, other_timer_cb, &p);
+    p.defer = nx_event_add_defer(p.loop, 0, defer_cb, &p);
+    NX_REQUIRE(p.timer != NULL);
+    NX_REQUIRE(p.other != NULL);
+    NX_REQUIRE(p.defer != NULL);
+    sleep_ms(3);
+    NX_CHECK_INT(nx_event_run(p.loop, 50), 3);
+
+    /* A source registered and made ready after quit may exist, but explicit
+     * nx_event_run() calls must return 0 without consuming it. */
+    NX_REQUIRE(pipe(pipefd) == 0);
+    late = nx_event_add_io(p.loop, pipefd[0], NX_EVENT_READ, 0,
+                           post_quit_io_cb, &late_hits);
+    NX_REQUIRE(late != NULL);
+    NX_REQUIRE(write(pipefd[1], "x", 1) == 1);
+    NX_CHECK_INT(nx_event_run(p.loop, 0), 0);
+    NX_CHECK_INT(late_hits, 0);
+    (void)nx_event_trigger(p.defer);
+    NX_CHECK_INT(nx_event_run(p.loop, 0), 0);
+    NX_CHECK_INT(p.defer_hits, 1);
+
+    nx_event_source_free(p.timer);
+    nx_event_source_free(p.other);
+    nx_event_source_free(p.defer);
+    nx_event_source_free(late);
+    nx_event_free(p.loop);
+    close(pipefd[0]);
+    close(pipefd[1]);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_rearm_replaces_ready_timer);
     NX_RUN(nx_test_io_frees_ready_timer);
     NX_RUN(nx_test_quit_keeps_ready_batch);
+    NX_RUN(nx_test_run_after_quit_is_terminal);
     NX_TEST_END();
 }

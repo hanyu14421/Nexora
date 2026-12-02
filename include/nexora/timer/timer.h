@@ -157,6 +157,9 @@ typedef struct {
     uint64_t random_offset_us; /* FixedRandomDelay=yes */
     time_t last_wall;
     uint64_t last_mono;
+    /* Boot-time baseline includes suspend, unlike CLOCK_MONOTONIC. It lets a
+     * normal resume be distinguished from a real wall-clock jump. */
+    uint64_t last_boot;
     long last_tz_offset;
     uint64_t last_tz_identity;
     bool last_tz_identity_valid;
@@ -231,6 +234,8 @@ typedef struct {
     nx_error error;
 } nx_timer_event;
 
+/* Call nx_timers_init() before loading or starting. nx_timers_load_dir()
+ * rejects a set whose timers are already started with NX_ERR_CONFLICT. */
 void nx_timers_init(nx_timers *timers);
 nx_error nx_timers_load_dir(nx_timers *timers, const char *dir, nx_unit_diag *diag);
 nx_error nx_timer_unit_parse_file(const char *path, nx_timer_unit *unit, nx_unit_diag *diag);

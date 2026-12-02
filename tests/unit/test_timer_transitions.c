@@ -246,6 +246,7 @@ static bool setup_timer(nx_manager *mgr, nx_timers *timers, const char *root)
                    "AccuracySec=0\nUnit=one\n";
     nx_unit_diag diag;
 
+    nx_timers_init(timers);
     if (!nx_tmp_write(root, "one.service", service) ||
         !nx_tmp_write(root, "one.timer", timer) ||
         nx_manager_load_dir(mgr, root, &diag) != NX_OK ||
@@ -393,6 +394,7 @@ static void nx_test_start_failure_after_trigger_not_inactive(void)
     NX_CHECK(nx_tmp_write(root, "one.service", service));
     NX_CHECK(nx_tmp_write(root, "one.timer", timer));
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    nx_timers_init(&timers);
     NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
     NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
     for (i = 0; i < timers.units[0].trigger_count; i++) {
@@ -442,6 +444,7 @@ static void nx_test_multiple_timers_consume_same_transitions(void)
     NX_CHECK(nx_tmp_write(root, "a.timer", timer_a));
     NX_CHECK(nx_tmp_write(root, "b.timer", timer_b));
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    nx_timers_init(&timers);
     NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
     NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
     NX_CHECK_INT(timers.unit_count, 2);

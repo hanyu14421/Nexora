@@ -287,8 +287,9 @@ void nx_timer_recalculate_calendar_deadlines(const nx_timer_unit *unit,
     }
 }
 
-void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *rt,
-                                 uint64_t mono_now, time_t wall_now)
+void nx_timer_detect_clock_changes_with_boot(const nx_timer_unit *unit,
+                                             nx_timer_runtime *rt, uint64_t mono_now,
+                                             uint64_t boot_now, time_t wall_now)
 {
     uint64_t tz_id = 0;
     bool tz_ok = nx_timer_timezone_identity(&tz_id);
@@ -297,10 +298,6 @@ void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *
     long off;
     size_t i;
 
-    /* Hashing /etc/localtime detects the change, but libc may still hold the
-     * previous zone cached. Reload it before localtime_r() is asked for the
-     * new next occurrence, otherwise OnTimezoneChange would fire while the
-     * Calendar deadline silently retained the old zone. */
     if (tz_identity_changed) {
         tzset();
     }
@@ -310,6 +307,7 @@ void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *
         rt->have_clock_baseline = true;
         rt->last_wall = wall_now;
         rt->last_mono = mono_now;
+        rt->last_boot = boot_now;
         rt->last_tz_offset = off;
         rt->last_tz_identity = tz_ok ? tz_id : 0;
         rt->last_tz_identity_valid = tz_ok;
@@ -322,8 +320,16 @@ void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *
                                ? (mono_now - rt->last_mono) / 1000000ULL : 0;
         int64_t mono_delta = mono_us > (uint64_t)INT64_MAX
                                  ? INT64_MAX : (int64_t)mono_us;
+        uint64_t prev_boot = rt->last_boot != 0 ? rt->last_boot : rt->last_mono;
+        uint64_t boot_us = boot_now >= prev_boot
+                               ? (boot_now - prev_boot) / 1000000ULL : 0;
+        int64_t boot_delta = boot_us > (uint64_t)INT64_MAX
+                                 ? INT64_MAX : (int64_t)boot_us;
+
         if (abs_diff_i64(wall_delta, mono_delta) > NX_CLOCK_JUMP_SEC) {
             nx_timer_rebase_calendar_deadlines(unit, rt, mono_now, wall_now);
+        }
+        if (abs_diff_i64(wall_delta, boot_delta) > NX_CLOCK_JUMP_SEC) {
             for (i = 0; i < unit->trigger_count; i++) {
                 if (unit->triggers[i].kind == NX_TIMER_TRIGGER_CLOCK_CHANGE) {
                     rt->triggers[i].scheduled = true;
@@ -345,9 +351,16 @@ void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *
     }
     rt->last_wall = wall_now;
     rt->last_mono = mono_now;
+    rt->last_boot = boot_now;
     if (tz_ok) {
         rt->last_tz_offset = off;
         rt->last_tz_identity = tz_id;
         rt->last_tz_identity_valid = true;
     }
+}
+
+void nx_timer_detect_clock_changes(const nx_timer_unit *unit, nx_timer_runtime *rt,
+                                   uint64_t mono_now, time_t wall_now)
+{
+    nx_timer_detect_clock_changes_with_boot(unit, rt, mono_now, mono_now, wall_now);
 }

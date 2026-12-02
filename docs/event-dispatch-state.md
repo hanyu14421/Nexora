@@ -40,8 +40,9 @@ Audited for issue #10 against `src/event/event.c`.
 
 ## Gaps
 
-- `nx_event_quit()` only sets a flag. Callbacks already in the current ready
-  batch still run; this is observed behavior, not a claimed shutdown contract.
+- `nx_event_quit()` finishes only the current ready batch and defer pass.
+  Later explicit `nx_event_run()` calls are terminal (return 0 without dispatch)
+  until `nx_event_loop_run()` clears the flag on entry for a new generation.
 - Calling `nx_event_free(loop)` from a callback is not supported and is not
   fuzzed; only source destruction and `nx_event_quit()` are in scope.
 - Timer expiration and re-arm races belong to the separate `event-timer`

@@ -29,3 +29,20 @@ Services are `Type=simple` `/bin/sleep 1`, stopped during teardown.
 - Elapsed-time and calendar rollback/persistence are covered by existing
   `test_timer_*` integration tests, not by this short campaign.
 - GCC ASan/UBSan evidence is not a Clang libFuzzer campaign.
+
+## Manager lifecycle boundaries
+
+- `nx_timers_stop_with_manager()` closes every live Timer producer generation
+  through the Manager before clearing runtimes; Manager shutdown calls it, so a
+  shutdown cannot leave an open Timer producer identity behind.
+- A Timer unit is not removed from a running `nx_timers` by reload: reload while
+  started is rejected with `NX_ERR_CONFLICT`, preserving the existing producer
+  and unit count until an explicit stop.
+- Multiple timers may target the same service. Each occurrence goes through
+  `nx_manager_start_request()`; an occurrence that finds the service already
+  running under another activation is reported as
+  `NX_START_ALREADY_RUNNING_OTHER`, not as a start failure, and does not rewrite
+  the persistent stamp.
+- A failed/queued-rejected start leaves the Timer runtime state intact; persistent
+  calendars keep the occurrence pending and retry through the commit path rather
+  than advancing the stamp.

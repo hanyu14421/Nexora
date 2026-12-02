@@ -512,6 +512,13 @@ int nx_event_run(nx_event_loop *loop, int timeout_ms)
     if (loop == NULL) {
         return NX_EVENT_ABORT;
     }
+    /* Quit is terminal for this loop generation: a batch already in flight
+     * finishes, but a caller that explicitly runs again must not dispatch
+     * newly ready sources after the stop request. nx_event_loop_run() clears
+     * the flag on entry and is the supported way to start a fresh generation. */
+    if (loop->quit) {
+        return 0;
+    }
     if (!has_sources(loop)) {
         return 0;
     }
