@@ -61,7 +61,7 @@ run_target() {
     corpus=$(resolve_corpus "$name") || { echo "unknown target: $name" >&2; return 2; }
     max_len=$(resolve_max_len "$name") || { echo "unknown target: $name" >&2; return 2; }
     if [ "$configure" = 1 ] || [ ! -f "$build_dir/build.ninja" ]; then
-        CC=${CC:-clang} meson setup "$build_dir" \
+        CC=${FUZZ_CC:-clang} meson setup "$build_dir" \
             --buildtype=debug -Dtests=false -Dfuzzers=true \
             -Db_lto=false -Dnx_werror=true
         configure=0
