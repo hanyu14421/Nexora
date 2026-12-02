@@ -136,12 +136,12 @@ jobs:
               line = line.strip()
               if not line or line.startswith("#"):
                   continue
-              target, corpus = line.split("\t")
-              targets.append((target, corpus))
+              target, corpus, max_len = line.split("\t")
+              targets.append((target, corpus, int(max_len)))
 
           out_root = root / "bundle"
           manifest_targets = []
-          for target, corpus in targets:
+          for target, corpus, max_len in targets:
               artifact = root / "incoming" / f"nexora-main-{target}-fuzz"
               source = artifact / "corpus"
               if not source.is_dir():
@@ -156,7 +156,9 @@ jobs:
                   if not out.exists():
                       out.write_bytes(data)
                       seeds += 1
-              manifest_targets.append({"target": target, "corpus": corpus, "seeds": seeds})
+              manifest_targets.append({
+                  "target": target, "corpus": corpus, "max_len": max_len, "seeds": seeds
+              })
 
           manifest = {
               "status": "canonical main corpus; import one-way into chatgpt-deep-ci",

@@ -26,10 +26,12 @@ done
 
 targets=()
 corpora=()
-while IFS=$'\t' read -r name corpus; do
+maxlens=()
+while IFS=$'\t' read -r name corpus max_len; do
     case "$name" in ''|'#'*) continue ;; esac
     targets+=("$name")
     corpora+=("$corpus")
+    maxlens+=("$max_len")
 done < "$root/fuzz/targets.tsv"
 
 resolve_corpus() {
@@ -43,9 +45,21 @@ resolve_corpus() {
     return 1
 }
 
+resolve_max_len() {
+    local wanted=$1 i
+    for i in "${!targets[@]}"; do
+        if [ "${targets[$i]}" = "$wanted" ]; then
+            echo "${maxlens[$i]}"
+            return 0
+        fi
+    done
+    return 1
+}
+
 run_target() {
-    local name=$1 corpus binary out
+    local name=$1 corpus max_len binary out
     corpus=$(resolve_corpus "$name") || { echo "unknown target: $name" >&2; return 2; }
+    max_len=$(resolve_max_len "$name") || { echo "unknown target: $name" >&2; return 2; }
     if [ "$configure" = 1 ] || [ ! -f "$build_dir/build.ninja" ]; then
         CC=${CC:-clang} meson setup "$build_dir" \
             --buildtype=debug -Dtests=false -Dfuzzers=true \
@@ -65,13 +79,14 @@ run_target() {
         echo "corpus=$corpus"
         echo "mode=short-regression"
         echo "budget_seconds=$seconds"
+        echo "max_len=$max_len"
         echo "clang=$(clang --version | head -n 1)"
         echo "kernel=$(uname -sr)"
     } > "$out/metadata.txt"
     ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1:strict_string_checks=1} \
     UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1} \
         "$binary" "$out/corpus" \
-        -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
+        -max_len="$max_len" -timeout=5 -rss_limit_mb=2048 \
         -max_total_time="$seconds" -print_final_stats=1 \
         -artifact_prefix="$out/artifacts/"
 }
