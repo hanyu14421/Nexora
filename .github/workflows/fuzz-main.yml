@@ -12,7 +12,7 @@ on:
         default: "main"
         type: string
       seed_run_id:
-        description: "Optional prior fuzz-main run ID whose corpus bundle to import"
+        description: "Optional Main run ID override; empty uses latest successful bundle"
         required: false
         default: ""
         type: string
@@ -64,16 +64,25 @@ jobs:
           pipx install meson || pipx upgrade meson
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Import prior Main corpus bundle
-        if: inputs.seed_run_id != ''
+      - name: Import latest Main corpus bundle
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SEED_RUN_ID: ${{ inputs.seed_run_id }}
         run: |
           set -euo pipefail
-          ./tools/fuzz-import-corpus.sh \
-            --run-id "${{ inputs.seed_run_id }}" \
-            --repo "${{ github.repository }}"
+          run_id=$SEED_RUN_ID
+          if [ -z "$run_id" ]; then
+            run_id=$(gh run list --workflow=fuzz-main.yml --branch=main \
+              --status=success --limit=1 --json databaseId \
+              --jq '.[0].databaseId')
+          fi
+          if [ -z "$run_id" ]; then
+            echo "no prior Main bundle; starting from checked-in corpus"
+            exit 0
+          fi
+          gh run download "$run_id" -n nexora-main-fuzz-corpus -D /tmp/main-corpus
+          ./tools/fuzz-import-corpus.sh --bundle-dir /tmp/main-corpus
 
       - name: Build and run short campaign
         shell: bash

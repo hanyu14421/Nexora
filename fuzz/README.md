@@ -199,8 +199,9 @@ local entry point is:
     ./tools/fuzz-main.sh --configure --target all --seconds 1200
 
 The GitHub workflow `.github/workflows/fuzz-main.yml` builds each target in its
-own matrix job, so every target must compile and run independently, and
-uploads a per-target artifact plus one `nexora-main-fuzz-corpus` bundle.
+own matrix job, so every target must compile and run independently. Before
+campaign start it imports the latest successful Main bundle when one exists,
+then uploads a per-target artifact plus one `nexora-main-fuzz-corpus` bundle.
 Campaign output is never committed back to Main or Deep.
 
 Deep's `fuzz-ci.yml` imports the latest successful `nexora-main-fuzz-corpus`
