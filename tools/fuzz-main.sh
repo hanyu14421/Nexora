@@ -6,10 +6,11 @@ target="all"
 seconds=1200
 build_dir="$root/build-fuzz"
 out_root="$root/evidence/fuzz-main"
+binary_dir=""
 configure=0
 
 usage() {
-    echo "usage: $0 [--target NAME|all] [--seconds N] [--build-dir DIR] [--out DIR] [--configure]" >&2
+    echo "usage: $0 [--target NAME|all] [--seconds N] [--build-dir DIR] [--out DIR] [--configure] [--binary-dir DIR]" >&2
 }
 
 while [ $# -gt 0 ]; do
@@ -19,6 +20,7 @@ while [ $# -gt 0 ]; do
         --build-dir) build_dir=$2; shift 2 ;;
         --out) out_root=$2; shift 2 ;;
         --configure) configure=1; shift ;;
+        --binary-dir) binary_dir=$2; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) usage; exit 2 ;;
     esac
@@ -60,14 +62,19 @@ run_target() {
     local name=$1 corpus max_len binary out
     corpus=$(resolve_corpus "$name") || { echo "unknown target: $name" >&2; return 2; }
     max_len=$(resolve_max_len "$name") || { echo "unknown target: $name" >&2; return 2; }
-    if [ "$configure" = 1 ] || [ ! -f "$build_dir/build.ninja" ]; then
-        CC=${FUZZ_CC:-clang} meson setup "$build_dir" \
-            --buildtype=debug -Dtests=false -Dfuzzers=true \
-            -Db_lto=false -Dnx_werror=true
-        configure=0
+    if [ -n "$binary_dir" ]; then
+        binary="$binary_dir/$name"
+        [ -x "$binary" ] || { echo "missing prebuilt binary: $binary" >&2; return 2; }
+    else
+        if [ "$configure" = 1 ] || [ ! -f "$build_dir/build.ninja" ]; then
+            CC=${FUZZ_CC:-clang} meson setup "$build_dir" \
+                --buildtype=debug -Dtests=false -Dfuzzers=true \
+                -Db_lto=false -Dnx_werror=true
+            configure=0
+        fi
+        meson compile -C "$build_dir" "$name"
+        binary="$build_dir/tests/fuzz/$name"
     fi
-    meson compile -C "$build_dir" "$name"
-    binary="$build_dir/tests/fuzz/$name"
     out="$out_root/$name"
     mkdir -p "$out/corpus" "$out/artifacts"
     if [ -d "$root/fuzz/corpus/$corpus" ]; then
@@ -80,7 +87,11 @@ run_target() {
         echo "mode=short-regression"
         echo "budget_seconds=$seconds"
         echo "max_len=$max_len"
-        echo "clang=$(clang --version | head -n 1)"
+        if [ -n "$binary_dir" ]; then
+            echo "binary=prebuilt"
+        else
+            echo "clang=$(clang --version | head -n 1)"
+        fi
         echo "kernel=$(uname -sr)"
     } > "$out/metadata.txt"
     ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1:strict_string_checks=1} \
