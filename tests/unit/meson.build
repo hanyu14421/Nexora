@@ -37,6 +37,7 @@ unit_specs = [
   ['test_socket_endpoint', 'test_socket_endpoint.c', [dep_activation], [], []],
   ['test_fdholder_lease', 'test_fdholder_lease.c', [dep_activation], [inc_activation], []],
   ['test_fdholder_lease_states', 'test_fdholder_lease_states.c', [dep_activation], [inc_activation], []],
+  ['test_fdholder_dump_state', 'test_fdholder_dump_state.c', [dep_activation], [inc_activation], []],
   ['test_fdholder_wire', 'test_fdholder_wire.c', [dep_activation], [inc_activation], []],
   ['test_fdholder_atomic', 'test_fdholder_atomic.c', [dep_activation], [inc_activation], []],
   ['test_fdholder_setdump_multiframe', 'test_fdholder_setdump_multiframe.c', [dep_activation], [inc_activation], []],

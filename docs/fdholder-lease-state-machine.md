@@ -90,5 +90,5 @@ capabilities; a cross-connection ACK with a known token currently commits.
 That needs an explicit design decision before calling it a security boundary.
 - The clock seam is test-only; no production API exposes lease TTL.
 
-`fdholder-dump` should follow only after the lease table is accepted, per the
-review recommendation.
+`fdholder-dump` now has its own deterministic audit in
+`docs/fdholder-dump-state.md`, following the lease table.
