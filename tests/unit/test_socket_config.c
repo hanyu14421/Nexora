@@ -387,9 +387,21 @@ static void nx_test_shared_syntax_and_link(void)
     NX_CHECK(strstr(nx_unit_diag_message(&diag), "outside a section") != NULL);
 }
 
+static void nx_test_empty_listen_address_rejected(void)
+{
+    nx_socket_unit unit;
+    nx_unit_diag diag;
+
+    NX_CHECK(!parse_socket_text("empty-stream", "[Socket]\nListenStream=\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "empty socket address") != NULL);
+    NX_CHECK(!parse_socket_text("empty-dgram", "[Socket]\nListenDatagram=\n", &unit, &diag));
+    NX_CHECK(strstr(nx_unit_diag_message(&diag), "empty socket address") != NULL);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
+    NX_RUN(nx_test_empty_listen_address_rejected);
     NX_RUN(nx_test_good_socket_unit);
     NX_RUN(nx_test_exec_hooks);
     NX_RUN(nx_test_socket_options);
