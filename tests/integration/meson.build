@@ -29,6 +29,7 @@ integration_specs = [
   ['test_exec_stop_cleanup', 'test_exec_stop_cleanup.c', [dep_service], [], []],
   ['test_restart_stress', 'test_restart_stress.c', [dep_service], [], []],
   ['test_process_identity', 'test_process_identity.c', [dep_service], [], []],
+  ['test_process_lifecycle_regressions', 'test_process_lifecycle_regressions.c', [dep_service], [], []],
   ['test_restart_dependencies', 'test_restart_dependencies.c', [dep_service], [], []],
   ['test_socket_activation', 'test_socket_activation.c', [dep_activation], [], [echo_helper_arg]],
   ['test_socket_template', 'test_socket_template.c', [dep_activation], [], [template_helper_arg]],

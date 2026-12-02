@@ -31,6 +31,28 @@ The target checks:
 - shutdown leaves all Units STOPPED, removes the socket path and no child
   process behind.
 
+## Process lifecycle regressions
+
+Before extending the scenario DSL, the first audit batch is pinned as
+deterministic integration tests in
+`tests/integration/test_process_lifecycle_regressions.c`:
+
+- a dependency that fails after it was briefly RUNNING rolls the dependent
+  back to a non-RUNNING state with no job or process left behind;
+- a missing `Requires=` fails the start plan atomically instead of leaving the
+  target claimed or half-started;
+- a child killed by `SIGKILL` is reaped, its signal is recorded and the Unit
+  reaches `FAILED` under `Restart=no`;
+- `nx_manager_shutdown()` reaps a still-running child and returns the Unit to
+  `STOPPED`;
+- stopping a shell service removes its child and grandchild and leaves no
+  process-group member behind;
+- a second Start/Stop generation gets a new PID and a later transition
+  sequence; the old process cannot contaminate the new lifetime.
+
+These tests are gates for the Timer and cross-module scenario batches. They are
+not a substitute for the full 1200-second campaign or namespace isolation.
+
 This is still an in-process stage. FD Holder, Timer, namespaces and concurrent
 scheduling are not yet integrated. Socket Activation reaches nx-event and the
 Manager; Timer is the next Stage 2 batch. Do not describe it as full-system or
