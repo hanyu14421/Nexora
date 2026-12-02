@@ -315,6 +315,7 @@ nx_error nx_fdh_getdump_io(int sock, char ids[][NX_FDHOLDER_ID_MAX], int fds[],
     size_t chunk_count;
     size_t total;
     size_t seen = 0;
+    int malformed = 0;
     size_t chunk;
     size_t i;
     int recv_fds[NX_FDHOLDER_WIRE_FDS_MAX];
@@ -346,6 +347,9 @@ nx_error nx_fdh_getdump_io(int sock, char ids[][NX_FDHOLDER_ID_MAX], int fds[],
     total = ((size_t)(unsigned char)header[5] << 24) |
             ((size_t)(unsigned char)header[6] << 16) |
             ((size_t)(unsigned char)header[7] << 8) | (size_t)(unsigned char)header[8];
+    if (chunk_count > NX_FDHOLDER_WIRE_FDS_MAX || total > NX_FDHOLDER_WIRE_FDS_MAX) {
+        return NX_ERR_IO;
+    }
     for (chunk = 0; chunk < chunk_count; chunk++) {
         size_t used = 0;
         for (i = 0; i < NX_FDHOLDER_WIRE_FDS_MAX; i++) {
@@ -375,6 +379,19 @@ nx_error nx_fdh_getdump_io(int sock, char ids[][NX_FDHOLDER_ID_MAX], int fds[],
             used += 14 + idlen;
         }
         nx_fdh_close_fds(recv_fds, nfds);
+        if (used != rlen || i != nfds) {
+            malformed = 1;
+            break;
+        }
+    }
+    if (malformed) {
+        for (i = 0; i < seen; i++) {
+            if (fds[i] >= 0) {
+                close(fds[i]);
+                fds[i] = -1;
+            }
+        }
+        return NX_ERR_IO;
     }
     if (seen > cap) {
         for (i = 0; i < cap; i++) {

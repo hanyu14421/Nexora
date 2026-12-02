@@ -226,6 +226,57 @@ static void nx_test_expired_entries_are_absent(void)
     nx_fdholder_close(&holder);
 }
 
+
+static size_t count_open_fds(void)
+{
+    size_t count = 0;
+    int fd;
+    for (fd = 0; fd < 1024; fd++) {
+        if (fcntl(fd, F_GETFD) >= 0) count++;
+    }
+    return count;
+}
+
+/* A valid record followed by a malformed record with its own FD. The client
+ * must reject the whole response and close both the stored FD and the FD that
+ * arrived with the invalid record. */
+static void nx_test_client_rejects_trailing_malformed_record(void)
+{
+    char ids[2][NX_FDHOLDER_ID_MAX];
+    int fds[2] = {-1, -1};
+    size_t count = 99;
+    size_t before = count_open_fds();
+    int sv[2];
+    int p[2];
+    int sendfd[1];
+    char header[9] = {0};
+    char payload[29] = {0};
+
+    header[4] = 1; /* one chunk */
+    header[8] = 1; /* one advertised record */
+
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    NX_REQUIRE_INT(pipe(p), 0);
+    NX_REQUIRE_INT(nx_fdh_frame_send(sv[1], header, sizeof(header), NULL, 0), 0);
+    payload[12] = 1;
+    payload[13] = 'a';
+    payload[14] = '\0';
+    payload[27] = 0;
+    payload[28] = '\0';
+    sendfd[0] = p[0];
+    NX_REQUIRE_INT(nx_fdh_frame_send(sv[1], payload, sizeof(payload), sendfd, 1), 0);
+
+    NX_CHECK_INT(nx_fdh_getdump_io(sv[0], ids, fds, 2, &count), NX_ERR_IO);
+    NX_CHECK_INT(count, 0);
+    NX_CHECK(fds[0] == -1 && fds[1] == -1);
+
+    close(p[0]);
+    close(p[1]);
+    close(sv[0]);
+    close(sv[1]);
+    NX_CHECK_INT(count_open_fds(), before);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -233,5 +284,6 @@ int main(void)
     NX_RUN(nx_test_consecutive_dump_is_stable);
     NX_RUN(nx_test_leased_entry_is_not_dumped);
     NX_RUN(nx_test_expired_entries_are_absent);
+    NX_RUN(nx_test_client_rejects_trailing_malformed_record);
     NX_TEST_END();
 }
