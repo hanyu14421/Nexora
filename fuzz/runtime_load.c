@@ -42,6 +42,28 @@ static int write_segment(const char *dir, size_t index, unsigned type,
     return close(fd);
 }
 
+static int write_text(const char *dir, const char *name, const char *text)
+{
+    char path[512];
+    int fd;
+    size_t len = strlen(text);
+
+    (void)snprintf(path, sizeof(path), "%s/%s", dir, name);
+    fd = open(path, 1 | 0100 | 0200, 0600);
+    if (fd < 0) return -1;
+    while (len > 0u) {
+        ssize_t n = write(fd, text, len);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            (void)close(fd);
+            return -1;
+        }
+        text += (size_t)n;
+        len -= (size_t)n;
+    }
+    return close(fd);
+}
+
 static void remove_tree(const char *dir, size_t file_count)
 {
     for (size_t i = 0; i < file_count; i++) {
@@ -100,6 +122,33 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         __builtin_trap();
     }
     nx_runtime_close(&runtime);
+    if (runtime.loaded) __builtin_trap();
+
+    /* A rejected load must leave a reusable runtime object: after close(), a
+     * fixed valid lifetime has to load without inheriting the failed one. */
+    if (err != NX_OK) {
+        char valid[] = "/tmp/nexora-runtime-valid-fuzz-XXXXXX";
+        char vstate[sizeof(valid) + 8];
+        char vapp[sizeof(valid) + 16];
+        if (mkdtemp(valid) != NULL) {
+            (void)snprintf(vstate, sizeof(vstate), "%s/state", valid);
+            (void)snprintf(vapp, sizeof(vapp), "%s/app.service", valid);
+            (void)mkdir(vstate, 0700);
+            if (write_text(valid, "app.service",
+                           "[Service]\nType=simple\nExecStart=/bin/true\n") == 0) {
+                nx_runtime retry;
+                nx_runtime_init(&retry);
+                if (nx_runtime_load(&retry, valid, vstate, "none", NULL) != NX_OK)
+                    __builtin_trap();
+                if (!retry.loaded) __builtin_trap();
+                nx_runtime_close(&retry);
+                if (retry.loaded) __builtin_trap();
+            }
+            (void)unlink(vapp);
+            (void)rmdir(vstate);
+            (void)rmdir(valid);
+        }
+    }
     remove_tree(dir, file_count);
     return 0;
 }

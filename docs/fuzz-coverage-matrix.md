@@ -56,7 +56,7 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-manager-jobs` | `nx-fuzz-manager-tokens` partial | Public async job queue with nine units, duplicate stop/start and queue saturation; no internal job writes | smoke-tested |
 | `nx-fuzz-manager-dependencies` | none | Prepared templates plus public Manager start/stop/restart/start_all and Graph/plan invariants | smoke-tested |
 | `nx-fuzz-runtime-load` | none | Isolated mixed `.service`/`.socket`/`.timer` directory through the full `nx_runtime_load()` transaction; closes without starting listeners or services | smoke-tested |
-| `nx-fuzz-runtime-reload` | none | Needs runtime reload/rollback target | planned |
+| `nx-fuzz-runtime-reload` | none | Controlled fixed-endpoint reload: add/remove listener, malformed reject, unknown-service reject, cleanup | smoke-tested |
 | `nx-fuzz-socket-unit` | `nx-fuzz-socket-import` partial | Needs Socket Unit parse plus bind/ownership path | planned |
 | `nx-fuzz-socket-reload` | none | Needs live listener reload and old-resource cleanup | planned |
 | `nx-fuzz-socket-activation` | none | Needs listener event to activation request path | planned |
@@ -70,8 +70,8 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
 
 Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 config/dependency
-targets + 3 Manager targets + `nx-fuzz-runtime-load` = 23 binaries. Main builds only `nx-fuzz-system`.
-Remaining dedicated targets: 10.
+targets + 3 Manager targets + 2 runtime targets = 24 binaries. Main builds only `nx-fuzz-system`.
+Remaining dedicated targets: 9.
 
 ## Coverage added in this pass
 
@@ -152,30 +152,54 @@ cancelled, final STOPPED), Restart -> Shutdown (clean shutdown and no jobs),
 and Shared Requires -> Restart (one owner restarts while the shared dependency
 stays RUNNING for the other owner). Every scenario asserts the final state and
 `job_count == 0`, not merely that the fuzz target did not crash. Full suite
-after both fixes and the scenario suite: 109 passed, 1 skipped.
+after both fixes and the scenario suite: 111 passed, 1 skipped.
 
 `nx-fuzz-runtime-load` builds a private temporary directory with 1-6 mixed
 unit files and calls `nx_runtime_load()` with a temporary state directory. It
 asserts `loaded` matches the return code and always calls `nx_runtime_close()`
-without starting listeners or services. A ten-second smoke run completed 15,398
-executions without a product failure.
+without starting listeners or services. For a rejected load it closes, then
+loads a fixed valid directory on a fresh runtime object and asserts success, so
+the failed lifetime cannot poison the next one. A ten-second smoke run completed
+9,177 executions without a product failure.
+
+`tests/integration/test_runtime_load_rollback.c` independently covers manager
+parse failure, activation parse failure, timer parse failure, link failure and
+log-open failure. Every case checks the rejected load leaves `loaded=false`,
+closes with no prepared listeners/timers/IPC, and can reuse the same runtime
+object for a good lifetime. Fifty repeated failed loads keep the process FD count
+unchanged. Full suite: 111 passed, 1 skipped.
+
+`nx-fuzz-runtime-reload` uses only fixed endpoint paths inside its private
+directory. The input selects one controlled transition: unchanged, add a second
+listener, remove the socket unit, malformed config, or unknown service. It
+asserts success/failure, listener count, old-path retention on rejection, and
+unlink after close. A ten-second smoke run completed 8,736 executions.
+
+Two reload defects were found and fixed:
+
+- `ListenStream=` / `ListenDatagram=` with an empty address was accepted and
+  attempted to bind an empty path. `nx_socket_config_add_endpoint()` now rejects
+  empty bind addresses with `NX_ERR_PARSE`; `test_socket_config.c` covers both.
+- `nx_runtime_reload_sockets()` replaced the activation object without checking
+  that every socket's `Service=` still existed, so an unknown service could
+  silently drop the old listener set. It now parses a probe activation and
+  validates links against the manager before `nx_activation_reload()` swaps
+  anything.
 
 ## Next implementation order
 
-1. `nx-fuzz-runtime-reload`: drive the runtime state and verify
-   path/generation/resource convergence after `nx-fuzz-runtime-load`.
-2. `nx-fuzz-socket-unit`, `nx-fuzz-socket-reload`, `nx-fuzz-socket-activation`:
+1. `nx-fuzz-socket-unit`, `nx-fuzz-socket-reload`, `nx-fuzz-socket-activation`:
    bind loopback-only listeners, use a virtual clock, and assert one-owner FD
    handoff and cleanup.
-3. `nx-fuzz-fdholder-dump`, `nx-fuzz-fdholder-lease`: bounded multi-frame
+2. `nx-fuzz-fdholder-dump`, `nx-fuzz-fdholder-lease`: bounded multi-frame
    protocol state machines with a single cleanup exit.
-4. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
+3. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
    `nx-fuzz-timer-unit`: exercise the real event loop and Manager observation
    path rather than constructing transition records directly.
-5. `nx-fuzz-system`: extend the existing operation stream with the remaining
+4. `nx-fuzz-system`: extend the existing operation stream with the remaining
    issue #10 invariants and remove synthetic internal records where a public
    Manager path is available.
-6. Fill the campaign columns and record Main/Deep runs only after the target
+5. Fill the campaign columns and record Main/Deep runs only after the target
    is smoke-tested.
 
 Manager process-exec lifecycle remains a deterministic seam: these targets
