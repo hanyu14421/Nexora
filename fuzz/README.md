@@ -43,11 +43,15 @@ as PID 1 or performs host-level lifecycle operations.
   a fresh legal Dump on a new socketpair; FD count and FD validity are checked.
 - nx-fuzz-socket-reload: transactional `nx_activation_reload()` over a private
   temporary directory. Input selects no-change, add/remove listener, delivery
-  policy change, duplicate address, bind failure, empty ListenStream and
-  invalid Accept. Addresses are fixed Unix paths under mkdtemp. Successful
-  reloads must retain the old fd/generation and create/remove the expected
-  path; failures must keep the old listener accepting; close must remove paths
-  and leave the fd count unchanged.
+  policy change, duplicate address, bind failure, empty ListenStream, invalid
+  Accept, remove-first, remove-and-rebuild, endpoint reorder, reload while an
+  activation request holds duplicated listeners, failed-then-successful retry,
+  and three add/remove cycles. Addresses are fixed Unix paths under mkdtemp.
+  Successful reloads retain reused fd/generation and create/remove the expected
+  path; removed endpoints must close their fd and unlink the path; a rebuilt
+  endpoint must get a new generation; failures keep the old listener accepting;
+  in-flight request descriptors survive reload; close removes paths and returns
+  the fd count to baseline.
 - nx-fuzz-ipc-command: exercises the production NXIPC command dispatcher with
   an in-memory manager and fail-closed shutdown/recovery callbacks. It never
   opens an IPC listener or executes lifecycle actions.
