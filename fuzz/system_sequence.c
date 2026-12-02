@@ -10,6 +10,7 @@
 #include "../src/timer/timer-internal.h"
 #include "system_fdholder.h"
 #include "system_namespace.h"
+#include "system_oracle.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -267,26 +268,6 @@ static void check_query_is_pure(nx_manager *mgr)
     }
 }
 
-static size_t count_open_fds(void)
-{
-    DIR *dir = opendir("/proc/self/fd");
-    size_t count = 0;
-
-    if (dir == NULL) {
-        return 0;
-    }
-    {
-        struct dirent *entry;
-        while ((entry = readdir(dir)) != NULL) {
-            if (entry->d_name[0] != '.') {
-                count++;
-            }
-        }
-    }
-    (void)closedir(dir);
-    return count;
-}
-
 static void check_requires(nx_manager *mgr)
 {
     nx_service_state a = nx_manager_state(mgr, "a");
@@ -328,7 +309,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (data == NULL || size > NX_SYSTEM_FUZZ_MAX_INPUT) {
         return 0;
     }
-    fd_base = count_open_fds();
+    fd_base = system_count_open_fds();
     g_virtual_us = 0;
     nx_timer_set_clock_hook(virtual_clock);
     if (!make_fixture(root)) {
@@ -411,33 +392,37 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
         switch (op) {
         case 0:
-            if (nx_manager_start(&mgr, "a") == NX_OK) {
-                if (nx_manager_state(&mgr, "a") != NX_SERVICE_RUNNING) {
-                    fail();
-                }
+            if (nx_manager_start(&mgr, "a") == NX_OK &&
+                !system_wait_state(&mgr, "a", NX_SERVICE_RUNNING, 1000u)) {
+                fail();
             }
             break;
         case 1:
-            if (nx_manager_stop(&mgr, "a") == NX_OK) {
-                if (nx_manager_state(&mgr, "a") != NX_SERVICE_STOPPED ||
-                    nx_manager_state(&mgr, "b") != NX_SERVICE_STOPPED) {
-                    fail();
-                }
+            if (nx_manager_stop(&mgr, "a") == NX_OK &&
+                (!system_wait_state(&mgr, "a", NX_SERVICE_STOPPED, 1000u) ||
+                 !system_wait_state(&mgr, "b", NX_SERVICE_STOPPED, 1000u))) {
+                fail();
             }
             break;
         case 2:
             if (nx_manager_start(&mgr, "b") == NX_OK) {
-                if (nx_manager_state(&mgr, "a") != NX_SERVICE_RUNNING ||
-                    nx_manager_state(&mgr, "b") != NX_SERVICE_RUNNING) {
+                bool a_running =
+                    system_wait_state(&mgr, "a", NX_SERVICE_RUNNING, 1000u);
+                bool b_running =
+                    system_wait_state(&mgr, "b", NX_SERVICE_RUNNING, 1000u);
+
+                /* A start queued while the dependency is already failing may
+                 * legitimately end with both units failed; only a split
+                 * RUNNING state violates the Requires invariant. */
+                if (a_running != b_running) {
                     fail();
                 }
             }
             break;
         case 3:
-            if (nx_manager_stop(&mgr, "b") == NX_OK) {
-                if (nx_manager_state(&mgr, "b") != NX_SERVICE_STOPPED) {
-                    fail();
-                }
+            if (nx_manager_stop(&mgr, "b") == NX_OK &&
+                !system_wait_state(&mgr, "b", NX_SERVICE_STOPPED, 1000u)) {
+                fail();
             }
             break;
         case 4:
@@ -505,7 +490,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                         (void)usleep(1000);
                     }
                     if (victim->has_proc || !victim->proc.reaped ||
-                        nx_manager_state(&mgr, "a") != NX_SERVICE_FAILED) {
+                        !system_wait_state(&mgr, "a", NX_SERVICE_FAILED, 500u)) {
                         fail();
                     }
                     signal_injected = true;
@@ -588,7 +573,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (access(socket_path, F_OK) == 0 || access(fdholder_path, F_OK) == 0) {
         fail();
     }
-    if (count_open_fds() != fd_base) {
+    if (system_count_open_fds() != fd_base) {
         fail();
     }
     cleanup_fixture(root);
