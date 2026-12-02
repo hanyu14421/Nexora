@@ -10,18 +10,23 @@ on:
         required: true
         default: "chatgpt-deep-ci"
         type: string
+      target:
+        description: "Fuzz target to run for 3 hours"
+        required: true
+        default: "nx-fuzz-system"
+        type: string
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: fuzz-ci-${{ inputs.ref || github.ref }}
+  group: fuzz-ci-${{ inputs.target }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: false
 
 jobs:
-  system-fuzz:
-    name: nx-fuzz-system / 3-hour deep campaign
+  deep-fuzz:
+    name: ${{ inputs.target }} / 3-hour deep campaign
     runs-on: ubuntu-24.04
     timeout-minutes: 210
     steps:
@@ -40,6 +45,7 @@ jobs:
           git fetch --no-tags origin main
           mkdir -p tools
           git show FETCH_HEAD:tools/fuzz-import-corpus.sh > tools/fuzz-import-corpus.sh
+          git show FETCH_HEAD:fuzz/targets.tsv > /tmp/main-targets.tsv
           chmod +x tools/fuzz-import-corpus.sh
           run_id=$(gh run list --workflow=fuzz-main.yml --branch=main \
             --status=success --limit=1 --json databaseId \
@@ -72,36 +78,48 @@ jobs:
             --buildtype=debug -Dtests=false -Dfuzzers=true \
             -Db_lto=false -Dnx_werror=true
 
-      - name: Build the integrated target
-        run: meson compile -C build-fuzz -j2 nx-fuzz-system
+      - name: Build selected target
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^nx-fuzz-[a-z0-9-]+$ ]]
+          meson compile -C build-fuzz -j2 "$TARGET"
 
       - name: Run 3-hour campaign
         shell: bash
         env:
           ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
-          mkdir -p evidence/corpus/system evidence/fuzz-artifacts
-          cp -R fuzz/corpus/system/. evidence/corpus/system/
+          corpus=$(awk -F'\t' -v t="$TARGET" '$1 == t { print $2 }' /tmp/main-targets.tsv)
+          max_len=$(awk -F'\t' -v t="$TARGET" '$1 == t { print $3 }' /tmp/main-targets.tsv)
+          test -n "$corpus"
+          test -n "$max_len"
+          mkdir -p "evidence/corpus/$corpus" "evidence/fuzz-artifacts/$TARGET"
+          cp -R "fuzz/corpus/$corpus/." "evidence/corpus/$corpus/"
           {
             echo "commit=$(git rev-parse HEAD)"
             echo "main_corpus_commit=$(git rev-parse FETCH_HEAD)"
             echo "main_bundle_run=$(cat /tmp/main-bundle-run 2>/dev/null || echo none)"
             echo "clang=$(clang --version | head -n 1)"
             echo "kernel=$(uname -sr)"
-            echo "target=nx-fuzz-system"
+            echo "target=$TARGET"
+            echo "corpus=$corpus"
             echo "budget_seconds=10800"
           } > evidence/metadata.txt
-          ./build-fuzz/tests/fuzz/nx-fuzz-system evidence/corpus/system \
-            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
+          "./build-fuzz/tests/fuzz/$TARGET" "evidence/corpus/$corpus" \
+            -max_len="$max_len" -timeout=5 -rss_limit_mb=2048 \
             -max_total_time=10800 -print_final_stats=1 \
-            -artifact_prefix=evidence/fuzz-artifacts/
+            -artifact_prefix="evidence/fuzz-artifacts/$TARGET/"
 
       - name: Upload Deep corpus and crash evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nexora-deep-system-fuzz
+          name: nexora-deep-${{ inputs.target }}-fuzz
           path: evidence/
           if-no-files-found: warn
