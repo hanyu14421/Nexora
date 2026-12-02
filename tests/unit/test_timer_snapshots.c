@@ -27,6 +27,7 @@ static bool setup_timer_snapshot(nx_manager *mgr, nx_timers *timers, const char 
     if (!nx_tmp_write(root, "one.service", service) ||
         !nx_tmp_write(root, "one.timer", timer) ||
         nx_manager_load_dir(mgr, root, &diag) != NX_OK ||
+        (nx_timers_init(timers), false) ||
         nx_timers_load_dir(timers, root, &diag) != NX_OK) {
         return false;
     }

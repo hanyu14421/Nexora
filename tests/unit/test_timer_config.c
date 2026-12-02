@@ -310,6 +310,7 @@ static void nx_test_load_dir(void)
     NX_CHECK(nx_tmp_write(dir, "a.timer", "[Timer]\nOnActiveSec=1s\n"));
     NX_CHECK(nx_tmp_write(dir, "b.timer", "[Timer]\nOnCalendar=daily\nUnit=svc\n"));
     NX_CHECK(nx_tmp_write(dir, "ignored.service", "[Service]\nExecStart=/bin/true\n"));
+    nx_timers_init(&timers);
     NX_CHECK_INT(nx_timers_load_dir(&timers, dir, &diag), NX_OK);
     NX_CHECK_INT(timers.unit_count, 2);
     {

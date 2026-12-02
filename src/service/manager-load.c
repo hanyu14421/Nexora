@@ -27,7 +27,11 @@ static bool nx_manager_reinitialize_safe(const nx_manager *mgr)
      * objects. Reinitializing while either is live would silently move old
      * tokens onto a fresh incarnation. */
     for (i = 0; i < NX_TIMER_PRODUCER_MAX; i++) {
-        if (mgr->timer_producers[i].active) {
+        const nx_timer_producer_record *prod = &mgr->timer_producers[i];
+        /* A closed generation is retired history, not a live producer. The
+         * active request ledger below is still checked for pending/terminal
+         * requests that cannot survive nx_manager_init(). */
+        if (prod->active && !prod->closed) {
             return false;
         }
     }

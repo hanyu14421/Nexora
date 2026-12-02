@@ -142,6 +142,7 @@ nx_error nx_timers_start(nx_timers *timers, nx_manager *mgr)
         rt->have_clock_baseline = true;
         rt->last_wall = wall_now;
         rt->last_mono = mono_now;
+        rt->last_boot = boot_now;
         rt->last_tz_offset = nx_timer_local_tz_offset(wall_now);
         rt->last_tz_identity = 0;
         rt->last_tz_identity_valid = nx_timer_timezone_identity(&rt->last_tz_identity);
@@ -505,11 +506,12 @@ static nx_error timers_poll_impl(nx_timers *timers, nx_manager *mgr, unsigned ti
         for (i = 0; i < timers->unit_count; i++) {
             nx_timer_unit *unit = &timers->units[i];
             nx_timer_runtime *rt = &timers->runtimes[i];
+            uint64_t boot_now_current = nx_timer_now_boot_us();
             if (rt->disabled) {
                 continue;
             }
             nx_timer_observe_service(mgr, unit, rt, mono_start, boot_now, now);
-            nx_timer_detect_clock_changes(unit, rt, now, wall_now);
+            nx_timer_detect_clock_changes_with_boot(unit, rt, now, boot_now_current, wall_now);
         }
         if (earliest_due(timers, now, &index, &trigger, &due)) {
             nx_timer_unit *unit = &timers->units[index];

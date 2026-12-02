@@ -107,6 +107,7 @@ static void nx_test_unit_active_uses_activation_time(void)
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
     NX_CHECK_INT(nx_manager_start(&mgr, "sleeper"), NX_OK);
     (void)nanosleep(&ts, NULL);
+    nx_timers_init(&timers);
     NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
     NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
     NX_CHECK(poll_due(&timers, &mgr, 0, &event));
@@ -301,6 +302,41 @@ static void nx_test_idle_timer_uses_full_cap(void)
     NX_CHECK_INT(nx_manager_shutdown(&mgr), NX_OK);
 }
 
+
+static void nx_test_resume_rebases_without_clock_change(void)
+{
+    nx_timer_unit unit;
+    nx_timer_runtime rt;
+    const uint64_t mono_base = 1000000ULL;
+    const time_t wall_base = (time_t)1700000000;
+
+    memset(&unit, 0, sizeof(unit));
+    memset(&rt, 0, sizeof(rt));
+    unit.trigger_count = 2;
+    unit.triggers[0].kind = NX_TIMER_TRIGGER_CLOCK_CHANGE;
+    unit.triggers[1].kind = NX_TIMER_TRIGGER_CALENDAR;
+    rt.triggers[1].scheduled = true;
+    rt.triggers[1].calendar = true;
+    rt.triggers[1].calendar_wall = wall_base + 10;
+    rt.triggers[1].due = mono_base + 10000000ULL;
+    rt.have_clock_baseline = true;
+    rt.last_wall = wall_base;
+    rt.last_mono = mono_base;
+    rt.last_boot = mono_base;
+    rt.last_tz_identity_valid = false;
+    nx_timer_set_tz_offset_hook(fake_zero_offset);
+
+    /* A five-second suspend: wall and boot both advance five seconds, while
+     * CLOCK_MONOTONIC advances one. The calendar deadline rebases, but the
+     * wall clock did not jump, so OnClockChange must not fire. */
+    nx_timer_detect_clock_changes_with_boot(&unit, &rt, mono_base + 1000000ULL,
+                                            mono_base + 6000000ULL, wall_base + 5);
+    NX_CHECK(!rt.triggers[0].scheduled);
+    NX_CHECK(rt.triggers[1].scheduled);
+    NX_CHECK_INT(rt.triggers[1].due, mono_base + 6000000ULL);
+    nx_timer_set_tz_offset_hook(NULL);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -309,6 +345,7 @@ int main(void)
     NX_RUN(nx_test_unit_active_uses_activation_time);
     NX_RUN(nx_test_stop_restart_uses_new_generation);
     NX_RUN(nx_test_calendar_rebase_on_wall_jump);
+    NX_RUN(nx_test_resume_rebases_without_clock_change);
     NX_RUN(nx_test_timezone_offset_recalculates_calendar);
     NX_RUN(nx_test_timer_arithmetic_saturates);
     NX_RUN(nx_test_idle_timer_uses_full_cap);

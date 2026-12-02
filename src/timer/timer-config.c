@@ -559,6 +559,10 @@ nx_error nx_timers_load_dir(nx_timers *timers, const char *dir, nx_unit_diag *di
     if (timers == NULL || dir == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    if (timers->started) {
+        diag_set(diag, 0, "cannot reload timer units while timers are started");
+        return NX_ERR_CONFLICT;
+    }
     nx_timers_init(timers);
     d = opendir(dir);
     if (d == NULL) {

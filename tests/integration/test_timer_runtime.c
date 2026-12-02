@@ -22,6 +22,7 @@ static void nx_test_pending_commit_survives_other_trigger(void)
     NX_CHECK(nx_tmp_write(root, "mixed.stamp", "1577750400\n"));
     nx_manager_init(&mgr);
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    nx_timers_init(&timers);
     NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
     nx_timers_set_state_dir(&timers, root);
     svc = nx_manager_find(&mgr, "mixed");
@@ -306,6 +307,7 @@ static void nx_test_unknown_service_rejected(void)
     NX_CHECK(nx_tmp_write(root, "ghost.timer",
                           "[Timer]\nOnActiveSec=10ms\nUnit=missing\n"));
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    nx_timers_init(&timers);
     NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
     NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_ERR_NOT_FOUND);
     NX_CHECK(strstr(nx_timers_error(&timers), "unknown service") != NULL);
@@ -327,6 +329,7 @@ static void nx_test_persistent_requires_state_dir(void)
     NX_CHECK(nx_tmp_write(root, "p.timer",
                           "[Timer]\nOnCalendar=daily\nPersistent=yes\n"));
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    nx_timers_init(&timers);
     NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
     NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_ERR_INVALID_ARGUMENT);
     NX_CHECK(strstr(nx_timers_error(&timers), "state directory") != NULL);
@@ -352,7 +355,8 @@ static void nx_test_persistent_stamp_malformed(void)
                               "[Timer]\nOnCalendar=daily\nPersistent=yes\n"));
         NX_CHECK(nx_tmp_write(root, "p.stamp", bad[i]));
         NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
-        NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
+        nx_timers_init(&timers);
+    NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
         nx_timers_set_state_dir(&timers, root);
         NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
         NX_CHECK(timers.runtimes[0].disabled);
@@ -383,6 +387,7 @@ static void nx_test_bad_stamp_isolated_from_other_timers(void)
                          "[Timer]\nOnBootSec=0\n"));
     nx_manager_init(&mgr);
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    nx_timers_init(&timers);
     NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
     nx_timers_set_state_dir(&timers, root);
     NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
@@ -431,6 +436,7 @@ static void nx_test_future_stamp_disables_only_that_timer(void)
     NX_CHECK(nx_tmp_write(root, "future.stamp", text));
     nx_manager_init(&mgr);
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    nx_timers_init(&timers);
     NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
     nx_timers_set_state_dir(&timers, root);
     NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
@@ -462,6 +468,7 @@ static void nx_test_persistent_stamp_valid(void)
                           "[Timer]\nOnCalendar=daily\nPersistent=yes\n"));
     NX_CHECK(nx_tmp_write(root, "p.stamp", "1700000000\n"));
     NX_CHECK_INT(nx_manager_load_dir(&mgr, root, &diag), NX_OK);
+    nx_timers_init(&timers);
     NX_CHECK_INT(nx_timers_load_dir(&timers, root, &diag), NX_OK);
     nx_timers_set_state_dir(&timers, root);
     NX_CHECK_INT(nx_timers_start(&timers, &mgr), NX_OK);
