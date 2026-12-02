@@ -74,6 +74,8 @@ typedef struct {
     nx_fdholder_entry entries[NX_FDHOLDER_MAX];
     uint32_t lease_seq; /* never wraps: exhaustion fails closed */
     uint64_t entry_generation;
+    /* Test seam: NULL uses CLOCK_MONOTONIC. Never set by production code. */
+    uint64_t (*clock_ms)(void);
     char last_error[160];
 } nx_fdholder;
 

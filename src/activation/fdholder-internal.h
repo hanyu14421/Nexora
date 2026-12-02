@@ -10,6 +10,7 @@
 #include "nexora/activation/fdholder.h"
 #include "fdholder-access.h"
 
+#define NX_FDHOLDER_LEASE_MS 60000ULL
 #define NX_FDHOLDER_WIRE_HEADER 6
 #define NX_FDHOLDER_WIRE_PAYLOAD_MAX 4096
 #define NX_FDHOLDER_WIRE_FDS_MAX NX_FDHOLDER_MAX
@@ -53,6 +54,8 @@ int nx_fdh_handle_retrieve(nx_fdholder *holder, int client, const char *p, size_
 /* ACK handler for consume-with-confirmation: commits only the exact lease
  * token. Unknown/expired tokens return ENOENT and change nothing. */
 void nx_fdh_expire_entries(nx_fdholder *holder);
+/* Deterministic TTL seam: NULL restores CLOCK_MONOTONIC. */
+void nx_fdh_set_clock(nx_fdholder *holder, uint64_t (*clock_ms)(void));
 int nx_fdh_handle_ack(nx_fdholder *holder, const char *p, size_t len);
 int nx_fdh_handle_getdump(nx_fdholder *holder, int client, const nx_fdh_auth *auth);
 int nx_fdh_handle_setdump_start(nx_fdholder *holder, int client, const nx_fdh_auth *auth,

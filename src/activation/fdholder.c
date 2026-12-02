@@ -29,10 +29,25 @@ static uint64_t now_ms(void)
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
 }
 
+static uint64_t holder_now_ms(const nx_fdholder *holder)
+{
+    if (holder != NULL && holder->clock_ms != NULL) {
+        return holder->clock_ms();
+    }
+    return now_ms();
+}
+
 static void set_error(nx_fdholder *holder, const char *text)
 {
     if (holder != NULL) {
         (void)snprintf(holder->last_error, sizeof(holder->last_error), "%s", text);
+    }
+}
+
+void nx_fdh_set_clock(nx_fdholder *holder, uint64_t (*clock_ms)(void))
+{
+    if (holder != NULL) {
+        holder->clock_ms = clock_ms;
     }
 }
 
@@ -49,7 +64,7 @@ nx_fdholder_entry *nx_fdh_find_entry(nx_fdholder *holder, const char *id)
 
 void nx_fdh_expire_entries(nx_fdholder *holder)
 {
-    uint64_t now = now_ms();
+    uint64_t now = holder_now_ms(holder);
     size_t i;
     for (i = 0; i < NX_FDHOLDER_MAX; i++) {
         nx_fdholder_entry *e = &holder->entries[i];
@@ -70,8 +85,6 @@ void nx_fdh_expire_entries(nx_fdholder *holder)
         }
     }
 }
-
-#define NX_FDHOLDER_LEASE_MS 60000ULL
 
 int nx_fdh_decode_deadline(const char *p, uint64_t *expires_ms)
 {
@@ -279,7 +292,7 @@ int nx_fdh_handle_retrieve(nx_fdholder *holder, int client, const char *p, size_
         }
         e->leased = true;
         e->lease_token = token;
-        e->lease_ms = now_ms() + NX_FDHOLDER_LEASE_MS;
+        e->lease_ms = holder_now_ms(holder) + NX_FDHOLDER_LEASE_MS;
         return -1;
     }
     fd = e->fd;
@@ -321,7 +334,7 @@ int nx_fdh_handle_ack(nx_fdholder *holder, const char *p, size_t len)
             /* An ACK that arrives after the lease deadline must not turn an
              * expired rollback into a commit. Expire it here as well, because
              * the same client connection may wait longer than the lease. */
-            if (e->lease_ms != 0 && now_ms() >= e->lease_ms) {
+            if (e->lease_ms != 0 && holder_now_ms(holder) >= e->lease_ms) {
                 e->leased = false;
                 e->lease_token = 0;
                 e->lease_ms = 0;
