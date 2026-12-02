@@ -38,8 +38,22 @@ over real socketpairs:
 - The race between a dump and an ACK/TTL transition is serialized by the
   single holder loop. A concurrent test would only exercise the loop ordering,
   not a second snapshot thread; no such thread exists in production.
-- Client-side truncated responses and `cap` overflow are partly covered by the
-  integration dump test; a dedicated malformed-header test is still pending.
-- `fdholder-dump` fuzzing should feed bounded header/payload combinations to
-  the production frame decoder and handler; it must not synthesize holder
-  entries. That remains planned.
+- `nx-fuzz-fdholder-dump` now drives the production client transaction
+  `nx_fdh_getdump_io()` over real socketpairs with a scripted holder. Input
+  selects capacity and one of eleven reply/stream modes, including legal
+  empty/single dumps, zero chunk with nonzero total, chunk over total, missing
+  final chunk, short buffer, error reply, truncated header, close between
+  header and data, malformed record, and oversized frame length. Every failure
+  is followed by a legal dump on a fresh socketpair.
+- The harness checks the delivered descriptors with `fstat()` and
+  `S_ISFIFO`, not only an FD count, so an equal count with a wrong target
+  cannot silently pass. It still does not compare `/proc/self/fd` symlink
+  identities or prove that a specific descriptor was not recycled.
+- Not covered: header magic/version and reserved flags, because this wire
+  header has no magic/version/flags fields (reply + chunk + total only).
+  Declared length smaller than the actual record, duplicate/out-of-order chunk
+  indexes and integer overflow in the record accumulator are also not modeled;
+  the server sends a single chunk, so the client does not currently receive
+  chunk sequence numbers.
+- This is a GCC ASan/UBSan random-driver result, not a libFuzzer campaign;
+  Clang is unavailable in this environment.

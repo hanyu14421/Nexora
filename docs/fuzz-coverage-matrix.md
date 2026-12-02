@@ -61,7 +61,7 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-socket-reload` | none | Needs live listener reload and old-resource cleanup | planned |
 | `nx-fuzz-socket-activation` | none | Controlled Unix listener, Accept=yes/no packet ownership, rearm, generation-checked backpressure, close ordering | smoke-tested |
 | `nx-fuzz-fdholder-wire` | `nx-fuzz-fdholder-wire` | Reuse | smoke-tested |
-| `nx-fuzz-fdholder-dump` | none | Deterministic GetDump audit exists (`docs/fdholder-dump-state.md`); fuzz target still needs bounded header/payload state machine | planned |
+| `nx-fuzz-fdholder-dump` | `nx_fdh_getdump_io()`, production Dump client transaction | Scripted holder over real socketpairs; legal/empty/single Dump, chunk/total mismatch, short buffer, truncated header, mid-stream close, malformed record, oversized frame length; recovery after every failure | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-fdholder-lease` | `nx_fdh_handle_retrieve()`, `nx_fdh_handle_ack()`, `nx_fdh_expire_entries()` | Production retrieve/ACK/expire handlers over real socketpairs with an injected clock; ids, operation order, wrong tokens and TTL advances only | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-event-source` | `nx-fuzz-event-bus` partial | Needs event-loop source lifecycle | planned |
 | `nx-fuzz-event-dispatch` | `nx-fuzz-event-bus` partial | Needs dispatch order and ready-item isolation | planned |
@@ -70,8 +70,8 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
 
 Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 config/dependency
-targets + 3 Manager targets + 3 runtime/socket targets + 1 fdholder lease target = 26 binaries. Main builds only `nx-fuzz-system`.
-Remaining dedicated targets: 8.
+targets + 3 Manager targets + 3 runtime/socket targets + 2 fdholder targets = 27 binaries. Main builds only `nx-fuzz-system`.
+Remaining dedicated targets: 6 (socket unit/reload, event source/dispatch/timer, timer unit).
 
 ## Coverage added in this pass
 
@@ -220,14 +220,10 @@ Two reload defects were found and fixed:
 1. `nx-fuzz-socket-unit`, `nx-fuzz-socket-reload`, `nx-fuzz-socket-activation`:
    bind loopback-only listeners, use a virtual clock, and assert one-owner FD
    handoff and cleanup.
-2. `nx-fuzz-fdholder-dump`: bounded multi-frame protocol state machine with a
-   single cleanup exit. `nx-fuzz-fdholder-lease` is implemented after the
-   deterministic audit in `docs/fdholder-lease-state-machine.md`; run a real
-   libFuzzer campaign when clang is available.
-3. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
+2. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
    `nx-fuzz-timer-unit`: exercise the real event loop and Manager observation
    path rather than constructing transition records directly.
-4. `nx-fuzz-system`: extend the existing operation stream with the remaining
+3. `nx-fuzz-system`: extend the existing operation stream with the remaining
    issue #10 invariants and remove synthetic internal records where a public
    Manager path is available.
 5. Fill the campaign columns and record Main/Deep runs only after the target
