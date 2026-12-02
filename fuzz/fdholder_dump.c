@@ -93,6 +93,30 @@ static void send_chunk(int fd, size_t count, bool with_fds, bool malformed)
     }
 }
 
+
+/* One chunk with a valid first record and a malformed second record. The
+ * second record still arrives with an FD, so cleanup must close the FD that
+ * was never transferred to the caller. */
+static void send_partial_chunk(int fd)
+{
+    char payload[29] = {0};
+    int p[2];
+    int sendfd[1];
+
+    if (pipe(p) != 0) {
+        return;
+    }
+    payload[12] = 1;
+    payload[13] = 'a';
+    payload[14] = '\0';
+    payload[15 + 12] = 0;
+    payload[28] = '\0';
+    sendfd[0] = p[0];
+    (void)nx_fdh_frame_send(fd, payload, sizeof(payload), sendfd, 1);
+    (void)close(p[0]);
+    (void)close(p[1]);
+}
+
 /* A known-good dump used after every failed crafted transaction. */
 static int legal_dump(char ids[][NX_FDHOLDER_ID_MAX], int fds[], size_t *count)
 {
@@ -153,7 +177,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     base_fds = open_fd_count();
     for (i = 0; i < NX_FDHOLDER_MAX; i++) fds[i] = -1;
     cap = 1u + (size_t)(data[0] % 8u);
-    mode = data[1] % 11u;
+    mode = data[1] % 12u;
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
         return 0;
     }
@@ -178,9 +202,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         send_header(sv[1], 0, 2, 1);
         send_chunk(sv[1], 1, true, false);
         break;
-    case 5: /* short caller buffer, three records */
-        send_header(sv[1], 0, 1, 3);
-        send_chunk(sv[1], 3, true, false);
+    case 5: /* one more record than the caller's buffer */
+        send_header(sv[1], 0, 1, cap + 1);
+        send_chunk(sv[1], cap + 1, true, false);
         break;
     case 6: /* protocol error reply */
         {
@@ -201,18 +225,28 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         send_header(sv[1], 0, 1, 1);
         send_chunk(sv[1], 1, true, true);
         break;
-    default: /* frame length larger than the wire payload cap */
+    case 10: /* frame length larger than the wire payload cap */
         {
             char h[6] = {0, 0, 0, (char)0xff, 0, 1};
             (void)send(sv[1], h, sizeof(h), 0);
         }
         break;
+    case 11: /* valid record followed by malformed record carrying an FD */
+        send_header(sv[1], 0, 1, 1);
+        send_partial_chunk(sv[1]);
+        break;
     }
-    close(sv[1]);
+    if (mode == 4 || mode == 7 || mode == 8) {
+        close(sv[1]);
+    }
     err = nx_fdh_getdump_io(sv[0], ids, fds, cap, &count);
+    if (mode != 4 && mode != 7 && mode != 8) {
+        close(sv[1]);
+    }
     close(sv[0]);
 
     if (err == NX_OK) {
+        if (mode != 0 && mode != 1) __builtin_trap();
         if (count > cap) __builtin_trap();
         for (i = 0; i < count; i++) {
             struct stat st;
@@ -223,6 +257,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         }
         close_dump(ids, fds, &count);
     } else {
+        if (mode == 0 || mode == 1) __builtin_trap();
         if (count != 0) __builtin_trap();
         for (i = 0; i < NX_FDHOLDER_MAX; i++) {
             if (fds[i] >= 0) __builtin_trap();

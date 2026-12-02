@@ -61,7 +61,7 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-socket-reload` | none | Needs live listener reload and old-resource cleanup | planned |
 | `nx-fuzz-socket-activation` | none | Controlled Unix listener, Accept=yes/no packet ownership, rearm, generation-checked backpressure, close ordering | smoke-tested |
 | `nx-fuzz-fdholder-wire` | `nx-fuzz-fdholder-wire` | Reuse | smoke-tested |
-| `nx-fuzz-fdholder-dump` | `nx_fdh_getdump_io()`, production Dump client transaction | Scripted holder over real socketpairs; legal/empty/single Dump, chunk/total mismatch, short buffer, truncated header, mid-stream close, malformed record, oversized frame length; recovery after every failure | implemented; GCC ASan/UBSan driver only |
+| `nx-fuzz-fdholder-dump` | `nx_fdh_getdump_io()`, production Dump client transaction | Scripted holder over real socketpairs; legal/empty/single Dump, chunk/total mismatch, short buffer, truncated header, mid-stream close, malformed record, trailing malformed record carrying an FD, oversized frame length; recovery after every failure | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-fdholder-lease` | `nx_fdh_handle_retrieve()`, `nx_fdh_handle_ack()`, `nx_fdh_expire_entries()` | Production retrieve/ACK/expire handlers over real socketpairs with an injected clock; ids, operation order, wrong tokens and TTL advances only | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-event-source` | `nx-fuzz-event-bus` partial | Needs event-loop source lifecycle | planned |
 | `nx-fuzz-event-dispatch` | `nx-fuzz-event-bus` partial | Needs dispatch order and ready-item isolation | planned |

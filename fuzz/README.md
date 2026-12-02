@@ -38,8 +38,9 @@ as PID 1 or performs host-level lifecycle operations.
   Input selects output capacity and a reply/stream mode: legal empty and
   single-record Dumps, `total>0/chunk=0`, `chunk>total`, missing final chunk,
   short buffer, error reply, truncated header, close between header and data,
-  malformed record and oversized frame length. Each failure is followed by a
-  fresh legal Dump on a new socketpair; FD count and FD validity are checked.
+  malformed record, a valid record followed by a malformed record that
+  carries its own FD, and oversized frame length. Each failure is followed by
+  a fresh legal Dump on a new socketpair; FD count and FD validity are checked.
 - nx-fuzz-ipc-command: exercises the production NXIPC command dispatcher with
   an in-memory manager and fail-closed shutdown/recovery callbacks. It never
   opens an IPC listener or executes lifecycle actions.

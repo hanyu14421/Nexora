@@ -43,8 +43,9 @@ over real socketpairs:
   selects capacity and one of eleven reply/stream modes, including legal
   empty/single dumps, zero chunk with nonzero total, chunk over total, missing
   final chunk, short buffer, error reply, truncated header, close between
-  header and data, malformed record, and oversized frame length. Every failure
-  is followed by a legal dump on a fresh socketpair.
+  header and data, malformed record, a valid record followed by a malformed record that still
+  carried its own FD, and oversized frame length. Every failure is followed by
+  a legal dump on a fresh socketpair.
 - The harness checks the delivered descriptors with `fstat()` and
   `S_ISFIFO`, not only an FD count, so an equal count with a wrong target
   cannot silently pass. It still does not compare `/proc/self/fd` symlink
