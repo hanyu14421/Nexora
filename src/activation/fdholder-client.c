@@ -305,8 +305,8 @@ nx_error nx_fdholder_list(const char *path, char ids[][NX_FDHOLDER_ID_MAX], size
     return NX_OK;
 }
 
-nx_error nx_fdholder_getdump(const char *path, char ids[][NX_FDHOLDER_ID_MAX], int fds[],
-                             size_t cap, size_t *count)
+nx_error nx_fdh_getdump_io(int sock, char ids[][NX_FDHOLDER_ID_MAX], int fds[],
+                            size_t cap, size_t *count)
 {
     char header[9];
     char payload[NX_FDHOLDER_WIRE_PAYLOAD_MAX];
@@ -318,33 +318,26 @@ nx_error nx_fdholder_getdump(const char *path, char ids[][NX_FDHOLDER_ID_MAX], i
     size_t chunk;
     size_t i;
     int recv_fds[NX_FDHOLDER_WIRE_FDS_MAX];
-    int sock;
 
-    if (path == NULL || ids == NULL || fds == NULL || count == NULL || cap == 0) {
+    if (sock < 0 || ids == NULL || fds == NULL || count == NULL || cap == 0) {
         return NX_ERR_INVALID_ARGUMENT;
     }
     *count = 0;
-    sock = connect_holder(path);
-    if (sock < 0) {
-        return NX_ERR_IO;
-    }
     {
         char cmd = '?';
         if (nx_fdh_frame_send(sock, &cmd, 1, NULL, 0) != 0 ||
             nx_fdh_frame_recv(sock, header, sizeof(header), &rlen, recv_fds, &nfds) != 0 ||
             rlen < 1) {
-            close(sock);
             nx_fdh_close_fds(recv_fds, nfds);
             return NX_ERR_IO;
         }
     }
     if (header[0] != 0) {
-        close(sock);
         nx_fdh_close_fds(recv_fds, nfds);
         return map_reply((unsigned char)header[0]);
     }
     if (rlen != sizeof(header)) {
-        close(sock);
+        nx_fdh_close_fds(recv_fds, nfds);
         return NX_ERR_IO;
     }
     chunk_count = ((size_t)(unsigned char)header[1] << 24) |
@@ -359,7 +352,6 @@ nx_error nx_fdholder_getdump(const char *path, char ids[][NX_FDHOLDER_ID_MAX], i
             recv_fds[i] = -1;
         }
         if (nx_fdh_frame_recv(sock, payload, sizeof(payload), &rlen, recv_fds, &nfds) != 0) {
-            close(sock);
             nx_fdh_close_fds(recv_fds, nfds);
             return NX_ERR_IO;
         }
@@ -384,7 +376,6 @@ nx_error nx_fdholder_getdump(const char *path, char ids[][NX_FDHOLDER_ID_MAX], i
         }
         nx_fdh_close_fds(recv_fds, nfds);
     }
-    close(sock);
     if (seen > cap) {
         for (i = 0; i < cap; i++) {
             if (fds[i] >= 0) {
@@ -405,6 +396,24 @@ nx_error nx_fdholder_getdump(const char *path, char ids[][NX_FDHOLDER_ID_MAX], i
     }
     *count = seen;
     return NX_OK;
+}
+
+nx_error nx_fdholder_getdump(const char *path, char ids[][NX_FDHOLDER_ID_MAX], int fds[],
+                             size_t cap, size_t *count)
+{
+    int sock;
+    nx_error err;
+
+    if (path == NULL || ids == NULL || fds == NULL || count == NULL || cap == 0) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    sock = connect_holder(path);
+    if (sock < 0) {
+        return NX_ERR_IO;
+    }
+    err = nx_fdh_getdump_io(sock, ids, fds, cap, count);
+    close(sock);
+    return err;
 }
 
 nx_error nx_fdholder_setdump(const char *path, const char *const ids[], const int fds[],

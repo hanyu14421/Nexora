@@ -22,6 +22,11 @@ int nx_fdh_wire_send_all(int fd, const void *buf, size_t len);
 int nx_fdh_frame_send(int fd, const void *payload, size_t len, const int fds[], size_t nfds);
 /* Reads exactly one frame; extra descriptors beyond cap are closed. */
 int nx_fdh_frame_recv(int fd, char *payload, size_t cap, size_t *len, int fds[], size_t *nfds);
+/* Client getdump transaction over an already connected socket. The caller
+ * owns the socket; this function never closes it. Public
+ * nx_fdholder_getdump() connects, delegates and closes. */
+nx_error nx_fdh_getdump_io(int sock, char ids[][NX_FDHOLDER_ID_MAX], int fds[], size_t cap,
+                           size_t *count);
 
 int nx_fdh_reply(int fd, int error);
 void nx_fdh_close_fds(int fds[], size_t nfds);
