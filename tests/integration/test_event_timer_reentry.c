@@ -235,6 +235,74 @@ static void nx_test_run_after_quit_is_terminal(void)
     close(pipefd[1]);
 }
 
+
+static void nx_test_quit_next_generation_dispatches_new_sources(void)
+{
+    timer_probe p;
+    nx_event_source *new_timer;
+
+    memset(&p, 0, sizeof(p));
+    p.loop = nx_event_new();
+    NX_REQUIRE(p.loop != NULL);
+    p.timer = nx_event_add_timer(p.loop, 1, 0, -1, quit_timer_cb, &p);
+    p.defer = nx_event_add_defer(p.loop, 0, defer_cb, &p);
+    NX_REQUIRE(p.timer != NULL);
+    NX_REQUIRE(p.defer != NULL);
+    sleep_ms(3);
+    NX_CHECK_INT(nx_event_run(p.loop, 50), 2);
+    NX_CHECK_INT(p.old_hits, 1);
+    NX_CHECK_INT(p.defer_hits, 1);
+
+    /* nx_event_loop_run() is the supported re-entry: it clears the stop flag
+     * for a fresh generation, then dispatches a defer and Timer registered
+     * after quit without replaying the old one-shot Timer. */
+    new_timer = nx_event_add_timer(p.loop, 1, 0, 0, other_timer_cb, &p);
+    NX_REQUIRE(new_timer != NULL);
+    (void)nx_event_trigger(p.defer);
+    NX_CHECK_INT(nx_event_loop_run(p.loop), 2);
+    NX_CHECK_INT(p.old_hits, 1);
+    NX_CHECK_INT(p.other_hits, 1);
+    NX_CHECK_INT(p.defer_hits, 2);
+
+    nx_event_source_free(p.timer);
+    nx_event_source_free(p.defer);
+    nx_event_source_free(new_timer);
+    nx_event_free(p.loop);
+}
+
+
+static int periodic_to_one_shot_cb(nx_event_source *source, void *user)
+{
+    timer_probe *p = user;
+    p->old_hits++;
+    (void)nx_event_set_timer(source, 50, 0);
+    return NX_EVENT_CONTINUE;
+}
+
+static void nx_test_periodic_callback_rearm_cancels_old_cadence(void)
+{
+    timer_probe p;
+
+    memset(&p, 0, sizeof(p));
+    p.loop = nx_event_new();
+    NX_REQUIRE(p.loop != NULL);
+    p.timer = nx_event_add_timer(p.loop, 1, 1, -1, periodic_to_one_shot_cb, &p);
+    NX_REQUIRE(p.timer != NULL);
+    sleep_ms(3);
+    NX_CHECK_INT(nx_event_run(p.loop, 0), 1);
+    NX_CHECK_INT(p.old_hits, 1);
+
+    /* The callback replaced the periodic timer with a 50 ms one-shot. If the
+     * old 1 ms cadence were still installed, this 10 ms wait would produce
+     * more dispatches. */
+    sleep_ms(10);
+    NX_CHECK_INT(nx_event_run(p.loop, 0), 0);
+    NX_CHECK_INT(p.old_hits, 1);
+
+    nx_event_source_free(p.timer);
+    nx_event_free(p.loop);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -242,5 +310,7 @@ int main(void)
     NX_RUN(nx_test_io_frees_ready_timer);
     NX_RUN(nx_test_quit_keeps_ready_batch);
     NX_RUN(nx_test_run_after_quit_is_terminal);
+    NX_RUN(nx_test_quit_next_generation_dispatches_new_sources);
+    NX_RUN(nx_test_periodic_callback_rearm_cancels_old_cadence);
     NX_TEST_END();
 }

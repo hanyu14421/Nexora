@@ -32,8 +32,9 @@ Audited for issue #10 against the real `nx_event_add_timer()` /
 - `fuzz/event_timer.c`: one-shot, periodic coalescing, re-arm/free-recreate of a
   ready timer, IO callback deleting a ready timer, quit with ready timers and
   defer, and timerfd baseline.
-- `tests/integration/test_event_timer_reentry.c`: the same high-risk sequences
-  plus the post-quit terminal-run contract as deterministic regressions.
+- `tests/integration/test_event_timer_reentry.c`: the same high-risk sequences,
+  post-quit terminal-run behavior, dispatch of a fresh generation through
+  `nx_event_loop_run()`, and periodic-to-one-shot re-arm cancellation.
 - `tests/unit/test_nx_event.c`: existing one-shot rearm and old-ready
   suppression coverage.
 
