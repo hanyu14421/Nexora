@@ -148,6 +148,9 @@ jobs:
               artifact = root / "incoming" / f"nexora-main-{target}-fuzz"
               source = artifact / "corpus"
               if not source.is_dir():
+                  matches = sorted(p for p in artifact.rglob("corpus") if p.is_dir())
+                  source = matches[0] if matches else None
+              if source is None:
                   continue
               dest = out_root / "corpus" / target
               dest.mkdir(parents=True, exist_ok=True)
