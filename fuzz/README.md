@@ -52,6 +52,13 @@ as PID 1 or performs host-level lifecycle operations.
   endpoint must get a new generation; failures keep the old listener accepting;
   in-flight request descriptors survive reload; close removes paths and returns
   the fd count to baseline.
+- nx-fuzz-socket-unit: mode 0 feeds arbitrary bytes to the production
+  `nx_socket_unit_parse_file()` without binding; fixed modes cover a valid
+  minimal unit, empty/duplicate/too-many listeners, invalid MaxConnections and
+  Accept, unknown directive, and a parse-success/prepare-failure path whose
+  parent is a regular file. Successful prepare must create exactly one
+  listener, accept a client and remove its path on close; failed parse or
+  prepare must leave no listener or path.
 - nx-fuzz-ipc-command: exercises the production NXIPC command dispatcher with
   an in-memory manager and fail-closed shutdown/recovery callbacks. It never
   opens an IPC listener or executes lifecycle actions.
@@ -134,6 +141,7 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/tests/fuzz/nx-fuzz-fdholder-lease fuzz/corpus/fdholder-lease -max_len=128 -timeout=5
     ./build-fuzz/tests/fuzz/nx-fuzz-fdholder-dump fuzz/corpus/fdholder-dump -max_len=16 -timeout=5
     ./build-fuzz/tests/fuzz/nx-fuzz-socket-reload fuzz/corpus/socket-reload -max_len=4 -timeout=10
+    ./build-fuzz/tests/fuzz/nx-fuzz-socket-unit fuzz/corpus/socket-unit -max_len=2048 -timeout=10
 
 The `manager-tokens` corpus carries the S1-S15 contract seeds: empty/duplicate
 close, invalid generation, terminal-unacked close, ACK on pending/terminal,

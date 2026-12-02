@@ -32,6 +32,7 @@ fuzz_specs = [
   ['nx-fuzz-fdholder-lease', '../../fuzz/fdholder_lease.c', dep_activation, [inc_activation]],
   ['nx-fuzz-fdholder-dump', '../../fuzz/fdholder_dump.c', dep_activation, [inc_activation]],
   ['nx-fuzz-socket-reload', '../../fuzz/socket_reload.c', dep_activation, [inc_activation]],
+  ['nx-fuzz-socket-unit', '../../fuzz/socket_unit.c', dep_activation, [inc_activation]],
 ]
 
 foreach spec : fuzz_specs

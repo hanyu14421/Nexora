@@ -57,7 +57,7 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-manager-dependencies` | none | Prepared templates plus public Manager start/stop/restart/start_all and Graph/plan invariants | smoke-tested |
 | `nx-fuzz-runtime-load` | none | Isolated mixed `.service`/`.socket`/`.timer` directory through the full `nx_runtime_load()` transaction; closes without starting listeners or services | smoke-tested |
 | `nx-fuzz-runtime-reload` | none | Controlled fixed-endpoint reload: add/remove listener, malformed reject, unknown-service reject, cleanup | smoke-tested |
-| `nx-fuzz-socket-unit` | `nx-fuzz-socket-import` partial | Needs Socket Unit parse plus bind/ownership path | planned |
+| `nx-fuzz-socket-unit` | `nx_socket_unit_parse_file()`, `nx_activation_load_dir/prepare` | Arbitrary parser bytes without bind plus fixed safe Unix templates: valid, empty/duplicate/too-many listeners, invalid numeric/Accept, unknown directive, prepare failure; parse/prepare/accept/close and path cleanup | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-socket-reload` | `nx_activation_reload()` | Private temp-dir configs; no-change/add/remove/reorder/rebuild, delivery policy, duplicate address, bind/parse failure, in-flight request, failed-then-success, repeated cycles; reused fd/generation, removed fd close and path unlink, new generation on rebuild, old listener survival, path cleanup and FD count | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-socket-activation` | none | Controlled Unix listener, Accept=yes/no packet ownership, rearm, generation-checked backpressure, close ordering | smoke-tested |
 | `nx-fuzz-fdholder-wire` | `nx-fuzz-fdholder-wire` | Reuse | smoke-tested |
@@ -70,8 +70,8 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
 
 Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 config/dependency
-targets + 3 Manager targets + 4 runtime/socket targets + 2 fdholder targets = 28 binaries. Main builds only `nx-fuzz-system`.
-Remaining dedicated targets: 5 (socket unit, event source/dispatch/timer, timer unit).
+targets + 3 Manager targets + 5 runtime/socket targets + 2 fdholder targets = 29 binaries. Main builds only `nx-fuzz-system`.
+Remaining dedicated targets: 4 (event source/dispatch/timer, timer unit).
 
 ## Coverage added in this pass
 
@@ -217,16 +217,13 @@ Two reload defects were found and fixed:
 
 ## Next implementation order
 
-1. `nx-fuzz-socket-unit`: arbitrary parser inputs plus safe fixed bind paths;
-   assert failed parse leaves no partial listener, successful parse keeps one
-   owner, and duplicate/invalid addresses are rejected.
-2. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
+1. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
    `nx-fuzz-timer-unit`: exercise the real event loop and Manager observation
    path rather than constructing transition records directly.
-3. `nx-fuzz-system`: extend the existing operation stream with the remaining
+2. `nx-fuzz-system`: extend the existing operation stream with the remaining
    issue #10 invariants and remove synthetic internal records where a public
    Manager path is available.
-4. Fill the campaign columns and record Main/Deep runs only after the target
+3. Fill the campaign columns and record Main/Deep runs only after the target
    is smoke-tested.
 
 Manager process-exec lifecycle remains a deterministic seam: these targets
