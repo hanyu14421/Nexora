@@ -189,12 +189,28 @@ They must never invoke nx-init, reboot, poweroff, host mount operations,
 host cgroup migration or arbitrary service commands. Future integration
 targets must use explicit test seams and isolated process namespaces.
 
-## Integrated system target
+## Main/Deep campaign loop
 
-The current primary campaign is `nx-fuzz-system`, documented in
-`fuzz/SYSTEM-FUZZ.md`. The earlier 13 targets remain registered as legacy
-focused harnesses, but the active manual campaign is now concentrated on the
-integrated target: 20 minutes per run on main and 3 hours on
-`chatgpt-deep-ci`. Deep imports the canonical seed directory from main at
-campaign start. Campaign outputs are artifacts and are not automatically
-committed.
+Main runs a short regression campaign over every registered target: about
+20 minutes per target. The target/corpus registry is `fuzz/targets.tsv`; the
+local entry point is:
+
+    ./tools/fuzz-main.sh --configure --target nx-fuzz-event-timer --seconds 1200
+    ./tools/fuzz-main.sh --configure --target all --seconds 1200
+
+The GitHub workflow `.github/workflows/fuzz-main.yml` compiles all targets once
+in a unified `build` job, uploads `nexora-fuzz-binaries`, then fans out: each
+matrix job downloads the backend, imports the latest successful Main corpus
+bundle when one exists, and runs only its own binary for 20 minutes. This keeps
+one build definition while still isolating target execution.
+Campaign output is never committed back to Main or Deep.
+
+Deep's `fuzz-ci.yml` imports the latest successful `nexora-main-fuzz-corpus`
+bundle one-way at campaign start:
+
+    ./tools/fuzz-import-corpus.sh --run-id <fuzz-main-run-id> --repo hanyu14421/Nexora
+
+The import deduplicates seeds into the deep working tree; it never uploads,
+commits, or writes back to Main. Main is the only corpus producer, Deep only
+consumes it. A confirmed crash is preserved as an artifact and converted into a
+deterministic regression before promotion.

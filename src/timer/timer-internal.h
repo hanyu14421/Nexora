@@ -7,6 +7,10 @@
 
 #include "nexora/timer/timer.h"
 
+typedef uint64_t (*nx_timer_clock_hook)(clockid_t id);
+/* Test seam: production leaves this NULL. The system Fuzz scenario advances a
+ * virtual monotonic clock instead of sleeping for every timer expiry. */
+void nx_timer_set_clock_hook(nx_timer_clock_hook hook);
 uint64_t nx_timer_clock_us(clockid_t id);
 uint64_t nx_timer_now_mono_us(void);
 uint64_t nx_timer_now_boot_us(void);

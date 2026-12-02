@@ -56,6 +56,12 @@ void nx_mgr_tokens_job_terminal(nx_manager *mgr, uint64_t job_id, nx_error resul
 void nx_mgr_close_all_timer_producers_for_shutdown(nx_manager *mgr);
 nx_error nx_mgr_enqueue_stop(nx_manager *mgr, const char *name, bool release);
 nx_error nx_mgr_wait_jobs(nx_manager *mgr, unsigned timeout_ms);
+nx_error nx_mgr_wait_service_jobs(nx_manager *mgr, const char *name, unsigned timeout_ms,
+                                  uint64_t baseline_job_id);
+uint64_t nx_mgr_job_budget_ms(const nx_manager *mgr, const nx_job *job);
+bool nx_mgr_job_covers_service(const nx_job *job, size_t service_index);
+uint64_t nx_mgr_active_job_budget_ms(const nx_manager *mgr);
+uint64_t nx_mgr_service_job_budget_ms(const nx_manager *mgr, size_t service_index);
 bool nx_mgr_job_covers(const nx_manager *mgr, size_t service_index);
 bool nx_mgr_start_job_covers(const nx_manager *mgr, size_t service_index);
 nx_service *nx_mgr_find_service(nx_manager *mgr, const char *name);

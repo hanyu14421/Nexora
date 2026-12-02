@@ -139,7 +139,7 @@ static void nx_test_reload_partial_bind_failure_keeps_old_listener(void)
     char s0[384];
     char s1[384];
     char s2[384];
-    char body[768];
+    char body[1024];
     nx_runtime runtime;
 
     if (!nx_tmp_make(root, sizeof(root), "rt-reload-partial")) {

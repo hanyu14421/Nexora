@@ -38,8 +38,8 @@ static void check_failed_load_cleanup(const char *tag, const char *bad_root,
                                       const char *bad_log)
 {
     char good[256];
-    char state[256];
-    char control[320];
+    char state[320];
+    char control[384];
     nx_runtime runtime;
     nx_error err;
 

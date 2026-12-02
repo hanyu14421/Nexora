@@ -155,7 +155,7 @@ static void nx_test_prepare_failure_rolls_back_all_listeners(void)
     char dir[256];
     char s0[384];
     char s1[384];
-    char body[768];
+    char body[1024];
     nx_activation act;
 
     NX_CHECK(nx_tmp_make(dir, sizeof(dir), "sock-prepare-fail"));

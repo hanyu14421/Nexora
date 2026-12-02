@@ -428,10 +428,12 @@ nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool releas
 {
     nx_service *svc;
     nx_error err;
+    uint64_t baseline_job_id;
 
     if (mgr == NULL || name == NULL) {
         return NX_ERR_INVALID_ARGUMENT;
     }
+    baseline_job_id = mgr->job_seq;
     err = nx_mgr_stop_with_release_async(mgr, name, release);
     if (err != NX_OK || mgr->in_poll) {
         return err;
@@ -440,7 +442,7 @@ nx_error nx_mgr_stop_with_release(nx_manager *mgr, const char *name, bool releas
     if (svc != NULL && nx_lifecycle_state(&svc->life) == NX_SERVICE_STARTING) {
         return NX_OK; /* the target queue applies the stop after readiness */
     }
-    err = nx_mgr_wait_jobs(mgr, 0);
+    err = nx_mgr_wait_service_jobs(mgr, name, 0, baseline_job_id);
     if (err == NX_ERR_TIMEOUT) {
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
                        "stop of '%s' timed out in job queue", name);

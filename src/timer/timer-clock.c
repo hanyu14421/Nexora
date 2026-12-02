@@ -27,10 +27,20 @@ static uint64_t seconds_to_us_sat(int64_t seconds)
     return (uint64_t)seconds * 1000000ULL;
 }
 
+static nx_timer_clock_hook g_clock_hook;
+
+void nx_timer_set_clock_hook(nx_timer_clock_hook hook)
+{
+    g_clock_hook = hook;
+}
+
 uint64_t nx_timer_clock_us(clockid_t id)
 {
     struct timespec ts;
 
+    if (g_clock_hook != NULL) {
+        return g_clock_hook(id);
+    }
     if (clock_gettime(id, &ts) != 0 || ts.tv_sec < 0) {
         return 0;
     }

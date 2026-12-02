@@ -222,7 +222,12 @@ nx_error nx_manager_start_from(nx_manager *mgr, const char *name,
 {
     nx_error err;
     nx_service_state state;
+    uint64_t baseline_job_id;
 
+    if (mgr == NULL || name == NULL) {
+        return NX_ERR_INVALID_ARGUMENT;
+    }
+    baseline_job_id = mgr->job_seq;
     err = start_async_internal(mgr, name, source, false);
     if (err != NX_OK || mgr->in_poll) {
         return err;
@@ -230,7 +235,7 @@ nx_error nx_manager_start_from(nx_manager *mgr, const char *name,
     if (nx_manager_state(mgr, name) == NX_SERVICE_STOPPING) {
         return NX_OK; /* queued behind the in-flight stop */
     }
-    err = nx_mgr_wait_jobs(mgr, 0);
+    err = nx_mgr_wait_service_jobs(mgr, name, 0, baseline_job_id);
     if (err == NX_ERR_TIMEOUT) {
         (void)snprintf(mgr->last_error, sizeof(mgr->last_error),
                        "start of '%s' timed out in job queue", name);

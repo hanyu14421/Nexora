@@ -2,14 +2,12 @@
 
 Baseline audited for issue #10.
 
-- `main` at `b338c86`: one integrated target, `nx-fuzz-system`, with canonical
-  corpus `fuzz/corpus/system` and a 20-minute manual campaign.
-- `chatgpt-deep-ci` at `4285f6a`: the same integrated target plus the 13 legacy
-  focused targets under `fuzz/`, all registered by `tests/fuzz/meson.build`.
-  The Deep campaign runs `nx-fuzz-system` for 3 hours and imports the main
-  corpus one way.
-- There is no separate “Fuzz 2.0” branch. Main owns the canonical system corpus;
-  Deep owns the longer campaign and the legacy focused harnesses.
+- `main`: 32 registered targets, one unified build and a 20-minute-per-target
+  campaign; `nx-fuzz-system` is the stage-2b system scenario target.
+- `chatgpt-deep-ci`: the same target set with a 3-hour selected-target campaign
+  and one-way import of the Main corpus bundle.
+- Main owns the canonical corpus bundle; Deep owns the longer campaign. There
+  is no separate “Fuzz 2.0” branch.
 
 Status terms follow issue #10: `planned`, `implemented`, `smoke-tested`,
 `campaign-tested`.
@@ -31,7 +29,7 @@ Status terms follow issue #10: `planned`, `implemented`, `smoke-tested`,
 | `nx-fuzz-recovery-requests` | `nx_runtime_request_recovery()` | Admission-gate state combinations | smoke-tested |
 | `nx-fuzz-manager-tokens` | Manager Timer-producer/token registry | Register/close/ACK/generation/job log | smoke-tested |
 | `nx-fuzz-manager-policy` | Restart policy and start-limit accounting | Exit and clock samples | smoke-tested |
-| `nx-fuzz-system` | Socket activation, nx-event, Manager token ledger, lifecycle, event bus and Timer transitions | Bounded structured operation sequence | smoke-tested; campaign path exists on both branches |
+| `nx-fuzz-system` | `nx_manager_load_dir()`; real Units/children; real Unix listener + nx-event; `OnActiveSec` Timer with injected clock; real FD Holder store/retrieve/list/getdump/delete; external SIGTERM fault; conditional PID/NET/MNT namespace probe; FD ledger | Bounded System operation sequence | stage-2b implemented; smoke-tested |
 
 These targets are useful coverage, but `lifecycle`, `timer-transitions`,
 `event-bus`, `ipc-command`, `socket-import`, `manager-tokens` and
@@ -67,13 +65,13 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-event-dispatch` | `nx_event_add_io()`/`nx_event_add_defer()`, `nx_event_run()`, `nx_activation_attach_event()` | IO callback frees self/other, adds a source, reuses the same numeric fd, consumes repeated readiness; defer callback frees self/other and recycles its slot; real listener close/rebind inside callback | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-event-timer` | `nx_event_add_timer()`, `nx_event_run()`, `nx_event_set_timer()` | One-shot/periodic, kernel-expiration coalescing, ready-batch re-arm and free, IO deletion, quit with ready timers/defer, timerfd baseline | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-timer-unit` | `nx_timers_load_dir()`, `nx_timers_start()`, `nx_timers_poll_async()` with real Manager | Fixed OnBoot/OnActive/OnUnitActive/Calendar fixtures, one due event per poll, two due timers, stop/restart; no internal runtime writes | implemented; GCC ASan/UBSan driver only |
-| `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
+| `nx-fuzz-system` | `nx-fuzz-system` | Stage 2b uses real Manager, child processes, Unix listener + nx-event, Timer with injected clock, FD Holder round trip, external signal faults and conditional namespace probe; kernel cgroup proof remains | implemented / smoke-tested |
 
-Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 config/dependency
-targets + 3 Manager targets + 5 runtime/socket targets + 2 fdholder targets +
-2 event targets + 1 timer-unit target = 32 binaries. Main builds only
-`nx-fuzz-system`. Remaining work: Clang libFuzzer campaigns and campaign
-columns for the new targets.
+Current target set: 32 binaries on both Main and Deep. Main compiles them once
+through the unified fuzz backend and runs each for 20 minutes; Deep imports the
+Main corpus bundle and can run a selected target for 3 hours. Remaining work:
+stage-3 process/namespace isolation and
+campaign evidence columns for the newer targets.
 
 ## Coverage added in this pass
 

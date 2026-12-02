@@ -161,7 +161,7 @@ meson test -C build --print-errorlogs
 build/
 ├── bin/      仅安装的 5 个发布程序和 poweroff/reboot/halt/shutdown 别名
 ├── tools/    非安装的模块诊断前端与测试包装（nx-manager、nx-fdholder、nx-log、nx-envinfo 等）
-├── tests/    unit/、integration/、scenario/、helpers/；fuzz/ 仅 -Dfuzzers=true
+├── tests/    unit/、integration/、scenario/、helpers/
 └── meson-info/  meson-private/  *.p/
 ```
 
@@ -357,7 +357,6 @@ src/                  各模块实现
 tests/
   unit/               单元测试
   integration/        集成与真实环境行为测试
-  fuzz/               opt-in libFuzzer 目标与 corpus
   fixtures/           固定测试证据
 docs/                 设计、语义、证据与限制说明
 tools/                开发和质量检查脚本
@@ -387,13 +386,3 @@ tools/                开发和质量检查脚本
 ---
 
 Nexora 仍处于持续开发阶段。功能支持范围、配置语义和未实现项目以仓库中的代码、测试及设计文档为准。
-
-
-## Fuzz 构建
-
-Fuzz target 是 opt-in 且只支持 Clang：
-
-    CC=clang meson setup build-fuzz --buildtype=debug -Dtests=false -Dfuzzers=true -Db_lto=false
-    meson compile -C build-fuzz
-
-同时需 `b_lto=false` 与 `b_sanitize=none`，因为 Fuzz 目标自行启用 ASan/UBSan。

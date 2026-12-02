@@ -20,19 +20,6 @@ optimised = buildtype == 'release' or buildtype == 'debugoptimized' or buildtype
 linux = host_machine.system() == 'linux'
 gcc_or_clang = cc.get_id() == 'gcc' or cc.get_id() == 'clang'
 
-fuzzers = get_option('fuzzers')
-if fuzzers
-  if cc.get_id() != 'clang'
-    error('fuzzers=true requires Clang with libFuzzer support')
-  endif
-  if get_option('b_lto')
-    error('configure fuzz builds with -Db_lto=false')
-  endif
-  if get_option('b_sanitize') != 'none'
-    error('do not combine fuzzers=true with b_sanitize; the fuzz build enables ASan+UBSan itself')
-  endif
-endif
-
 warnings = [
   '-Wall', '-Wextra', '-Wpedantic', '-Wshadow', '-Wstrict-prototypes',
   '-Wmissing-prototypes', '-Wvla', '-Wpointer-arith', '-Wformat=2',
@@ -77,10 +64,17 @@ if gcc_or_clang
     project_args += ['-D_FORTIFY_SOURCE=2']
   endif
 endif
-add_project_arguments(project_args, language: 'c')
-add_project_arguments(['-D_POSIX_C_SOURCE=200809L'], language: 'c')
-
+fuzzers = get_option('fuzzers')
 if fuzzers
+  if cc.get_id() != 'clang'
+    error('fuzzers=true requires Clang with libFuzzer support')
+  endif
+  if get_option('b_lto')
+    error('configure fuzz builds with -Db_lto=false')
+  endif
+  if get_option('b_sanitize') != 'none'
+    error('do not combine fuzzers=true with b_sanitize; the fuzz build enables ASan+UBSan itself')
+  endif
   # Instrument production libraries as well as harness translation units.
   # fuzzer-no-link avoids a second libFuzzer main in normal executables.
   add_project_arguments(
@@ -89,6 +83,9 @@ if fuzzers
   )
   add_project_link_arguments(['-fsanitize=address,undefined'], language: 'c')
 endif
+
+add_project_arguments(project_args, language: 'c')
+add_project_arguments(['-D_POSIX_C_SOURCE=200809L'], language: 'c')
 
 inc_root = include_directories('include')
 inc_activation = include_directories('src/activation')
@@ -215,6 +212,7 @@ lib_service = static_library(
     'src/service/scheduler.c',
     'src/service/manager-plan.c',
     'src/service/job.c',
+    'src/service/job-wait.c',
     'src/service/manager-token.c',
     'src/service/manager-token-ops.c',
     'src/service/manager-process.c',
@@ -367,9 +365,9 @@ if get_option('tests')
   subdir('tests')
 endif
 
-if fuzzers
+if get_option('fuzzers')
   if not fs.is_dir('fuzz') or not fs.is_dir('tests/fuzz')
-    error('fuzzers=true but this tree has no fuzz harness directory')
+    error('fuzzers=true requires fuzz/ and tests/fuzz/ directories')
   endif
   subdir('tests/fuzz')
 endif
