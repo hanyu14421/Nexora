@@ -1,10 +1,15 @@
 # Nexora System Fuzz
 
-nx-fuzz-system is the stage-1 system scenario target. One libFuzzer input is
-decoded into a bounded operation sequence over the production Service Manager:
+nx-fuzz-system is the stage-2a system scenario target. One libFuzzer input is
+decoded into a bounded operation sequence over the production Service Manager
+and Socket Activation:
 
 - `START(a)`, `STOP(a)`, `START(b)`, `STOP(b)`, poll, state query and invariant
   check;
+- a real Unix-listener socket Unit is loaded through
+  `nx_activation_load_dir()`, bound by `nx_activation_prepare()`, attached to a
+  real `nx_event` loop, connected by a client, and delivered through
+  `nx_manager_start_activation()`;
 - two real Unit files are created in a private temporary directory and loaded
   through `nx_manager_load_dir()`;
 - `b.service` has `Requires=a.service` and `After=a.service`, so start/stop
@@ -21,11 +26,15 @@ The target checks:
 - stopping `a` also stops `b` through reverse `Requires` propagation;
 - `b` cannot be RUNNING while required `a` is not RUNNING;
 - state queries are pure;
-- shutdown leaves both Units STOPPED and no child process behind.
+- socket readiness reaches the activation callback, starts the service and
+  re-arms the listener;
+- shutdown leaves all Units STOPPED, removes the socket path and no child
+  process behind.
 
-This is still an in-process stage. Socket Activation, nx-event, FD Holder,
-Timer, namespaces and concurrent scheduling are not yet integrated. Do not
-describe it as full-system or exhaustive coverage.
+This is still an in-process stage. FD Holder, Timer, namespaces and concurrent
+scheduling are not yet integrated. Socket Activation reaches nx-event and the
+Manager; Timer is the next Stage 2 batch. Do not describe it as full-system or
+exhaustive coverage.
 
 ## Build
 
