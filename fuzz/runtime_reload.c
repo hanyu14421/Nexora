@@ -66,6 +66,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     char control[sizeof(dir) + 16];
     char s0[sizeof(dir) + 16];
     char s1[sizeof(dir) + 16];
+    char s2[sizeof(dir) + 16];
     char body[768];
     nx_runtime runtime;
     nx_error err;
@@ -79,6 +80,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     (void)snprintf(control, sizeof(control), "%s/control.sock", dir);
     (void)snprintf(s0, sizeof(s0), "%s/s0.sock", dir);
     (void)snprintf(s1, sizeof(s1), "%s/s1.sock", dir);
+    (void)snprintf(s2, sizeof(s2), "%s/s2.sock", dir);
     (void)mkdir(state, 0700);
 
     if (write_text(dir, "app.service",
@@ -101,7 +103,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         return 0;
     }
 
-    mode = data[0] % 5u;
+    mode = data[0] % 6u;
     expect_ok = true;
     expect_sockets = 1;
     switch (mode) {
@@ -123,13 +125,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         (void)snprintf(body, sizeof(body), "[Socket]\nListenStream=\n");
         expect_ok = false;
         break;
-    default: /* service link structural change is rejected by reload */
+    case 4: /* service link structural change is rejected by reload */
         (void)snprintf(body, sizeof(body),
                        "[Socket]\nListenStream=%s\nService=missing\n", s0);
         expect_ok = false;
         break;
+    default: /* one of several new listeners fails to bind */
+        (void)snprintf(body, sizeof(body),
+                       "[Socket]\nListenStream=%s\nListenStream=%s\n"
+                       "ListenStream=%s\nService=app\n", s0, s1, s2);
+        expect_ok = false;
+        break;
     }
 
+    if (mode == 5u) {
+        (void)mkdir(s2, 0700);
+    }
     if (remove_unit) {
         remove_file(dir, "app.socket");
     } else if (write_socket(dir, body) != 0) {
@@ -142,6 +153,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (expect_ok) __builtin_trap();
         if (runtime.activation.socket_count != 1) __builtin_trap();
         if (access(s0, F_OK) != 0) __builtin_trap();
+        if (access(s1, F_OK) == 0) __builtin_trap();
+        if (nx_runtime_reload_sockets(&runtime) != NX_OK) __builtin_trap();
+        if (runtime.activation.socket_count != 1) __builtin_trap();
     } else {
         if (!expect_ok) __builtin_trap();
         if (runtime.activation.socket_count != expect_sockets) __builtin_trap();
@@ -150,6 +164,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (expect_sockets > 1 && access(s1, F_OK) != 0) __builtin_trap();
     }
 
+    if (mode == 5u) {
+        (void)rmdir(s2);
+    }
     if (nx_runtime_stop(&runtime) != NX_OK) __builtin_trap();
     nx_runtime_close(&runtime);
     if (runtime.loaded) __builtin_trap();

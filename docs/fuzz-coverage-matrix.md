@@ -171,9 +171,19 @@ unchanged. Full suite: 111 passed, 1 skipped.
 
 `nx-fuzz-runtime-reload` uses only fixed endpoint paths inside its private
 directory. The input selects one controlled transition: unchanged, add a second
-listener, remove the socket unit, malformed config, or unknown service. It
-asserts success/failure, listener count, old-path retention on rejection, and
-unlink after close. A ten-second smoke run completed 8,736 executions.
+listener, remove the socket unit, malformed config, unknown service, or a
+three-listener reload whose last endpoint is blocked by a directory. It asserts
+success/failure, listener count, old-path retention on rejection, cleanup of
+partially bound new listeners, and unlink after close.
+
+`tests/integration/test_runtime_reload.c` additionally verifies:
+
+- a reload that adds three listeners but fails on the third retains the old
+  listener, unlinks the first newly bound listener, and succeeds after the bind
+  obstacle is removed;
+- repeated malformed and unknown-service reloads keep the live listener and
+  leave the process FD count unchanged across 50 retries;
+- parse/link probe failures do not replace or unlink the old listener set.
 
 Two reload defects were found and fixed:
 

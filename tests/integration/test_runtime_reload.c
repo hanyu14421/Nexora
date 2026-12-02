@@ -3,6 +3,7 @@
 #include "harness.h"
 #include "tempdir.h"
 
+#include <dirent.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -113,9 +114,142 @@ static void nx_test_reload_add_reject_and_cleanup(void)
     NX_CHECK(!exists(s1));
 }
 
+
+static int open_fd_count(void)
+{
+    DIR *dir = opendir("/proc/self/fd");
+    struct dirent *entry;
+    int count = 0;
+
+    if (dir == NULL) return -1;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) {
+            count++;
+        }
+    }
+    (void)closedir(dir);
+    return count;
+}
+
+static void nx_test_reload_partial_bind_failure_keeps_old_listener(void)
+{
+    char root[256];
+    char state[320];
+    char control[384];
+    char s0[384];
+    char s1[384];
+    char s2[384];
+    char body[768];
+    nx_runtime runtime;
+
+    if (!nx_tmp_make(root, sizeof(root), "rt-reload-partial")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    (void)snprintf(control, sizeof(control), "%s/control.sock", state);
+    (void)snprintf(s0, sizeof(s0), "%s/s0.sock", root);
+    (void)snprintf(s1, sizeof(s1), "%s/s1.sock", root);
+    (void)snprintf(s2, sizeof(s2), "%s/s2.sock", root);
+    (void)mkdir(state, 0700);
+    NX_CHECK(write_service(root));
+    socket_body(body, sizeof(body), root, "");
+    NX_CHECK(write_socket(root, body));
+
+    nx_runtime_init(&runtime);
+    NX_CHECK_INT(nx_runtime_load(&runtime, root, state, "none", control), NX_OK);
+    NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
+    NX_CHECK_INT(runtime.activation.socket_count, 1);
+    NX_CHECK(exists(s0));
+
+    /* s1 would bind, s2 is a directory and must fail: the whole reload
+     * transaction has to roll back to the original single listener. */
+    (void)snprintf(body, sizeof(body),
+                   "[Socket]\nListenStream=%s/s0.sock\nListenStream=%s/s1.sock\n"
+                   "ListenStream=%s/s2.sock\nService=app\n", root, root, root);
+    NX_CHECK(write_socket(root, body));
+    NX_CHECK(mkdir(s2, 0700) == 0);
+    NX_CHECK(nx_runtime_reload_sockets(&runtime) != NX_OK);
+    NX_CHECK_INT(runtime.activation.socket_count, 1);
+    NX_CHECK(exists(s0));
+    NX_CHECK(!exists(s1));
+    NX_CHECK(exists(s2));
+
+    /* Recover after removing the bind obstacle. */
+    NX_CHECK(rmdir(s2) == 0);
+    NX_CHECK_INT(nx_runtime_reload_sockets(&runtime), NX_OK);
+    NX_CHECK_INT(runtime.activation.socket_count, 3);
+    NX_CHECK(exists(s0));
+    NX_CHECK(exists(s1));
+    NX_CHECK(exists(s2));
+
+    NX_CHECK_INT(nx_runtime_stop(&runtime), NX_OK);
+    nx_runtime_close(&runtime);
+    NX_CHECK(!exists(s0));
+    NX_CHECK(!exists(s1));
+}
+
+static void nx_test_reload_probe_cleanup_keeps_old_and_fds(void)
+{
+    char root[256];
+    char state[320];
+    char control[384];
+    char s0[384];
+    char body[768];
+    nx_runtime runtime;
+    int before;
+    int after;
+
+    if (!nx_tmp_make(root, sizeof(root), "rt-reload-probe")) {
+        NX_CHECK(false);
+        return;
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", root);
+    (void)snprintf(control, sizeof(control), "%s/control.sock", state);
+    (void)snprintf(s0, sizeof(s0), "%s/s0.sock", root);
+    (void)mkdir(state, 0700);
+    NX_CHECK(write_service(root));
+    socket_body(body, sizeof(body), root, "");
+    NX_CHECK(write_socket(root, body));
+
+    nx_runtime_init(&runtime);
+    NX_CHECK_INT(nx_runtime_load(&runtime, root, state, "none", control), NX_OK);
+    NX_CHECK_INT(nx_runtime_start(&runtime), NX_OK);
+    NX_CHECK_INT(runtime.activation.socket_count, 1);
+
+    for (int i = 0; i < 3; i++) {
+        NX_CHECK(write_socket(root, "[Socket]\nListenStream=\n"));
+        NX_CHECK(nx_runtime_reload_sockets(&runtime) != NX_OK);
+        NX_CHECK_INT(runtime.activation.socket_count, 1);
+        NX_CHECK(exists(s0));
+    }
+    before = open_fd_count();
+    for (int i = 0; i < 50; i++) {
+        NX_CHECK(write_socket(root, "[Socket]\nListenStream=\n"));
+        NX_CHECK(nx_runtime_reload_sockets(&runtime) != NX_OK);
+        NX_CHECK_INT(runtime.activation.socket_count, 1);
+        NX_CHECK(exists(s0));
+
+        (void)snprintf(body, sizeof(body),
+                       "[Socket]\nListenStream=%s/s0.sock\nService=missing\n", root);
+        NX_CHECK(write_socket(root, body));
+        NX_CHECK(nx_runtime_reload_sockets(&runtime) != NX_OK);
+        NX_CHECK_INT(runtime.activation.socket_count, 1);
+        NX_CHECK(exists(s0));
+    }
+    after = open_fd_count();
+    NX_CHECK(before >= 0 && after == before);
+
+    NX_CHECK_INT(nx_runtime_stop(&runtime), NX_OK);
+    nx_runtime_close(&runtime);
+    NX_CHECK(!exists(s0));
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
     NX_RUN(nx_test_reload_add_reject_and_cleanup);
+    NX_RUN(nx_test_reload_partial_bind_failure_keeps_old_listener);
+    NX_RUN(nx_test_reload_probe_cleanup_keeps_old_and_fds);
     NX_TEST_END();
 }
