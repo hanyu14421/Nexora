@@ -1,7 +1,7 @@
 # libFuzzer harnesses are verification programs, not product or dev-tool
 # output. Keep them under tests/fuzz and preserve the target names used by the
 # manual Fuzz workflows.
-fuzz_args = ['-fsanitize=fuzzer,address,undefined', '-fno-omit-frame-pointer']
+fuzz_args = ['-fsanitize=fuzzer' + fuzz_sanitize_suffix, '-fno-omit-frame-pointer']
 
 fuzz_specs = [
   ['nx-fuzz-system', '../../fuzz/system_sequence.c', [dep_activation, dep_timer], [inc_activation, inc_service, inc_timer]],

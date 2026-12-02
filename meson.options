@@ -8,3 +8,7 @@ option('install_shutdown_aliases', type: 'boolean', value: false,
        description: 'Install poweroff/reboot/halt/shutdown symlinks to nx')
 option('fuzzers', type: 'boolean', value: false,
        description: 'Build opt-in libFuzzer targets (Clang only)')
+option('fuzz_sanitizers', type: 'combo',
+       choices: ['address,undefined', 'undefined', 'none'],
+       value: 'address,undefined',
+       description: 'Sanitizers for fuzz builds; use undefined or none on 39-bit VA ARM kernels')

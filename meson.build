@@ -77,11 +77,25 @@ if fuzzers
   endif
   # Instrument production libraries as well as harness translation units.
   # fuzzer-no-link avoids a second libFuzzer main in normal executables.
+  # AArch64 kernels with a 39-bit user VA cannot map ASan's 4 TiB shadow;
+  # allow UBSan-only or sanitizer-free fuzz builds there.
+  fuzz_sanitizers = get_option('fuzz_sanitizers')
+  if fuzz_sanitizers == 'none'
+    fuzz_compile_sanitizers = ['-fsanitize=fuzzer-no-link']
+    fuzz_link_sanitizers = []
+    fuzz_sanitize_suffix = ''
+  else
+    fuzz_compile_sanitizers = ['-fsanitize=fuzzer-no-link,' + fuzz_sanitizers]
+    fuzz_link_sanitizers = ['-fsanitize=' + fuzz_sanitizers]
+    fuzz_sanitize_suffix = ',' + fuzz_sanitizers
+  endif
   add_project_arguments(
-    ['-fsanitize=fuzzer-no-link,address,undefined', '-fno-omit-frame-pointer'],
+    fuzz_compile_sanitizers + ['-fno-omit-frame-pointer'],
     language: 'c',
   )
-  add_project_link_arguments(['-fsanitize=address,undefined'], language: 'c')
+  if fuzz_link_sanitizers.length() > 0
+    add_project_link_arguments(fuzz_link_sanitizers, language: 'c')
+  endif
 endif
 
 add_project_arguments(project_args, language: 'c')

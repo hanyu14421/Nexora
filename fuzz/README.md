@@ -131,6 +131,11 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
       -Dnx_werror=true
     meson compile -C build-fuzz
 
+On AArch64 kernels with a 39-bit user virtual address space, ASan cannot
+map its 4 TiB shadow. Use `-Dfuzz_sanitizers=undefined` for UBSan-only
+fuzzing, or `-Dfuzz_sanitizers=none` for libFuzzer without a sanitizer.
+Keep the default `address,undefined` on 48-bit kernels and CI.
+
 ## Run
 
     ./build-fuzz/tests/fuzz/nx-fuzz-unit fuzz/corpus/unit -max_len=32768 -timeout=5
