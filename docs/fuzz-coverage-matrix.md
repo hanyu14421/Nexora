@@ -59,7 +59,7 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-runtime-reload` | none | Controlled fixed-endpoint reload: add/remove listener, malformed reject, unknown-service reject, cleanup | smoke-tested |
 | `nx-fuzz-socket-unit` | `nx-fuzz-socket-import` partial | Needs Socket Unit parse plus bind/ownership path | planned |
 | `nx-fuzz-socket-reload` | none | Needs live listener reload and old-resource cleanup | planned |
-| `nx-fuzz-socket-activation` | none | Needs listener event to activation request path | planned |
+| `nx-fuzz-socket-activation` | none | Controlled Unix listener, Accept=yes/no packet ownership, rearm, generation-checked backpressure, close ordering | smoke-tested |
 | `nx-fuzz-fdholder-wire` | `nx-fuzz-fdholder-wire` | Reuse | smoke-tested |
 | `nx-fuzz-fdholder-dump` | none | Needs bounded SetDump/GetDump state machine | planned |
 | `nx-fuzz-fdholder-lease` | none | Needs Lease/ACK/TTL/disconnect state machine | planned |
@@ -70,8 +70,8 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
 
 Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 config/dependency
-targets + 3 Manager targets + 2 runtime targets = 24 binaries. Main builds only `nx-fuzz-system`.
-Remaining dedicated targets: 9.
+targets + 3 Manager targets + 3 runtime/socket targets = 25 binaries. Main builds only `nx-fuzz-system`.
+Remaining dedicated targets: 8.
 
 ## Coverage added in this pass
 
@@ -184,6 +184,25 @@ partially bound new listeners, and unlink after close.
 - repeated malformed and unknown-service reloads keep the live listener and
   leave the process FD count unchanged across 50 retries;
 - parse/link probe failures do not replace or unlink the old listener set.
+
+`tests/integration/test_socket_ownership.c` starts the Socket group with
+public activation APIs only:
+
+- a SERVICE packet owns duplicated listener fds; a CONNECTION packet owns the
+  accepted fd; packet close is idempotent and leaves no fd owned by the packet;
+- `nx_activation_prepare()` with one good and one blocked endpoint binds
+  nothing permanently: the good path is unlinked, `socket_count` returns to 0,
+  and prepare succeeds after the obstacle is removed;
+- reload gives the retained/replacement endpoint a new generation; stale
+  backpressure control returns `NX_ERR_CONFLICT`, current generation succeeds;
+- 50 prepare/connect/wait/packet-close/activation-close cycles leave the FD
+  count unchanged.
+
+`nx-fuzz-socket-activation` uses private Unix paths and only lets input choose
+Accept mode, one/two endpoints, one/two clients and close ordering. It asserts
+packet kind/fd count/CLOEXEC, generation-checked backpressure, idempotent close,
+path cleanup and FD count. The target was swept across all 24 mode combinations
+with ASan/UBSan; 112 tests pass, 1 skipped.
 
 Two reload defects were found and fixed:
 

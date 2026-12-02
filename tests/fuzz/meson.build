@@ -28,6 +28,7 @@ fuzz_specs = [
   ['nx-fuzz-manager-dependencies', '../../fuzz/manager_dependencies.c', dep_service, []],
   ['nx-fuzz-runtime-load', '../../fuzz/runtime_load.c', dep_runtime, [inc_runtime]],
   ['nx-fuzz-runtime-reload', '../../fuzz/runtime_reload.c', dep_runtime, [inc_runtime]],
+  ['nx-fuzz-socket-activation', '../../fuzz/socket_activation.c', dep_activation, [inc_activation]],
 ]
 
 foreach spec : fuzz_specs
