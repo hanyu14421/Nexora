@@ -55,6 +55,7 @@ integration_specs = [
   ['test_runtime_faults', 'test_runtime_faults.c', [dep_runtime], [], []],
   ['test_runtime_load_rollback', 'test_runtime_load_rollback.c', [dep_runtime], [], []],
   ['test_runtime_reload', 'test_runtime_reload.c', [dep_runtime], [], []],
+  ['test_socket_ownership', 'test_socket_ownership.c', [dep_activation], [], []],
 
   ['test_phase_e5', 'test_phase_e5.c', [dep_runtime], [], []],
   ['test_socket_exec', 'test_socket_exec.c', [dep_runtime], [], []],
