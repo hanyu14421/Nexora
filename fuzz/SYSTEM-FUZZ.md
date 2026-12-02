@@ -43,15 +43,17 @@ Use the dedicated Clang build directory; do not reuse a normal build tree:
     ./build-fuzz/tests/fuzz/nx-fuzz-system fuzz/corpus/system \
       -max_len=4096 -timeout=5 -rss_limit_mb=2048
 
-Main uses a 20-minute campaign. The Deep workflow uses a 3-hour campaign.
-Each campaign records its tested commit SHA and uploads corpus/crash evidence.
+Main runs a short 20-minute-per-target campaign across all registered targets;
+`nx-fuzz-system` is one entry in `fuzz/targets.tsv`. The Deep workflow keeps its
+separate 3-hour budget. Each campaign records its tested commit SHA and uploads
+corpus/crash evidence.
 
 ## Corpus direction
 
-The canonical seed set is main:fuzz/corpus/system. Deep fetches this
-directory from main at campaign start; corpus data is never merged back from
-Deep to main. Campaign-generated inputs are uploaded as workflow artifacts,
-not committed automatically. Review a candidate seed, replay it against the
-target, then promote it into main:fuzz/corpus/system; the next Deep run will
-consume it. Crash artifacts must be preserved and converted into deterministic
-regression tests after a bug is confirmed.
+The canonical seed set is produced by Main and imported one-way by Deep through
+`tools/fuzz-import-corpus.sh`; Deep never writes corpus changes back to Main.
+Campaign-generated inputs are uploaded as workflow artifacts, not committed
+automatically. Review a candidate seed, replay it against the target, then
+promote it into the matching `fuzz/corpus/<target>` directory; the next Deep
+run will consume the Main bundle. Crash artifacts must be preserved and converted
+into deterministic regression tests after a bug is confirmed.

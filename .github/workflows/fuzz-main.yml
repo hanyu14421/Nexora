@@ -1,7 +1,8 @@
 name: fuzz-main
 
-# Short regression-oriented campaign. New corpus entries are artifacts only;
-# CI never commits random campaign output back into the source branch.
+# Short regression-oriented campaign: every target gets about 20 minutes.
+# The workflow uploads per-target evidence plus one canonical corpus bundle.
+# It never commits campaign output and never runs the Deep 3-hour budget.
 on:
   workflow_dispatch:
     inputs:
@@ -9,6 +10,11 @@ on:
         description: "Branch, tag, or commit SHA to fuzz"
         required: true
         default: "main"
+        type: string
+      seed_run_id:
+        description: "Optional prior fuzz-main run ID whose corpus bundle to import"
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -20,10 +26,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  system-fuzz:
-    name: nx-fuzz-system / 20-minute regression campaign
+  prepare:
+    name: Build target matrix
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - id: matrix
+        run: echo "matrix=$(python3 tools/fuzz-matrix.py)" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    name: ${{ matrix.target }} / 20-minute campaign
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - name: Checkout requested ref
         uses: actions/checkout@v4
@@ -40,57 +64,107 @@ jobs:
           pipx install meson || pipx upgrade meson
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Configure dedicated Fuzz build
+      - name: Import prior Main corpus bundle
+        if: inputs.seed_run_id != ''
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          CC=clang meson setup build-fuzz \
-            --buildtype=debug -Dtests=false -Dfuzzers=true \
-            -Db_lto=false -Dnx_werror=true
+          ./tools/fuzz-import-corpus.sh \
+            --run-id "${{ inputs.seed_run_id }}" \
+            --repo "${{ github.repository }}"
 
-      - name: Build the integrated target
-        run: meson compile -C build-fuzz -j2 nx-fuzz-system
-
-      - name: Download first-round raw corpus
-        uses: actions/download-artifact@v4
-        with:
-          name: nexora-main-system-fuzz
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          repository: ${{ github.repository }}
-          run-id: 46678334338
-          path: evidence/first-round
-
-      - name: Run 20-minute campaign from first-round corpus
+      - name: Build and run short campaign
         shell: bash
         env:
           ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
           set -euo pipefail
-          test -d evidence/first-round/corpus/system
-          mkdir -p evidence/corpus/system evidence/fuzz-artifacts
-          cp -R fuzz/corpus/system/. evidence/corpus/system/
-          cp -R evidence/first-round/corpus/system/. evidence/corpus/system/
-          {
-            echo "commit=$(git rev-parse HEAD)"
-            echo "clang=$(clang --version | head -n 1)"
-            echo "kernel=$(uname -sr)"
-            echo "target=nx-fuzz-system"
-            echo "budget_seconds=1200"
-            echo "seed_source_run=46678334338"
-            echo "seed_source_commit=2d8aa68b0072cc8f27f0ce9bdf2fe0fcc6d1f71a"
-            echo "seed_source=first-round raw corpus; not merge-minimized"
-            echo "seed_file_count=$(find evidence/first-round/corpus/system -type f | wc -l)"
-          } > evidence/metadata.txt
-          ./build-fuzz/tests/fuzz/nx-fuzz-system evidence/corpus/system \
-            -max_len=4096 -timeout=5 -rss_limit_mb=2048 \
-            -max_total_time=1200 -print_final_stats=1 \
-            -artifact_prefix=evidence/fuzz-artifacts/
+          ./tools/fuzz-main.sh \
+            --configure \
+            --target "${{ matrix.target }}" \
+            --seconds 1200 \
+            --out "$GITHUB_WORKSPACE/evidence/fuzz-main"
 
-      - name: Upload corpus and crash evidence
+      - name: Upload per-target corpus and crash evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nexora-main-system-fuzz
-          path: evidence/
+          name: nexora-main-${{ matrix.target }}-fuzz
+          path: evidence/fuzz-main/${{ matrix.target }}/
           if-no-files-found: warn
+          retention-days: 14
+
+  bundle:
+    name: Bundle canonical Main corpus
+    needs: fuzz
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Download all per-target evidence
+        uses: actions/download-artifact@v4
+        with:
+          pattern: nexora-main-*-fuzz
+          path: incoming
+      - name: Build one-way corpus bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          import json
+
+          root = Path.cwd()
+          targets = []
+          for line in (root / "fuzz" / "targets.tsv").read_text().splitlines():
+              line = line.strip()
+              if not line or line.startswith("#"):
+                  continue
+              target, corpus = line.split("\t")
+              targets.append((target, corpus))
+
+          out_root = root / "bundle"
+          manifest_targets = []
+          for target, corpus in targets:
+              artifact = root / "incoming" / f"nexora-main-{target}-fuzz"
+              source = artifact / "corpus"
+              if not source.is_dir():
+                  continue
+              dest = out_root / "corpus" / target
+              dest.mkdir(parents=True, exist_ok=True)
+              seeds = 0
+              for path in sorted(p for p in source.rglob("*") if p.is_file()):
+                  data = path.read_bytes()
+                  name = sha256(data).hexdigest()
+                  out = dest / name
+                  if not out.exists():
+                      out.write_bytes(data)
+                      seeds += 1
+              manifest_targets.append({"target": target, "corpus": corpus, "seeds": seeds})
+
+          manifest = {
+              "status": "canonical main corpus; import one-way into chatgpt-deep-ci",
+              "commit": __import__("subprocess").run(
+                  ["git", "rev-parse", "HEAD"], capture_output=True, text=True
+              ).stdout.strip(),
+              "mode": "short-regression",
+              "budget_seconds_per_target": 1200,
+              "targets": manifest_targets,
+          }
+          (out_root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+      - name: Upload canonical bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-main-fuzz-corpus
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 14
