@@ -55,7 +55,7 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-manager-lifecycle` | `nx-fuzz-lifecycle` partial | Public Manager start/stop/restart, sync and async, plus `start_all`; prepared group units avoid process spawn | smoke-tested |
 | `nx-fuzz-manager-jobs` | `nx-fuzz-manager-tokens` partial | Public async job queue with nine units, duplicate stop/start and queue saturation; no internal job writes | smoke-tested |
 | `nx-fuzz-manager-dependencies` | none | Prepared templates plus public Manager start/stop/restart/start_all and Graph/plan invariants | smoke-tested |
-| `nx-fuzz-runtime-load` | none | Needs runtime load/state convergence target | planned |
+| `nx-fuzz-runtime-load` | none | Isolated mixed `.service`/`.socket`/`.timer` directory through the full `nx_runtime_load()` transaction; closes without starting listeners or services | smoke-tested |
 | `nx-fuzz-runtime-reload` | none | Needs runtime reload/rollback target | planned |
 | `nx-fuzz-socket-unit` | `nx-fuzz-socket-import` partial | Needs Socket Unit parse plus bind/ownership path | planned |
 | `nx-fuzz-socket-reload` | none | Needs live listener reload and old-resource cleanup | planned |
@@ -70,8 +70,8 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
 
 Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 config/dependency
-targets + 3 Manager targets = 22 binaries. Main builds only `nx-fuzz-system`.
-Remaining dedicated targets: 11.
+targets + 3 Manager targets + `nx-fuzz-runtime-load` = 23 binaries. Main builds only `nx-fuzz-system`.
+Remaining dedicated targets: 10.
 
 ## Coverage added in this pass
 
@@ -154,10 +154,16 @@ stays RUNNING for the other owner). Every scenario asserts the final state and
 `job_count == 0`, not merely that the fuzz target did not crash. Full suite
 after both fixes and the scenario suite: 109 passed, 1 skipped.
 
+`nx-fuzz-runtime-load` builds a private temporary directory with 1-6 mixed
+unit files and calls `nx_runtime_load()` with a temporary state directory. It
+asserts `loaded` matches the return code and always calls `nx_runtime_close()`
+without starting listeners or services. A ten-second smoke run completed 15,398
+executions without a product failure.
+
 ## Next implementation order
 
-1. `nx-fuzz-runtime-load`, `nx-fuzz-runtime-reload`: drive the runtime state
-   and verify path/generation/resource convergence.
+1. `nx-fuzz-runtime-reload`: drive the runtime state and verify
+   path/generation/resource convergence after `nx-fuzz-runtime-load`.
 2. `nx-fuzz-socket-unit`, `nx-fuzz-socket-reload`, `nx-fuzz-socket-activation`:
    bind loopback-only listeners, use a virtual clock, and assert one-owner FD
    handoff and cleanup.

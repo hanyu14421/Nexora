@@ -104,6 +104,7 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/tests/fuzz/nx-fuzz-manager-lifecycle fuzz/corpus/manager-lifecycle -max_len=256 -timeout=5
     ./build-fuzz/tests/fuzz/nx-fuzz-manager-jobs fuzz/corpus/manager-jobs -max_len=128 -timeout=5
     ./build-fuzz/tests/fuzz/nx-fuzz-manager-dependencies fuzz/corpus/manager-dependencies -max_len=512 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-runtime-load fuzz/corpus/runtime-load -max_len=1024 -timeout=5
 
 The `manager-tokens` corpus carries the S1-S15 contract seeds: empty/duplicate
 close, invalid generation, terminal-unacked close, ACK on pending/terminal,
