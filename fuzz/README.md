@@ -41,6 +41,13 @@ as PID 1 or performs host-level lifecycle operations.
   malformed record, a valid record followed by a malformed record that
   carries its own FD, and oversized frame length. Each failure is followed by
   a fresh legal Dump on a new socketpair; FD count and FD validity are checked.
+- nx-fuzz-socket-reload: transactional `nx_activation_reload()` over a private
+  temporary directory. Input selects no-change, add/remove listener, delivery
+  policy change, duplicate address, bind failure, empty ListenStream and
+  invalid Accept. Addresses are fixed Unix paths under mkdtemp. Successful
+  reloads must retain the old fd/generation and create/remove the expected
+  path; failures must keep the old listener accepting; close must remove paths
+  and leave the fd count unchanged.
 - nx-fuzz-ipc-command: exercises the production NXIPC command dispatcher with
   an in-memory manager and fail-closed shutdown/recovery callbacks. It never
   opens an IPC listener or executes lifecycle actions.
@@ -122,6 +129,7 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/tests/fuzz/nx-fuzz-socket-activation fuzz/corpus/socket-activation -max_len=32 -timeout=5
     ./build-fuzz/tests/fuzz/nx-fuzz-fdholder-lease fuzz/corpus/fdholder-lease -max_len=128 -timeout=5
     ./build-fuzz/tests/fuzz/nx-fuzz-fdholder-dump fuzz/corpus/fdholder-dump -max_len=16 -timeout=5
+    ./build-fuzz/tests/fuzz/nx-fuzz-socket-reload fuzz/corpus/socket-reload -max_len=4 -timeout=10
 
 The `manager-tokens` corpus carries the S1-S15 contract seeds: empty/duplicate
 close, invalid generation, terminal-unacked close, ACK on pending/terminal,
