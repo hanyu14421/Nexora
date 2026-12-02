@@ -35,6 +35,7 @@ fuzz_specs = [
   ['nx-fuzz-socket-unit', '../../fuzz/socket_unit.c', dep_activation, [inc_activation]],
   ['nx-fuzz-event-dispatch', '../../fuzz/event_dispatch.c', dep_activation, [inc_activation]],
   ['nx-fuzz-event-timer', '../../fuzz/event_timer.c', dep_event, []],
+  ['nx-fuzz-timer-unit', '../../fuzz/timer_unit.c', [dep_timer, dep_service], []],
 ]
 
 foreach spec : fuzz_specs

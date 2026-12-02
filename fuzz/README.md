@@ -73,6 +73,11 @@ as PID 1 or performs host-level lifecycle operations.
   deleting a ready timer, quit with remaining ready timers and a defer, and
   timerfd count returning to baseline. No timerfd or source slot is written
   directly.
+- nx-fuzz-timer-unit: drives fixed Timer unit fixtures through the public
+  parser, collection, `nx_timers_start()` and `nx_timers_poll_async()` path
+  with a real Manager. Covers OnBootSec, OnActiveSec, OnUnitActiveSec, an
+  OnCalendar occurrence that is not due, two timers due one per poll, and
+  stop/restart. It does not edit Timer runtime or Manager request records.
 - nx-fuzz-ipc-command: exercises the production NXIPC command dispatcher with
   an in-memory manager and fail-closed shutdown/recovery callbacks. It never
   opens an IPC listener or executes lifecycle actions.
@@ -158,6 +163,7 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/tests/fuzz/nx-fuzz-socket-unit fuzz/corpus/socket-unit -max_len=2048 -timeout=10
     ./build-fuzz/tests/fuzz/nx-fuzz-event-dispatch fuzz/corpus/event-dispatch -max_len=8 -timeout=10
     ./build-fuzz/tests/fuzz/nx-fuzz-event-timer fuzz/corpus/event-timer -max_len=4 -timeout=10
+    ./build-fuzz/tests/fuzz/nx-fuzz-timer-unit fuzz/corpus/timer-unit -max_len=4 -timeout=20
 
 The `manager-tokens` corpus carries the S1-S15 contract seeds: empty/duplicate
 close, invalid generation, terminal-unacked close, ACK on pending/terminal,
