@@ -51,9 +51,12 @@ static int connect_unix(const char *path)
 
 static void remove_tree(const char *dir, const char *s0, const char *s1, int clients[2])
 {
+    char unit[512];
     for (int i = 0; i < 2; i++) {
         if (clients[i] >= 0) (void)close(clients[i]);
     }
+    (void)snprintf(unit, sizeof(unit), "%s/app.socket", dir);
+    (void)unlink(unit);
     (void)unlink(s0);
     (void)unlink(s1);
     (void)rmdir(dir);

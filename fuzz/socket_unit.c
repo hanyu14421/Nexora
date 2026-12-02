@@ -126,6 +126,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
     if (data[0] == 0u) {
         raw_parse(unit_path, data + 1, size - 1u);
+        (void)unlink(unit_path);
         (void)unlink(a);
         (void)rmdir(dir);
         return 0;
@@ -152,6 +153,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (access(a, F_OK) == 0) __builtin_trap();
         nx_activation_close(&act);
         if (mode == 5u) (void)unlink(blocker);
+        (void)unlink(unit_path);
         (void)unlink(a);
         (void)rmdir(dir);
         return 0;
@@ -168,6 +170,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     nx_activation_close(&act);
     if (access(a, F_OK) == 0) __builtin_trap();
     if (mode == 5u) (void)unlink(blocker);
+    (void)unlink(unit_path);
     (void)unlink(a);
     (void)rmdir(dir);
     return 0;

@@ -66,8 +66,8 @@ static int write_text(const char *dir, const char *name, const char *text)
 
 static void remove_tree(const char *dir, size_t file_count)
 {
+    char path[512];
     for (size_t i = 0; i < file_count; i++) {
-        char path[512];
         (void)snprintf(path, sizeof(path), "%s/u%zu.service", dir, i);
         (void)unlink(path);
         (void)snprintf(path, sizeof(path), "%s/u%zu.socket", dir, i);
@@ -75,6 +75,10 @@ static void remove_tree(const char *dir, size_t file_count)
         (void)snprintf(path, sizeof(path), "%s/u%zu.timer", dir, i);
         (void)unlink(path);
     }
+    (void)snprintf(path, sizeof(path), "%s/control.sock", dir);
+    (void)unlink(path);
+    (void)snprintf(path, sizeof(path), "%s/state", dir);
+    (void)rmdir(path);
     (void)rmdir(dir);
 }
 

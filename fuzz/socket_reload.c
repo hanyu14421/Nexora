@@ -37,6 +37,13 @@ static size_t count_open_fds(void)
     return count;
 }
 
+static void remove_file(const char *dir, const char *name)
+{
+    char path[512];
+    (void)snprintf(path, sizeof(path), "%s/%s", dir, name);
+    (void)unlink(path);
+}
+
 static int write_socket(const char *dir, unsigned variant)
 {
     char path[512];
@@ -161,6 +168,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         nx_activation_close(&act);
         (void)unlink(p.a);
         (void)unlink(p.b);
+        remove_file(dir, "app.socket");
         (void)rmdir(dir);
         return 0;
     }
@@ -304,6 +312,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     nx_activation_close(&act);
     if (access(p.a, F_OK) == 0 || access(p.b, F_OK) == 0) __builtin_trap();
     if (mode == 5u || mode == 12u) (void)unlink(p.blocker);
+    remove_file(dir, "app.socket");
     (void)rmdir(dir);
     if (count_open_fds() != base) __builtin_trap();
     return 0;

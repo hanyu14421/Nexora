@@ -53,9 +53,20 @@ static void remove_file(const char *dir, const char *name)
 
 static void remove_tree(const char *dir)
 {
+    char state[512];
     remove_file(dir, "app.service");
     remove_file(dir, "app.socket");
     remove_file(dir, "control.sock");
+    remove_file(dir, "s0.sock");
+    remove_file(dir, "s1.sock");
+    remove_file(dir, "s2.sock");
+    {
+        char s2[512];
+        (void)snprintf(s2, sizeof(s2), "%s/s2.sock", dir);
+        (void)rmdir(s2);
+    }
+    (void)snprintf(state, sizeof(state), "%s/state", dir);
+    (void)rmdir(state);
     (void)rmdir(dir);
 }
 

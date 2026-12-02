@@ -176,12 +176,14 @@ static int run_mode(unsigned mode)
 {
     nx_event_loop *loop = nx_event_new();
     event_state s;
-    int a[2];
-    int b[2];
+    int a[2] = {-1, -1};
+    int b[2] = {-1, -1};
     int rc;
 
     if (loop == NULL) return -1;
     memset(&s, 0, sizeof(s));
+    s.fd = -1;
+    s.peer = -1;
     s.loop = loop;
     if (mode <= 4u) {
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, a) != 0) goto fail;
@@ -226,14 +228,25 @@ static int run_mode(unsigned mode)
         }
         if (s.self != NULL) nx_event_source_free(s.self);
         if (s.other != NULL) nx_event_source_free(s.other);
+        /* Modes 2 and 3 replace s.fd/s.peer with a freshly created pair inside
+         * the callback. Those descriptors are not owned by the event source
+         * (nx_event_add_io never takes ownership), so close them explicitly.
+         * Without this, every such iteration leaks two descriptors and long
+         * fuzz runs eventually hit EMFILE (errno 24). */
+        if (s.fd >= 0 && s.fd != a[0] && s.fd != a[1]) close(s.fd);
+        if (s.peer >= 0 && s.peer != a[0] && s.peer != a[1]) close(s.peer);
         close(a[0]); close(a[1]);
-        if (mode == 1u) { close(b[0]); close(b[1]); }
+        if (b[0] >= 0) { close(b[0]); close(b[1]); }
         nx_event_free(loop);
         return 0;
     }
     nx_event_free(loop);
     return -1;
 fail:
+    if (s.fd >= 0 && s.fd != a[0] && s.fd != a[1]) close(s.fd);
+    if (s.peer >= 0 && s.peer != a[0] && s.peer != a[1]) close(s.peer);
+    if (a[0] >= 0) { close(a[0]); close(a[1]); }
+    if (b[0] >= 0) { close(b[0]); close(b[1]); }
     nx_event_free(loop);
     return -1;
 }
@@ -328,6 +341,7 @@ static int run_socket_mode(void)
     close(c1); close(c2);
     nx_activation_close(&s.act);
     nx_event_free(loop);
+    (void)unlink(unit_path);
     (void)unlink(s.path);
     (void)rmdir(dir);
     return 0;
@@ -336,6 +350,7 @@ fail:
     if (c2 >= 0) close(c2);
     nx_activation_close(&s.act);
     nx_event_free(loop);
+    (void)unlink(unit_path);
     (void)unlink(s.path);
     (void)rmdir(dir);
     return -1;
