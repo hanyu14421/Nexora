@@ -405,18 +405,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             }
             break;
         case 2:
-            if (nx_manager_start(&mgr, "b") == NX_OK) {
-                bool a_running =
-                    system_wait_state(&mgr, "a", NX_SERVICE_RUNNING, 1000u);
-                bool b_running =
-                    system_wait_state(&mgr, "b", NX_SERVICE_RUNNING, 1000u);
-
-                /* A start queued while the dependency is already failing may
-                 * legitimately end with both units failed; only a split
-                 * RUNNING state violates the Requires invariant. */
-                if (a_running != b_running) {
-                    fail();
-                }
+            if (nx_manager_start(&mgr, "b") == NX_OK &&
+                !system_wait_requires(&mgr, "a", "b", 1000u)) {
+                fail();
             }
             break;
         case 3:
