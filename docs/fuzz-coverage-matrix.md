@@ -3,7 +3,7 @@
 Baseline audited for issue #10.
 
 - `main`: 32 registered targets, one unified build and a 20-minute-per-target
-  campaign; `nx-fuzz-system` is the stage-2a system scenario target.
+  campaign; `nx-fuzz-system` is the stage-2b system scenario target.
 - `chatgpt-deep-ci`: the same target set with a 3-hour selected-target campaign
   and one-way import of the Main corpus bundle.
 - Main owns the canonical corpus bundle; Deep owns the longer campaign. There
@@ -29,7 +29,7 @@ Status terms follow issue #10: `planned`, `implemented`, `smoke-tested`,
 | `nx-fuzz-recovery-requests` | `nx_runtime_request_recovery()` | Admission-gate state combinations | smoke-tested |
 | `nx-fuzz-manager-tokens` | Manager Timer-producer/token registry | Register/close/ACK/generation/job log | smoke-tested |
 | `nx-fuzz-manager-policy` | Restart policy and start-limit accounting | Exit and clock samples | smoke-tested |
-| `nx-fuzz-system` | `nx_manager_load_dir()`, public start/stop/poll/shutdown; real Units and children; real Unix listener through `nx_activation_load_dir/prepare/attach_event` | Bounded System operation sequence | stage-2a implemented; smoke-tested |
+| `nx-fuzz-system` | `nx_manager_load_dir()`; real Units/children; real Unix listener + nx-event; `OnActiveSec` Timer with injected clock; real FD Holder store; FD ledger | Bounded System operation sequence | stage-2b implemented; smoke-tested |
 
 These targets are useful coverage, but `lifecycle`, `timer-transitions`,
 `event-bus`, `ipc-command`, `socket-import`, `manager-tokens` and
@@ -65,12 +65,12 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-event-dispatch` | `nx_event_add_io()`/`nx_event_add_defer()`, `nx_event_run()`, `nx_activation_attach_event()` | IO callback frees self/other, adds a source, reuses the same numeric fd, consumes repeated readiness; defer callback frees self/other and recycles its slot; real listener close/rebind inside callback | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-event-timer` | `nx_event_add_timer()`, `nx_event_run()`, `nx_event_set_timer()` | One-shot/periodic, kernel-expiration coalescing, ready-batch re-arm and free, IO deletion, quit with ready timers/defer, timerfd baseline | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-timer-unit` | `nx_timers_load_dir()`, `nx_timers_start()`, `nx_timers_poll_async()` with real Manager | Fixed OnBoot/OnActive/OnUnitActive/Calendar fixtures, one due event per poll, two due timers, stop/restart; no internal runtime writes | implemented; GCC ASan/UBSan driver only |
-| `nx-fuzz-system` | `nx-fuzz-system` | Stage 2a uses real Manager APIs, real child processes, real Unix listener and nx-event; Timer/FD/namespace integration remains | implemented / smoke-tested |
+| `nx-fuzz-system` | `nx-fuzz-system` | Stage 2b uses real Manager, child processes, Unix listener + nx-event, Timer with injected clock and FD Holder store; namespace isolation remains | implemented / smoke-tested |
 
 Current target set: 32 binaries on both Main and Deep. Main compiles them once
 through the unified fuzz backend and runs each for 20 minutes; Deep imports the
 Main corpus bundle and can run a selected target for 3 hours. Remaining work:
-stage-2 Timer/FD integration, stage-3 process/namespace isolation and
+stage-3 process/namespace isolation and
 campaign evidence columns for the newer targets.
 
 ## Coverage added in this pass

@@ -1,8 +1,8 @@
 # Nexora System Fuzz
 
-nx-fuzz-system is the stage-2a system scenario target. One libFuzzer input is
-decoded into a bounded operation sequence over the production Service Manager
-and Socket Activation:
+nx-fuzz-system is the stage-2b system scenario target. One libFuzzer input is
+decoded into a bounded operation sequence over the production Service Manager,
+Socket Activation, nx-event, Timer and the FD Holder:
 
 - `START(a)`, `STOP(a)`, `START(b)`, `STOP(b)`, poll, state query and invariant
   check;
@@ -10,6 +10,11 @@ and Socket Activation:
   `nx_activation_load_dir()`, bound by `nx_activation_prepare()`, attached to a
   real `nx_event` loop, connected by a client, and delivered through
   `nx_manager_start_activation()`;
+- a real `OnActiveSec=` Timer Unit is loaded through `nx_timers_load_dir()` and
+  advanced by an injected virtual monotonic clock, then delivered through
+  `nx_timers_poll()` and the Manager;
+- a real FD Holder listener is opened, and a forked client performs a genuine
+  `S>` store through the holder's serve loop;
 - two real Unit files are created in a private temporary directory and loaded
   through `nx_manager_load_dir()`;
 - `b.service` has `Requires=a.service` and `After=a.service`, so start/stop
@@ -28,8 +33,21 @@ The target checks:
 - state queries are pure;
 - socket readiness reaches the activation callback, starts the service and
   re-arms the listener;
-- shutdown leaves all Units STOPPED, removes the socket path and no child
-  process behind.
+- an armed Timer becomes due only after the injected clock advances, and its
+  start reaches the Manager;
+- the FD Holder accepts and stores a descriptor from a real client;
+- shutdown leaves all Units STOPPED, no child process, no Job, and the
+  process-wide open-FD count returns to its pre-input baseline;
+- the socket, FD Holder and temporary-directory paths are gone.
+
+## Injected time and resource ledger
+
+Timer expiry uses `nx_timer_set_clock_hook()` (a test-only seam; production
+leaves it NULL), so one input can advance 150 ms of virtual monotonic time
+without sleeping. The harness records open FDs before any fixture exists and
+requires the same count after holder, timer, activation, event loop and Manager
+have all been closed. It separately checks every loaded Unit is STOPPED, no
+Unit owns a process, no Job is active and no created pathname remains.
 
 ## Process lifecycle regressions
 
@@ -53,10 +71,10 @@ deterministic integration tests in
 These tests are gates for the Timer and cross-module scenario batches. They are
 not a substitute for the full 1200-second campaign or namespace isolation.
 
-This is still an in-process stage. FD Holder, Timer, namespaces and concurrent
-scheduling are not yet integrated. Socket Activation reaches nx-event and the
-Manager; Timer is the next Stage 2 batch. Do not describe it as full-system or
-exhaustive coverage.
+This is still an in-process stage. Socket Activation, nx-event, Timer and a
+basic FD Holder store are integrated; namespace isolation, independent
+process-level fault injection and a general cross-module handle DSL are not.
+Do not describe it as full-system or exhaustive coverage.
 
 ## Build
 

@@ -1,11 +1,16 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
+#include "nexora/activation/fdholder.h"
 #include "nexora/activation/socket.h"
 #include "nexora/event/event.h"
 #include "nexora/service/manager.h"
 #include "nexora/service/state.h"
+#include "nexora/timer/timer.h"
+#include "../src/timer/timer-internal.h"
 
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -15,6 +20,8 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define NX_SYSTEM_FUZZ_MAX_INPUT 4096u
@@ -28,6 +35,14 @@ typedef struct {
     unsigned fired;
     bool failed;
 } system_event_context;
+
+static uint64_t g_virtual_us;
+
+static uint64_t virtual_clock(clockid_t id)
+{
+    (void)id;
+    return g_virtual_us;
+}
 
 static void fail(void)
 {
@@ -140,7 +155,10 @@ static bool make_fixture(char root[256])
         cleanup_fixture(root);
         return false;
     }
-    if (!write_unit(root, "fuzz-system.service", service)) {
+    if (!write_unit(root, "fuzz-system.service", service) ||
+        !write_unit(root, "fuzz-timer.service", service) ||
+        !write_unit(root, "fuzz-timer.timer",
+                    "[Timer]\nOnActiveSec=100ms\nAccuracySec=0\nUnit=fuzz-timer\n")) {
         cleanup_fixture(root);
         return false;
     }
@@ -174,6 +192,18 @@ static void cleanup_fixture(const char *root)
     if (snprintf(path, sizeof(path), "%s/fuzz-system.socket", root) < (int)sizeof(path)) {
         (void)unlink(path);
     }
+    if (snprintf(path, sizeof(path), "%s/fuzz-timer.service", root) < (int)sizeof(path)) {
+        (void)unlink(path);
+    }
+    if (snprintf(path, sizeof(path), "%s/fuzz-timer.timer", root) < (int)sizeof(path)) {
+        (void)unlink(path);
+    }
+    if (snprintf(path, sizeof(path), "%s/fuzz.sock", root) < (int)sizeof(path)) {
+        (void)unlink(path);
+    }
+    if (snprintf(path, sizeof(path), "%s/fd.sock", root) < (int)sizeof(path)) {
+        (void)unlink(path);
+    }
     (void)rmdir(root);
 }
 
@@ -187,6 +217,69 @@ static void check_query_is_pure(nx_manager *mgr)
     if (before_a != after_a || before_b != after_b) {
         fail();
     }
+}
+
+static size_t count_open_fds(void)
+{
+    DIR *dir = opendir("/proc/self/fd");
+    size_t count = 0;
+
+    if (dir == NULL) {
+        return 0;
+    }
+    {
+        struct dirent *entry;
+        while ((entry = readdir(dir)) != NULL) {
+            if (entry->d_name[0] != '.') {
+                count++;
+            }
+        }
+    }
+    (void)closedir(dir);
+    return count;
+}
+
+static bool fdholder_store_once(nx_fdholder *holder, const char *path)
+{
+    int sv[2];
+    pid_t child;
+    bool done = false;
+    int status = 0;
+    unsigned i;
+
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
+        return false;
+    }
+    child = fork();
+    if (child == 0) {
+        nx_error err;
+
+        (void)close(sv[0]);
+        err = nx_fdholder_store(path, "fuzz", sv[1], 0);
+        (void)close(sv[1]);
+        _exit(err == NX_OK ? 0 : 1);
+    }
+    if (child < 0) {
+        (void)close(sv[0]);
+        (void)close(sv[1]);
+        return false;
+    }
+    (void)close(sv[1]);
+    for (i = 0; i < 400u; i++) {
+        bool served = false;
+
+        (void)nx_fdholder_step(holder, 1, &served);
+        if (waitpid(child, &status, WNOHANG) == child) {
+            done = true;
+            break;
+        }
+    }
+    if (!done) {
+        (void)kill(child, SIGKILL);
+        (void)waitpid(child, &status, 0);
+    }
+    (void)close(sv[0]);
+    return done && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 static void check_requires(nx_manager *mgr)
@@ -203,40 +296,71 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     char root[256];
     char socket_path[320];
+    char fdholder_path[320];
     nx_manager mgr;
     nx_activation act;
+    nx_timers timers;
+    nx_fdholder holder;
     nx_event_loop *loop = NULL;
+    nx_timer_event timer_event;
     system_event_context event_context;
     nx_unit_diag diag;
     bool manager_loaded = false;
     bool activation_ready = false;
+    bool timers_ready = false;
+    bool holder_open = false;
+    bool socket_fired = false;
+    bool timer_fired = false;
+    bool fd_stored = false;
+    size_t fd_base;
     size_t i;
     size_t ops;
 
     if (data == NULL || size > NX_SYSTEM_FUZZ_MAX_INPUT) {
         return 0;
     }
+    fd_base = count_open_fds();
+    g_virtual_us = 0;
+    nx_timer_set_clock_hook(virtual_clock);
     if (!make_fixture(root)) {
+        nx_timer_set_clock_hook(NULL);
         return 0;
     }
 
     nx_manager_init(&mgr);
     if (nx_manager_load_dir(&mgr, root, &diag) != NX_OK) {
         cleanup_fixture(root);
+        nx_timer_set_clock_hook(NULL);
         return 0;
     }
     manager_loaded = true;
 
+    nx_timers_init(&timers);
+    nx_timers_set_state_dir(&timers, root);
+    if (nx_timers_load_dir(&timers, root, &diag) != NX_OK ||
+        nx_timers_start(&timers, &mgr) != NX_OK) {
+        (void)nx_timers_stop_with_manager(&timers, &mgr);
+        (void)nx_manager_shutdown(&mgr);
+        cleanup_fixture(root);
+        nx_timer_set_clock_hook(NULL);
+        return 0;
+    }
+    timers_ready = true;
+
     if (snprintf(socket_path, sizeof(socket_path), "%s/fuzz.sock", root) >=
-        (int)sizeof(socket_path)) {
+            (int)sizeof(socket_path) ||
+        snprintf(fdholder_path, sizeof(fdholder_path), "%s/fd.sock", root) >=
+            (int)sizeof(fdholder_path)) {
         fail();
     }
     nx_activation_init(&act);
     if (nx_activation_load_dir(&act, root, &diag) != NX_OK ||
         nx_activation_prepare(&act) != NX_OK) {
         (void)nx_activation_close(&act);
+        (void)nx_timers_stop_with_manager(&timers, &mgr);
         (void)nx_manager_shutdown(&mgr);
         cleanup_fixture(root);
+        nx_timer_set_clock_hook(NULL);
         return 0;
     }
     activation_ready = true;
@@ -252,9 +376,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         fail();
     }
 
+    nx_fdholder_init(&holder);
+    if (nx_fdholder_open(&holder, fdholder_path) != NX_OK) {
+        fail();
+    }
+    holder_open = true;
+
     ops = size < NX_SYSTEM_FUZZ_MAX_OPS ? size : NX_SYSTEM_FUZZ_MAX_OPS;
     for (i = 0; i < ops; i++) {
-        unsigned op = data[i] % 8u;
+        unsigned op = data[i] % 10u;
 
         switch (op) {
         case 0:
@@ -297,17 +427,40 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             check_requires(&mgr);
             break;
         case 7:
-            if (event_context.fired == 0u && !event_context.failed) {
+            if (!socket_fired && !event_context.failed) {
                 int client = connect_unix(socket_path);
                 if (client >= 0) {
                     (void)close(client);
                     (void)nx_event_run(loop, 100);
-                    if (event_context.failed || event_context.fired != 1u ||
+                    if (event_context.failed ||
                         nx_manager_state(&mgr, "fuzz-system") !=
                             NX_SERVICE_RUNNING) {
                         fail();
                     }
+                    socket_fired = event_context.fired == 1u;
                 }
+            }
+            break;
+        case 8:
+            if (!timer_fired) {
+                g_virtual_us += 150000u;
+                if (nx_timers_poll(&timers, &mgr, 0, &timer_event) != NX_OK ||
+                    !timer_event.due) {
+                    fail();
+                }
+                if (nx_manager_state(&mgr, timer_event.service) !=
+                    NX_SERVICE_RUNNING) {
+                    fail();
+                }
+                timer_fired = true;
+            }
+            break;
+        case 9:
+            if (!fd_stored) {
+                if (!fdholder_store_once(&holder, fdholder_path)) {
+                    fail();
+                }
+                fd_stored = true;
             }
             break;
         default:
@@ -315,6 +468,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         }
     }
 
+    if (holder_open) {
+        nx_fdholder_close(&holder);
+        holder_open = false;
+    }
+    if (timers_ready) {
+        if (nx_timers_stop_with_manager(&timers, &mgr) != NX_OK) {
+            fail();
+        }
+        timers_ready = false;
+    }
     if (activation_ready) {
         nx_activation_detach_event(&act);
         (void)nx_activation_close(&act);
@@ -330,11 +493,25 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         }
         manager_loaded = false;
     }
-    if (nx_manager_state(&mgr, "a") != NX_SERVICE_STOPPED ||
-        nx_manager_state(&mgr, "b") != NX_SERVICE_STOPPED ||
-        nx_manager_state(&mgr, "fuzz-system") != NX_SERVICE_STOPPED) {
+    for (i = 0; i < mgr.count; i++) {
+        if (nx_lifecycle_state(&mgr.services[i].life) != NX_SERVICE_STOPPED ||
+            mgr.services[i].has_proc || mgr.services[i].proc.active) {
+            fail();
+        }
+    }
+    if (nx_manager_job_count(&mgr) != 0) {
+        fail();
+    }
+    if (access(socket_path, F_OK) == 0 || access(fdholder_path, F_OK) == 0) {
+        fail();
+    }
+    if (count_open_fds() != fd_base) {
         fail();
     }
     cleanup_fixture(root);
+    if (access(root, F_OK) == 0) {
+        fail();
+    }
+    nx_timer_set_clock_hook(NULL);
     return 0;
 }
