@@ -63,15 +63,17 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-fdholder-wire` | `nx-fuzz-fdholder-wire` | Reuse | smoke-tested |
 | `nx-fuzz-fdholder-dump` | `nx_fdh_getdump_io()`, production Dump client transaction | Scripted holder over real socketpairs; legal/empty/single Dump, chunk/total mismatch, short buffer, truncated header, mid-stream close, malformed record, trailing malformed record carrying an FD, oversized frame length; recovery after every failure | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-fdholder-lease` | `nx_fdh_handle_retrieve()`, `nx_fdh_handle_ack()`, `nx_fdh_expire_entries()` | Production retrieve/ACK/expire handlers over real socketpairs with an injected clock; ids, operation order, wrong tokens and TTL advances only | implemented; GCC ASan/UBSan driver only |
-| `nx-fuzz-event-source` | `nx-fuzz-event-bus` partial | Needs event-loop source lifecycle | planned |
-| `nx-fuzz-event-dispatch` | `nx-fuzz-event-bus` partial | Needs dispatch order and ready-item isolation | planned |
+| `nx-fuzz-event-source` | `nx-fuzz-event-bus` partial | Covered jointly by `nx-fuzz-event-dispatch` for source lifetime; no separate binary | implemented jointly; GCC ASan/UBSan driver only |
+| `nx-fuzz-event-dispatch` | `nx_event_add_io()`/`nx_event_add_defer()`, `nx_event_run()`, `nx_activation_attach_event()` | IO callback frees self/other, adds a source, reuses the same numeric fd, consumes repeated readiness; defer callback frees self/other and recycles its slot; real listener close/rebind inside callback | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-event-timer` | `nx-fuzz-timer-transitions` partial | Needs event-loop timer re-arm semantics | planned |
 | `nx-fuzz-timer-unit` | `nx-fuzz-timer-transitions` partial | Needs Manager observation to Timer consumption | planned |
 | `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
 
 Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 config/dependency
-targets + 3 Manager targets + 5 runtime/socket targets + 2 fdholder targets = 29 binaries. Main builds only `nx-fuzz-system`.
-Remaining dedicated targets: 4 (event source/dispatch/timer, timer unit).
+targets + 3 Manager targets + 5 runtime/socket targets + 2 fdholder targets +
+1 event target = 30 binaries. Main builds only `nx-fuzz-system`.
+Remaining dedicated targets: 3 (event timer, timer unit, plus a Clang campaign
+for event dispatch).
 
 ## Coverage added in this pass
 
@@ -217,9 +219,8 @@ Two reload defects were found and fixed:
 
 ## Next implementation order
 
-1. `nx-fuzz-event-source`, `nx-fuzz-event-dispatch`, `nx-fuzz-event-timer`,
-   `nx-fuzz-timer-unit`: exercise the real event loop and Manager observation
-   path rather than constructing transition records directly.
+1. `nx-fuzz-event-timer`, `nx-fuzz-timer-unit`: exercise timer expiration,
+   re-arm and Manager observation through the real event loop.
 2. `nx-fuzz-system`: extend the existing operation stream with the remaining
    issue #10 invariants and remove synthetic internal records where a public
    Manager path is available.

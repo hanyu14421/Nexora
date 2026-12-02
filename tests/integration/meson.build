@@ -42,6 +42,7 @@ integration_specs = [
   ['test_socket_faults', 'test_socket_faults.c', [dep_activation], [], []],
   ['test_socket_accept', 'test_socket_accept.c', [dep_activation], [], [echo_helper_arg, conn_helper_arg]],
   ['test_socket_accept_source', 'test_socket_accept_source.c', [dep_activation], [], []],
+  ['test_event_socket_reentry', 'test_event_socket_reentry.c', [dep_activation], [], []],
   ['test_service_reload', 'test_service_reload.c', [dep_service], [inc_service], [manager_arg]],
   ['test_timer_runtime', 'test_timer_runtime.c', [dep_timer], [], []],
   ['test_timer_runtime_extra', 'test_timer_runtime_extra.c', [dep_timer], [], []],
