@@ -282,6 +282,43 @@ static bool fdholder_store_once(nx_fdholder *holder, const char *path)
     return done && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+static bool fdholder_retrieve_once(nx_fdholder *holder, const char *path)
+{
+    pid_t child;
+    bool done = false;
+    int status = 0;
+    unsigned i;
+
+    child = fork();
+    if (child == 0) {
+        int fd = -1;
+        nx_error err = nx_fdholder_retrieve(path, "fuzz", false, &fd);
+
+        if (err == NX_OK && fd >= 0) {
+            (void)close(fd);
+            _exit(0);
+        }
+        _exit(1);
+    }
+    if (child < 0) {
+        return false;
+    }
+    for (i = 0; i < 400u; i++) {
+        bool served = false;
+
+        (void)nx_fdholder_step(holder, 1, &served);
+        if (waitpid(child, &status, WNOHANG) == child) {
+            done = true;
+            break;
+        }
+    }
+    if (!done) {
+        (void)kill(child, SIGKILL);
+        (void)waitpid(child, &status, 0);
+    }
+    return done && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
 static void check_requires(nx_manager *mgr)
 {
     nx_service_state a = nx_manager_state(mgr, "a");
@@ -457,7 +494,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             break;
         case 9:
             if (!fd_stored) {
-                if (!fdholder_store_once(&holder, fdholder_path)) {
+                if (!fdholder_store_once(&holder, fdholder_path) ||
+                    !fdholder_retrieve_once(&holder, fdholder_path)) {
                     fail();
                 }
                 fd_stored = true;

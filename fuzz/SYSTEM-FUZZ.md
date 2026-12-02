@@ -13,8 +13,8 @@ Socket Activation, nx-event, Timer and the FD Holder:
 - a real `OnActiveSec=` Timer Unit is loaded through `nx_timers_load_dir()` and
   advanced by an injected virtual monotonic clock, then delivered through
   `nx_timers_poll()` and the Manager;
-- a real FD Holder listener is opened, and a forked client performs a genuine
-  `S>` store through the holder's serve loop;
+- a real FD Holder listener is opened; forked clients perform a genuine store
+  and a non-consuming retrieve through the holder's serve loop;
 - two real Unit files are created in a private temporary directory and loaded
   through `nx_manager_load_dir()`;
 - `b.service` has `Requires=a.service` and `After=a.service`, so start/stop
@@ -35,7 +35,8 @@ The target checks:
   re-arms the listener;
 - an armed Timer becomes due only after the injected clock advances, and its
   start reaches the Manager;
-- the FD Holder accepts and stores a descriptor from a real client;
+- the FD Holder accepts a descriptor from a real client and returns a usable
+  duplicate on retrieve;
 - shutdown leaves all Units STOPPED, no child process, no Job, and the
   process-wide open-FD count returns to its pre-input baseline;
 - the socket, FD Holder and temporary-directory paths are gone.
