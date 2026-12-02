@@ -346,6 +346,42 @@ static void nx_test_multiple_leases_are_independent(void)
     nx_fdholder_close(&holder);
 }
 
+
+/* Current wire contract has no connection identity in the ACK handler: a
+ * token is a holder-global bearer value. A second connection holding the same
+ * token can commit the lease. This test pins the observable behavior so a
+ * future connection-binding change must be a deliberate contract change. */
+static void nx_test_ack_token_is_bearer(void)
+{
+    nx_fdholder holder;
+    int sv_a[2];
+    int sv_b[2];
+    int data_w = -1;
+    int holder_fd = -1;
+    int client = -1;
+    uint32_t token = 0;
+    char ack[4];
+
+    holder_for_test(&holder);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv_a), 0);
+    NX_REQUIRE_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv_b), 0);
+    data_w = store_fd(&holder, "bearer", 0, &holder_fd);
+    NX_REQUIRE(data_w >= 0);
+    NX_REQUIRE_INT(lease_entry(&holder, sv_a, "bearer", &token, &client), 0);
+
+    /* sv_b represents a different client connection; the handler has no
+     * connection argument, so possession of the token is sufficient. */
+    ack_bytes(token, ack);
+    NX_CHECK_INT(nx_fdh_handle_ack(&holder, ack, sizeof(ack)), 0);
+    NX_CHECK(nx_fdh_find_entry(&holder, "bearer") == NULL);
+
+    close(client);
+    close(data_w);
+    close_pair(sv_a);
+    close_pair(sv_b);
+    nx_fdholder_close(&holder);
+}
+
 int main(void)
 {
     NX_TEST_BEGIN();
@@ -356,5 +392,6 @@ int main(void)
     NX_RUN(nx_test_drain_waits_for_lease_then_expires);
     NX_RUN(nx_test_close_while_leased);
     NX_RUN(nx_test_multiple_leases_are_independent);
+    NX_RUN(nx_test_ack_token_is_bearer);
     NX_TEST_END();
 }

@@ -92,3 +92,9 @@ That needs an explicit design decision before calling it a security boundary.
 
 `fdholder-dump` now has its own deterministic audit in
 `docs/fdholder-dump-state.md`, following the lease table.
+
+## ACK token identity
+
+The ACK token is currently a holder-global bearer value. Connection binding,
+token generation and replay behavior are tracked separately in
+`docs/fdholder-lease-token-audit.md`; the Dump work does not change them.
