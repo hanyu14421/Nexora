@@ -203,7 +203,8 @@ own matrix job, so every target must compile and run independently, and
 uploads a per-target artifact plus one `nexora-main-fuzz-corpus` bundle.
 Campaign output is never committed back to Main or Deep.
 
-Deep imports that canonical Main bundle one-way before its 3-hour campaign:
+Deep's `fuzz-ci.yml` imports the latest successful `nexora-main-fuzz-corpus`
+bundle one-way at campaign start:
 
     ./tools/fuzz-import-corpus.sh --run-id <fuzz-main-run-id> --repo hanyu14421/Nexora
 
