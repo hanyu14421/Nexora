@@ -65,15 +65,15 @@ coverage and do not replace the dedicated targets below.
 | `nx-fuzz-fdholder-lease` | `nx_fdh_handle_retrieve()`, `nx_fdh_handle_ack()`, `nx_fdh_expire_entries()` | Production retrieve/ACK/expire handlers over real socketpairs with an injected clock; ids, operation order, wrong tokens and TTL advances only | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-event-source` | `nx-fuzz-event-bus` partial | Covered jointly by `nx-fuzz-event-dispatch` for source lifetime; no separate binary | implemented jointly; GCC ASan/UBSan driver only |
 | `nx-fuzz-event-dispatch` | `nx_event_add_io()`/`nx_event_add_defer()`, `nx_event_run()`, `nx_activation_attach_event()` | IO callback frees self/other, adds a source, reuses the same numeric fd, consumes repeated readiness; defer callback frees self/other and recycles its slot; real listener close/rebind inside callback | implemented; GCC ASan/UBSan driver only |
-| `nx-fuzz-event-timer` | `nx-fuzz-timer-transitions` partial | Needs event-loop timer re-arm semantics | planned |
+| `nx-fuzz-event-timer` | `nx_event_add_timer()`, `nx_event_run()`, `nx_event_set_timer()` | One-shot/periodic, kernel-expiration coalescing, ready-batch re-arm and free, IO deletion, quit with ready timers/defer, timerfd baseline | implemented; GCC ASan/UBSan driver only |
 | `nx-fuzz-timer-unit` | `nx-fuzz-timer-transitions` partial | Needs Manager observation to Timer consumption | planned |
 | `nx-fuzz-system` | `nx-fuzz-system` | Present on main and Deep; audit whether the synthetic token record is an acceptable production seam | implemented / smoke-tested |
 
 Current Deep target set: 13 legacy + `nx-fuzz-system` + 5 config/dependency
 targets + 3 Manager targets + 5 runtime/socket targets + 2 fdholder targets +
-1 event target = 30 binaries. Main builds only `nx-fuzz-system`.
-Remaining dedicated targets: 3 (event timer, timer unit, plus a Clang campaign
-for event dispatch).
+2 event targets = 31 binaries. Main builds only `nx-fuzz-system`.
+Remaining dedicated targets: 2 (timer unit, plus Clang campaigns for the event
+targets).
 
 ## Coverage added in this pass
 
@@ -219,8 +219,8 @@ Two reload defects were found and fixed:
 
 ## Next implementation order
 
-1. `nx-fuzz-event-timer`, `nx-fuzz-timer-unit`: exercise timer expiration,
-   re-arm and Manager observation through the real event loop.
+1. `nx-fuzz-timer-unit`: exercise Timer unit parsing, schedule selection and
+   Manager observation without bypassing the real request path.
 2. `nx-fuzz-system`: extend the existing operation stream with the remaining
    issue #10 invariants and remove synthetic internal records where a public
    Manager path is available.

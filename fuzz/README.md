@@ -67,6 +67,12 @@ as PID 1 or performs host-level lifecycle operations.
   path inside the callback, reattaches, then connects again; the second
   dispatch may reach only the new source. Every mode is built through
   `nx_event_add_io`/`nx_activation_attach_event`, never by editing source slots.
+- nx-fuzz-event-timer: drives the real event-loop timer path. Fixed 1–2 ms
+  timers cover one-shot disarming, periodic kernel-expiration coalescing,
+  re-arm/free/recreate of a timer already in the ready batch, an IO callback
+  deleting a ready timer, quit with remaining ready timers and a defer, and
+  timerfd count returning to baseline. No timerfd or source slot is written
+  directly.
 - nx-fuzz-ipc-command: exercises the production NXIPC command dispatcher with
   an in-memory manager and fail-closed shutdown/recovery callbacks. It never
   opens an IPC listener or executes lifecycle actions.
@@ -151,6 +157,7 @@ with coverage, ASan and UBSan; do not reuse a normal build tree.
     ./build-fuzz/tests/fuzz/nx-fuzz-socket-reload fuzz/corpus/socket-reload -max_len=4 -timeout=10
     ./build-fuzz/tests/fuzz/nx-fuzz-socket-unit fuzz/corpus/socket-unit -max_len=2048 -timeout=10
     ./build-fuzz/tests/fuzz/nx-fuzz-event-dispatch fuzz/corpus/event-dispatch -max_len=8 -timeout=10
+    ./build-fuzz/tests/fuzz/nx-fuzz-event-timer fuzz/corpus/event-timer -max_len=4 -timeout=10
 
 The `manager-tokens` corpus carries the S1-S15 contract seeds: empty/duplicate
 close, invalid generation, terminal-unacked close, ACK on pending/terminal,
